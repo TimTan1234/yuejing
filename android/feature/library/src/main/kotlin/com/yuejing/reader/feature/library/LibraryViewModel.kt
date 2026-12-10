@@ -16,6 +16,8 @@ import javax.inject.Inject
 data class LibraryUiState(
     val isImporting: Boolean = false,
     val lastResult: ImportResult? = null,
+    /** Result still waiting to be announced in a Snackbar; cleared once shown. */
+    val pendingSnackbar: ImportResult? = null,
 )
 
 @HiltViewModel
@@ -32,10 +34,14 @@ class LibraryViewModel @Inject constructor(
             _uiState.update { it.copy(isImporting = true) }
             try {
                 val result = bookImportRepository.import(uris)
-                _uiState.update { it.copy(lastResult = result) }
+                _uiState.update { it.copy(lastResult = result, pendingSnackbar = result) }
             } finally {
                 _uiState.update { it.copy(isImporting = false) }
             }
         }
+    }
+
+    fun onSnackbarShown() {
+        _uiState.update { it.copy(pendingSnackbar = null) }
     }
 }

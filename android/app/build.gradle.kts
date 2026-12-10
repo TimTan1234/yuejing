@@ -22,6 +22,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Interim: debug key until the fixed release key is created (needed before sharing with friends).
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

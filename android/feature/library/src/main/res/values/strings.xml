@@ -6,4 +6,7 @@
     <string name="library_importing">正在导入书籍…</string>
     <string name="library_import_summary">导入 %1$d 本，已存在 %2$d 本，失败 %3$d 本</string>
     <string name="library_import_failures_header">失败详情</string>
+    <string name="library_snackbar_single_reused">《%1$s》已在书架</string>
+    <string name="library_snackbar_reused_titles">已在书架：%1$s</string>
+    <string name="library_snackbar_more_titles">%1$s 等 %2$d 本</string>
 </resources>

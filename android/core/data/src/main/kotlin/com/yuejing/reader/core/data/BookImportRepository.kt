@@ -27,7 +27,12 @@ import java.io.File
 import java.util.UUID
 import javax.inject.Inject
 
-data class ImportResult(val imported: Int, val reused: Int, val failures: List<ImportFailure>)
+data class ImportResult(
+    val imported: Int,
+    val reused: Int,
+    val failures: List<ImportFailure>,
+    val reusedTitles: List<String> = emptyList(),
+)
 
 data class ImportFailure(val fileName: String, val reason: String)
 
@@ -43,12 +48,13 @@ class BookImportRepository @Inject constructor(
 
     suspend fun import(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
         var imported = 0
-        var reused = 0
+        val reusedTitles = mutableListOf<String>()
         val failures = mutableListOf<ImportFailure>()
         for (uri in uris) {
             val name = displayName(uri)
             try {
-                if (importOne(uri, name)) imported++ else reused++
+                val reusedTitle = importOne(uri, name)
+                if (reusedTitle == null) imported++ else reusedTitles += reusedTitle
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ParseException) {
@@ -58,11 +64,11 @@ class BookImportRepository @Inject constructor(
                 failures += ImportFailure(name, FAILED)
             }
         }
-        ImportResult(imported, reused, failures)
+        ImportResult(imported, reusedTitles.size, failures, reusedTitles)
     }
 
-    /** Returns true when a new book was created, false when an existing record was reused. */
-    private suspend fun importOne(uri: Uri, name: String): Boolean {
+    /** Returns null when a new book was created, or the existing title when a record was reused. */
+    private suspend fun importOne(uri: Uri, name: String): String? {
         val ext = name.substringAfterLast('.', "").lowercase()
         if (ext != "txt" && ext != "epub") throw ParseException("仅支持 txt 和 epub 文件")
 
@@ -113,7 +119,7 @@ class BookImportRepository @Inject constructor(
                     }
                 }
                 committed = true
-                return false
+                return existing.title
             }
 
             val parsed = parse(tmp, name, ext)
@@ -152,7 +158,7 @@ class BookImportRepository @Inject constructor(
                 chapterDao.insertAll(chapters)
             }
             committed = true
-            return true
+            return null
         } finally {
             tmp.delete()
             if (!committed) {

@@ -27,6 +27,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,11 +65,49 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    LibraryScreenContent(
-        uiState = uiState,
-        onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
-        modifier = modifier,
+    val snackbarHostState = remember { SnackbarHostState() }
+    val pending = uiState.pendingSnackbar
+    val snackbarMessage = pending?.let { snackbarMessage(it) }
+    LaunchedEffect(pending) {
+        if (pending != null && snackbarMessage != null) {
+            // Clear only after showing: clearing first would change the key and cancel this effect.
+            snackbarHostState.showSnackbar(snackbarMessage)
+            viewModel.onSnackbarShown()
+        }
+    }
+
+    Box(modifier = modifier) {
+        LibraryScreenContent(
+            uiState = uiState,
+            onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
+        )
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+@Composable
+private fun snackbarMessage(result: ImportResult): String {
+    val titles = result.reusedTitles
+    if (result.imported == 0 && result.failures.isEmpty() && titles.size == 1) {
+        return stringResource(R.string.library_snackbar_single_reused, titles.single())
+    }
+    val summary = stringResource(
+        R.string.library_import_summary,
+        result.imported,
+        result.reused,
+        result.failures.size,
     )
+    if (titles.isEmpty()) return summary
+    val shown = titles.take(3).joinToString("") { "《$it》" }
+    val names = if (titles.size > 3) {
+        stringResource(R.string.library_snackbar_more_titles, shown, titles.size)
+    } else {
+        shown
+    }
+    return summary + "\n" + stringResource(R.string.library_snackbar_reused_titles, names)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

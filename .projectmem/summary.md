@@ -24,6 +24,8 @@ Replace this placeholder with a concise description of what this project does, w
 - Team workflow: Sonnet (subagent), GPT-Sol 6.2 and Gemini Neon (user relays prompts) each own paths per docs/tasks/<milestone>-contract.md; only Sonnet edits Gradle files; Claude Opus reviews and builds. [docs/tasks/M1.1-contract.md]
 - gotcha: TXT parser GB18030 fast path uses a lazily built 2-byte lookup table (Gb18030DoubleByte) and falls back to the platform decoder per block on 4-byte/unmapped sequences. 49MB GB18030 parse ~0.6s desktop JVM (was 4.7s); not yet measured on device. [android/core/parser/src/main/kotlin/com/yuejing/reader/core/parser/txt/BufferedTxtRange.kt]
 - TXT benchmark harness kept at docs/tasks/M1.2-txt-bench.kt.txt; copy into core/parser/src/test/kotlin/tmpbench/ to run, then delete (do not commit as a test). [docs/tasks/M1.2-txt-bench.kt.txt]
+- Device delivery: private GitHub repo TimTan1234/yuejing; debug APKs published as prerelease per milestone (gh release create v0.1.0-mX.Y). Debug-signed; switch to fixed release key before sharing with friends. [android/app/build/outputs/apk/debug/]
+- gotcha: Test phone Honor AAK-AN00 (MagicOS, Android 16/SDK 36), wireless adb at 192.168.3.6 (ports change; discover with `adb mdns services`). Its package installer UI can spin on "installing" forever even though install already succeeded; check `pm list packages com.yuejing` and launch with `am... [android/app]
 
 ## Key files
 - `docs/01-product-and-architecture.md`
@@ -35,6 +37,8 @@ Replace this placeholder with a concise description of what this project does, w
 - `-contract.md`
 - `android/core/parser/src/main/kotlin/com/yuejing/reader/core/parser/txt/BufferedTxtRange.kt`
 - `docs/tasks/M1.2-txt-bench.kt.txt`
+- `android/app/build/outputs/apk/debug/`
+- `android/app`
 
 ## Open questions
 - None logged yet.
