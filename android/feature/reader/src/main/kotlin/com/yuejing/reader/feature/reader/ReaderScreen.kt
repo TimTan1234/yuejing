@@ -3,6 +3,7 @@ package com.yuejing.reader.feature.reader
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -11,44 +12,41 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -63,7 +61,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.Chapter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,17 +73,29 @@ fun ReaderScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val brandName = stringResource(R.string.reader_brand_name)
 
-    ImmersiveSystemBarsEffect(showSystemBars = uiState.isMenuVisible || uiState.isTocVisible)
+    val panelColors = remember(uiState.settings.colorPreset) {
+        ReaderPanelColors.from(uiState.settings.colorPreset)
+    }
+
+    val focusRequester = remember { FocusRequester() }
+    var canvasViewRef by remember { mutableStateOf<ReaderCanvasView?>(null) }
+
+    ImmersiveSystemBarsEffect(showSystemBars = uiState.isAnyOverlayOpen)
+
+    // 菜单与面板全部关闭后，把焦点归还给阅读页以接收音量键
+    LaunchedEffect(uiState.isAnyOverlayOpen) {
+        if (!uiState.isAnyOverlayOpen) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.saveProgressNow()
     }
 
     BackHandler {
-        when {
-            uiState.isTocVisible -> viewModel.closeToc()
-            uiState.isMenuVisible -> viewModel.hideMenu()
-            else -> onBack()
+        if (!viewModel.navigateBackPanel()) {
+            onBack()
         }
     }
 
@@ -95,7 +104,36 @@ fun ReaderScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(backgroundColor),
+            .background(backgroundColor)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                val settings = uiState.settings
+                if (!settings.volumeKeyTurn || uiState.isAnyOverlayOpen) {
+                    return@onPreviewKeyEvent false
+                }
+                val native = keyEvent.nativeKeyEvent
+                val isVolDown = native.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+                val isVolUp = native.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                if (!isVolDown && !isVolUp) return@onPreviewKeyEvent false
+
+                when (native.action) {
+                    KeyEvent.ACTION_DOWN -> {
+                        if (native.repeatCount == 0) {
+                            val turnNext = if (settings.volumeKeyReversed) isVolUp else isVolDown
+                            if (turnNext) {
+                                canvasViewRef?.animateNext()
+                            } else {
+                                canvasViewRef?.animatePrev()
+                            }
+                        }
+                        true
+                    }
+
+                    KeyEvent.ACTION_UP -> true
+                    else -> false
+                }
+            },
     ) {
         AndroidView(
             factory = { ctx ->
@@ -104,9 +142,11 @@ fun ReaderScreen(
                     onTurnNext = viewModel::turnNext
                     onTurnPrev = viewModel::turnPrev
                     onToggleMenu = viewModel::toggleMenu
+                    canvasViewRef = this
                 }
             },
             update = { view ->
+                canvasViewRef = view
                 view.onViewportChanged = viewModel::onViewportChanged
                 view.onTurnNext = viewModel::turnNext
                 view.onTurnPrev = viewModel::turnPrev
@@ -161,106 +201,117 @@ fun ReaderScreen(
             }
         }
 
-        // 顶部临时菜单栏
+        // 顶部菜单栏（跟随阅读配色）
         AnimatedVisibility(
-            visible = uiState.isMenuVisible,
+            visible = uiState.isMenuVisible && uiState.activePanel == ReaderPanel.NONE,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.statusBarsPadding()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.reader_back),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Text(
-                            text = uiState.bookTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 16.dp),
-                        )
-                    }
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = YueJingThemeTokens.extendedColors.divider,
-                    )
-                }
-            }
+            ReaderTopMenuBar(
+                bookTitle = uiState.bookTitle,
+                colors = panelColors,
+                onBack = onBack,
+            )
         }
 
-        // 底部临时菜单栏
+        // 底部菜单栏（两行：章节滑块 + 4 图标按钮，跟随阅读配色）
         AnimatedVisibility(
-            visible = uiState.isMenuVisible,
+            visible = uiState.isMenuVisible && uiState.activePanel == ReaderPanel.NONE,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.navigationBarsPadding()) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = YueJingThemeTokens.extendedColors.divider,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            enabled = uiState.currentChapterIndex > 0,
-                            onClick = viewModel::prevChapter,
-                        ) {
-                            Text(text = stringResource(R.string.reader_prev_chapter))
-                        }
-                        TextButton(onClick = viewModel::openToc) {
-                            Text(text = stringResource(R.string.reader_toc))
-                        }
-                        TextButton(
-                            enabled = uiState.currentChapterIndex + 1 < uiState.chapters.size,
-                            onClick = viewModel::nextChapter,
-                        ) {
-                            Text(text = stringResource(R.string.reader_next_chapter))
-                        }
-                    }
-                }
-            }
+            ReaderBottomMenuBar(
+                chapters = uiState.chapters,
+                currentChapterIndex = uiState.currentChapterIndex,
+                colors = panelColors,
+                onPrevChapter = viewModel::prevChapter,
+                onNextChapter = viewModel::nextChapter,
+                onJumpToChapter = viewModel::jumpToChapter,
+                onOpenToc = { viewModel.openPanel(ReaderPanel.TOC) },
+                onToggleDayNight = viewModel::toggleDayNight,
+                onOpenPageTurn = { viewModel.openPanel(ReaderPanel.SETTINGS) },
+                onOpenSettings = { viewModel.openPanel(ReaderPanel.SETTINGS) },
+            )
+        }
+
+        // 全屏覆盖层：「更多设置」
+        AnimatedVisibility(
+            visible = uiState.activePanel == ReaderPanel.MORE_SETTINGS,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            MoreSettingsOverlay(
+                settings = uiState.settings,
+                isCurrentFontVariable = uiState.isCurrentFontVariable,
+                viewportWidthDp = uiState.viewportWidthDp,
+                colors = panelColors,
+                onBack = { viewModel.navigateBackPanel() },
+                onUpdateThrottled = viewModel::updateSettingsThrottled,
+                onUpdateImmediate = viewModel::updateSettingsImmediate,
+                onOpenTapZones = { viewModel.openPanel(ReaderPanel.TAP_ZONES) },
+                onResetTypography = viewModel::resetTypography,
+            )
+        }
+
+        // 全屏覆盖层：「点击区域」
+        AnimatedVisibility(
+            visible = uiState.activePanel == ReaderPanel.TAP_ZONES,
+            enter = fadeIn() + slideInVertically { it / 6 },
+            exit = fadeOut() + slideOutVertically { it / 6 },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            TapZonesOverlay(
+                settings = uiState.settings,
+                colors = panelColors,
+                onBack = { viewModel.navigateBackPanel() },
+                onSelectMode = viewModel::selectTapZoneMode,
+                onSaveCustomGrid = viewModel::saveCustomTapGrid,
+            )
         }
     }
 
-    if (uiState.isTocVisible) {
+    // 半屏面板：「文字设置」
+    if (uiState.activePanel == ReaderPanel.SETTINGS) {
+        ReaderSettingsBottomSheet(
+            settings = uiState.settings,
+            fonts = uiState.fonts,
+            fontManager = viewModel.fontManager,
+            viewportWidthDp = uiState.viewportWidthDp,
+            fontImportError = uiState.fontImportError,
+            colors = panelColors,
+            onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
+            onSelectMarginStop = { marginDp ->
+                viewModel.updateSettingsImmediate { it.copy(horizontalMarginDp = marginDp) }
+            },
+            onSelectLineHeightStop = { lineHeight ->
+                viewModel.updateSettingsImmediate { it.copy(lineHeightMultiplier = lineHeight) }
+            },
+            onSelectFont = viewModel::selectFont,
+            onImportFonts = viewModel::importFonts,
+            onDeleteFont = viewModel::deleteFont,
+            onDismissFontError = viewModel::clearFontImportError,
+            onStepFontSize = viewModel::stepFontSize,
+            onSelectTheme = viewModel::selectColorPreset,
+            onOpenMoreSettings = { viewModel.openPanel(ReaderPanel.MORE_SETTINGS) },
+        )
+    }
+
+    // 半屏面板：「目录」
+    if (uiState.activePanel == ReaderPanel.TOC) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = viewModel::closeToc,
+            onDismissRequest = { viewModel.openPanel(ReaderPanel.NONE) },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = panelColors.background,
         ) {
             ReaderTocSheetContent(
                 bookTitle = uiState.bookTitle,
                 chapters = uiState.chapters,
                 currentChapterIndex = uiState.currentChapterIndex,
+                colors = panelColors,
                 onSelectChapter = viewModel::jumpToChapter,
             )
         }
@@ -277,6 +328,7 @@ private fun ReaderTocSheetContent(
     bookTitle: String,
     chapters: List<Chapter>,
     currentChapterIndex: Int,
+    colors: ReaderPanelColors,
     onSelectChapter: (Int) -> Unit,
 ) {
     val (rows, currentRowIndex) = remember(chapters, currentChapterIndex) {
@@ -317,7 +369,7 @@ private fun ReaderTocSheetContent(
             Text(
                 text = bookTitle,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = colors.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -327,12 +379,12 @@ private fun ReaderTocSheetContent(
                     stringResource(R.string.reader_chapter_count, chapters.size)
                 }",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.secondaryText,
             )
         }
         HorizontalDivider(
             thickness = 0.5.dp,
-            color = YueJingThemeTokens.extendedColors.divider,
+            color = colors.divider,
         )
         LazyColumn(
             state = listState,
@@ -353,13 +405,13 @@ private fun ReaderTocSheetContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.background)
+                                .background(colors.surfaceElevated)
                                 .padding(horizontal = 20.dp, vertical = 10.dp),
                         ) {
                             Text(
                                 text = row.title,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = colors.accent,
                             )
                         }
                     }
@@ -376,18 +428,14 @@ private fun ReaderTocSheetContent(
                                 text = row.chapter.title,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isCurrent) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                color = if (isCurrent) colors.accent else colors.text,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                         HorizontalDivider(
                             thickness = 0.5.dp,
-                            color = YueJingThemeTokens.extendedColors.divider,
+                            color = colors.divider,
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }

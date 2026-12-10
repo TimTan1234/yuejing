@@ -10,4 +10,82 @@
     <string name="reader_retry">重试</string>
     <string name="reader_toc_title">目录</string>
     <string name="reader_chapter_count">共 %1$d 章</string>
+
+    <!-- 底部菜单 -->
+    <string name="reader_menu_night">夜间</string>
+    <string name="reader_menu_day">日间</string>
+    <string name="reader_menu_page_turn">翻页</string>
+    <string name="reader_menu_settings">设置</string>
+
+    <!-- 设置半屏面板 -->
+    <string name="reader_settings_title">文字设置</string>
+    <string name="reader_settings_collapse">收起</string>
+    <string name="reader_settings_margin">边距</string>
+    <string name="reader_settings_margin_narrow">窄</string>
+    <string name="reader_settings_margin_wide">宽</string>
+    <string name="reader_settings_line_height">行距</string>
+    <string name="reader_settings_line_height_small">小</string>
+    <string name="reader_settings_line_height_large">大</string>
+    <string name="reader_settings_font_size">字号</string>
+    <string name="reader_settings_font_decrease">A−</string>
+    <string name="reader_settings_font_increase">A+</string>
+    <string name="reader_settings_font">字体</string>
+    <string name="reader_settings_theme">主题</string>
+    <string name="reader_settings_page_turn">翻页</string>
+    <string name="reader_settings_page_turn_cover">覆盖</string>
+    <string name="reader_settings_page_turn_scroll">上下滚动</string>
+    <string name="reader_settings_page_turn_curl">仿真</string>
+    <string name="reader_settings_coming_soon">即将支持</string>
+    <string name="reader_settings_more">更多设置</string>
+
+    <!-- 主题名称 -->
+    <string name="reader_theme_charcoal_dark">炭灰暗黑</string>
+    <string name="reader_theme_minimal_white">极简白</string>
+    <string name="reader_theme_parchment">暖纸</string>
+    <string name="reader_theme_eye_care_green">护眼淡绿</string>
+    <string name="reader_theme_amoled_black">纯黑</string>
+
+    <!-- 更多设置全屏页 -->
+    <string name="reader_more_title">更多设置</string>
+    <string name="reader_more_line_height">行距</string>
+    <string name="reader_more_paragraph_spacing">段距</string>
+    <string name="reader_more_letter_spacing">字距</string>
+    <string name="reader_more_horizontal_margin">左右边距</string>
+    <string name="reader_more_font_weight">字重</string>
+    <string name="reader_more_first_line_indent">首行缩进</string>
+    <string name="reader_more_justify">两端对齐</string>
+    <string name="reader_more_punctuation_compression">标点挤压</string>
+    <string name="reader_more_volume_key_turn">音量键翻页</string>
+    <string name="reader_more_volume_key_reversed">音量键反向</string>
+    <string name="reader_more_tap_zones">点击区域</string>
+    <string name="reader_more_reset_typography">恢复默认排版</string>
+
+    <!-- 字体页 -->
+    <string name="reader_fonts_title">字体</string>
+    <string name="reader_fonts_builtin_source_han">思源黑体</string>
+    <string name="reader_fonts_system">系统字体</string>
+    <string name="reader_fonts_import">＋ 导入字体</string>
+    <string name="reader_fonts_invalid_file">字体文件无效</string>
+    <string name="reader_fonts_import_partial_failed">部分字体文件无效：%1$s</string>
+    <string name="reader_fonts_delete_title">删除字体</string>
+    <string name="reader_fonts_delete_message">确定删除已导入的字体「%1$s」吗？</string>
+    <string name="reader_fonts_delete_confirm">删除</string>
+    <string name="reader_fonts_delete_cancel">取消</string>
+    <string name="reader_fonts_long_press_hint">长按已导入的字体可删除</string>
+
+    <!-- 点击区域页 -->
+    <string name="reader_tap_zones_title">点击区域</string>
+    <string name="reader_tap_mode_standard">标准</string>
+    <string name="reader_tap_mode_standard_desc">左 30% 上一页，中 40% 菜单，右 30% 下一页</string>
+    <string name="reader_tap_mode_full_next">全屏下一页</string>
+    <string name="reader_tap_mode_full_next_desc">中间 40%×40% 菜单，其余区域下一页</string>
+    <string name="reader_tap_mode_left_hand">左手模式</string>
+    <string name="reader_tap_mode_left_hand_desc">左 30% 下一页，中 40% 菜单，右 30% 上一页</string>
+    <string name="reader_tap_mode_custom">自定义</string>
+    <string name="reader_tap_mode_custom_desc">点击九宫格切换动作</string>
+    <string name="reader_tap_action_prev">上一页</string>
+    <string name="reader_tap_action_next">下一页</string>
+    <string name="reader_tap_action_menu">菜单</string>
+    <string name="reader_tap_custom_need_menu">至少保留 1 格为菜单</string>
+    <string name="reader_tap_custom_save">保存自定义布局</string>
 </resources>

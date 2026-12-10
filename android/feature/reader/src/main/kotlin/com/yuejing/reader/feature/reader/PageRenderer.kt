@@ -143,7 +143,7 @@ internal class PageRenderer(
             colorArgb = preset.bodyArgb,
         )
         val titlePaint = fontManager.createTextPaint(
-            typeface = fontManager.getTypeface(settings.fontId, ReaderFontManager.TITLE_WEIGHT),
+            typeface = fontManager.getTitleTypeface(settings.fontId),
             textSizePx = titleFontPx,
             colorArgb = preset.bodyArgb,
         )
@@ -354,7 +354,7 @@ internal class PageRenderer(
 
         // 卷名：y = 18.6%，字号 1.40 × bodyFontPx，Bold，正文色
         val volumeTitlePaint = fontManager.createTextPaint(
-            typeface = fontManager.getTypeface(settings.fontId, ReaderFontManager.TITLE_WEIGHT),
+            typeface = fontManager.getTitleTypeface(settings.fontId),
             textSizePx = bodyFontPx * 1.40f,
             colorArgb = preset.bodyArgb,
         ).apply { textAlign = Paint.Align.CENTER }

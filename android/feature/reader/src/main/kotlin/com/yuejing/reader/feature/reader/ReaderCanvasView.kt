@@ -21,6 +21,8 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
 import com.yuejing.reader.core.model.ReaderSettings
+import com.yuejing.reader.core.model.TapAction
+import com.yuejing.reader.core.model.tapActionAt
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -297,7 +299,7 @@ internal class ReaderCanvasView(
                 if (isDragging) {
                     finishDrag(vx)
                 } else {
-                    handleTap(event.x)
+                    handleTap(event.x, event.y)
                 }
                 isDragging = false
                 return true
@@ -320,29 +322,39 @@ internal class ReaderCanvasView(
         return super.onTouchEvent(event)
     }
 
-    private fun handleTap(x: Float) {
+    fun animateNext() {
         val w = width.toFloat()
-        val triple = pageTriple
-        when {
-            x < w * 0.30f -> {
-                if (triple?.prev != null) {
-                    dragDirection = DragDirection.PREV
-                    dragOffsetX = 0f
-                    animateTo(w) { commitTurnPrev() }
-                }
-            }
+        if (w <= 0f) return
+        pageAnimator?.takeIf { it.isRunning }?.end()
+        pageAnimator = null
+        if (pageTriple?.next != null) {
+            dragDirection = DragDirection.NEXT
+            dragOffsetX = 0f
+            animateTo(-w) { commitTurnNext() }
+        }
+    }
 
-            x > w * 0.70f -> {
-                if (triple?.next != null) {
-                    dragDirection = DragDirection.NEXT
-                    dragOffsetX = 0f
-                    animateTo(-w) { commitTurnNext() }
-                }
-            }
+    fun animatePrev() {
+        val w = width.toFloat()
+        if (w <= 0f) return
+        pageAnimator?.takeIf { it.isRunning }?.end()
+        pageAnimator = null
+        if (pageTriple?.prev != null) {
+            dragDirection = DragDirection.PREV
+            dragOffsetX = 0f
+            animateTo(w) { commitTurnPrev() }
+        }
+    }
 
-            else -> {
-                onToggleMenu?.invoke()
-            }
+    private fun handleTap(x: Float, y: Float) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val settings = pageTriple?.settings ?: return
+        when (settings.tapActionAt((x / w).coerceIn(0f, 1f), (y / h).coerceIn(0f, 1f))) {
+            TapAction.PREV -> animatePrev()
+            TapAction.NEXT -> animateNext()
+            TapAction.MENU -> onToggleMenu?.invoke()
         }
     }
 

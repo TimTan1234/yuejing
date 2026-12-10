@@ -3,16 +3,23 @@ package com.yuejing.reader.feature.reader
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.LruCache
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.yuejing.reader.core.data.FontRepository
 import com.yuejing.reader.core.data.ReaderBook
+import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.data.ReaderRepository
 import com.yuejing.reader.core.datastore.ReaderSettingsDataSource
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
+import com.yuejing.reader.core.model.TapAction
+import com.yuejing.reader.core.model.TapZoneMode
+import com.yuejing.reader.core.model.resetTypography
 import com.yuejing.reader.core.readerengine.ChapterLayout
 import com.yuejing.reader.core.readerengine.ChapterTypesetter
 import com.yuejing.reader.core.readerengine.Page
@@ -37,6 +44,14 @@ import javax.inject.Inject
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+internal enum class ReaderPanel {
+    NONE,
+    TOC,
+    SETTINGS,
+    MORE_SETTINGS,
+    TAP_ZONES,
+}
+
 internal data class ReaderUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
@@ -46,14 +61,22 @@ internal data class ReaderUiState(
     val settings: ReaderSettings = ReaderSettings(),
     val pageTriple: ReaderPageTriple? = null,
     val isMenuVisible: Boolean = false,
-    val isTocVisible: Boolean = false,
-)
+    val activePanel: ReaderPanel = ReaderPanel.NONE,
+    val fonts: List<ReaderFont> = emptyList(),
+    val isCurrentFontVariable: Boolean = false,
+    val viewportWidthDp: Float = 360f,
+    val fontImportError: String? = null,
+) {
+    val isAnyOverlayOpen: Boolean
+        get() = isMenuVisible || activePanel != ReaderPanel.NONE
+}
 
 @HiltViewModel
 internal class ReaderViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val readerRepository: ReaderRepository,
     private val settingsDataSource: ReaderSettingsDataSource,
+    private val fontRepository: FontRepository,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -84,24 +107,72 @@ internal class ReaderViewModel @Inject constructor(
 
     private var layoutJob: Job? = null
     private var saveProgressJob: Job? = null
+    private var throttledSettingsJob: Job? = null
+    private var pendingSettingsTransform: ((ReaderSettings) -> ReaderSettings)? = null
+    private var lastSettingsWriteTimeMs = 0L
     private var lastLayoutKey: LayoutConfigKey? = null
 
     init {
         observeSettings()
+        observeFonts()
         openBook()
+    }
+
+    private fun observeFonts() {
+        viewModelScope.launch {
+            fontRepository.fonts.collect { fontList ->
+                fontManager.updateFonts(fontList)
+                val isVar = fontManager.isVariableFont(currentSettings.fontId)
+                _uiState.update {
+                    it.copy(
+                        fonts = fontList,
+                        isCurrentFontVariable = isVar,
+                    )
+                }
+                if (readerBook != null && viewportWidthPx > 0 && viewportHeightPx > 0 &&
+                    currentSettings.fontId.startsWith(ReaderFontManager.FILE_FONT_PREFIX)
+                ) {
+                    relayoutFromCurrentPosition()
+                }
+            }
+        }
     }
 
     private fun observeSettings() {
         viewModelScope.launch {
             settingsDataSource.settings.collect { newSettings ->
                 val changed = newSettings != currentSettings
+                val needsRelayout = hasLayoutRelevantChange(currentSettings, newSettings)
                 currentSettings = newSettings
-                _uiState.update { it.copy(settings = newSettings) }
+                val isVar = fontManager.isVariableFont(newSettings.fontId)
+                _uiState.update {
+                    it.copy(
+                        settings = newSettings,
+                        isCurrentFontVariable = isVar,
+                    )
+                }
                 if (changed && readerBook != null && viewportWidthPx > 0 && viewportHeightPx > 0) {
-                    relayoutFromCurrentPosition()
+                    if (needsRelayout) {
+                        relayoutFromCurrentPosition()
+                    } else {
+                        emitPageTriple()
+                    }
                 }
             }
         }
+    }
+
+    private fun hasLayoutRelevantChange(old: ReaderSettings, new: ReaderSettings): Boolean {
+        return old.fontSizeSp != new.fontSizeSp ||
+            old.lineHeightMultiplier != new.lineHeightMultiplier ||
+            old.paragraphSpacingEm != new.paragraphSpacingEm ||
+            old.letterSpacingEm != new.letterSpacingEm ||
+            old.horizontalMarginDp != new.horizontalMarginDp ||
+            old.firstLineIndent != new.firstLineIndent ||
+            old.justify != new.justify ||
+            old.punctuationCompression != new.punctuationCompression ||
+            old.fontWeight != new.fontWeight ||
+            old.fontId != new.fontId
     }
 
     fun retry() {
@@ -153,6 +224,10 @@ internal class ReaderViewModel @Inject constructor(
         viewportWidthPx = widthPx
         viewportHeightPx = heightPx
         cutoutTopPx = cutoutTop
+        val density = appContext.resources.displayMetrics.density
+        if (density > 0f) {
+            _uiState.update { it.copy(viewportWidthDp = widthPx / density) }
+        }
 
         if (readerBook == null) return
         if (sizeChanged || lastLayoutKey == null) {
@@ -164,8 +239,8 @@ internal class ReaderViewModel @Inject constructor(
 
     fun toggleMenu() {
         _uiState.update { state ->
-            if (state.isTocVisible) {
-                state.copy(isTocVisible = false, isMenuVisible = false)
+            if (state.activePanel != ReaderPanel.NONE) {
+                state.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false)
             } else {
                 state.copy(isMenuVisible = !state.isMenuVisible)
             }
@@ -173,15 +248,171 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun hideMenu() {
-        _uiState.update { it.copy(isMenuVisible = false, isTocVisible = false) }
+        _uiState.update { it.copy(isMenuVisible = false, activePanel = ReaderPanel.NONE) }
     }
 
-    fun openToc() {
-        _uiState.update { it.copy(isTocVisible = true) }
+    fun openPanel(panel: ReaderPanel) {
+        _uiState.update {
+            it.copy(
+                activePanel = panel,
+                isMenuVisible = panel == ReaderPanel.NONE && it.isMenuVisible,
+                fontImportError = if (panel == ReaderPanel.SETTINGS) null else it.fontImportError,
+            )
+        }
     }
 
-    fun closeToc() {
-        _uiState.update { it.copy(isTocVisible = false) }
+    fun navigateBackPanel(): Boolean {
+        val state = _uiState.value
+        return when (state.activePanel) {
+            ReaderPanel.TAP_ZONES -> {
+                _uiState.update { it.copy(activePanel = ReaderPanel.MORE_SETTINGS) }
+                true
+            }
+            ReaderPanel.MORE_SETTINGS -> {
+                _uiState.update { it.copy(activePanel = ReaderPanel.SETTINGS) }
+                true
+            }
+            ReaderPanel.SETTINGS, ReaderPanel.TOC -> {
+                _uiState.update { it.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false) }
+                true
+            }
+            ReaderPanel.NONE -> {
+                if (state.isMenuVisible) {
+                    _uiState.update { it.copy(isMenuVisible = false) }
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    fun updateSettingsImmediate(transform: (ReaderSettings) -> ReaderSettings) {
+        throttledSettingsJob?.cancel()
+        pendingSettingsTransform = null
+        lastSettingsWriteTimeMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            settingsDataSource.update(transform)
+        }
+    }
+
+    fun updateSettingsThrottled(transform: (ReaderSettings) -> ReaderSettings) {
+        pendingSettingsTransform = transform
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastSettingsWriteTimeMs
+        if (elapsed >= SLIDER_THROTTLE_MS) {
+            flushPendingSettings()
+        } else if (throttledSettingsJob?.isActive != true) {
+            throttledSettingsJob = viewModelScope.launch {
+                delay(SLIDER_THROTTLE_MS - elapsed)
+                flushPendingSettings()
+            }
+        }
+    }
+
+    private fun flushPendingSettings() {
+        val transform = pendingSettingsTransform ?: return
+        pendingSettingsTransform = null
+        lastSettingsWriteTimeMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            settingsDataSource.update(transform)
+        }
+    }
+
+    fun toggleDayNight() {
+        updateSettingsImmediate { s ->
+            val isDark = s.colorPreset == ReaderColorPreset.CHARCOAL_DARK ||
+                s.colorPreset == ReaderColorPreset.AMOLED_BLACK
+            if (isDark) {
+                val targetLight = if (
+                    s.lastLightPreset == ReaderColorPreset.CHARCOAL_DARK ||
+                    s.lastLightPreset == ReaderColorPreset.AMOLED_BLACK
+                ) {
+                    ReaderColorPreset.MINIMAL_WHITE
+                } else {
+                    s.lastLightPreset
+                }
+                s.copy(colorPreset = targetLight)
+            } else {
+                s.copy(
+                    colorPreset = ReaderColorPreset.CHARCOAL_DARK,
+                    lastLightPreset = s.colorPreset,
+                )
+            }
+        }
+    }
+
+    fun selectColorPreset(preset: ReaderColorPreset) {
+        updateSettingsImmediate { s ->
+            val isLight = preset != ReaderColorPreset.CHARCOAL_DARK &&
+                preset != ReaderColorPreset.AMOLED_BLACK
+            if (isLight) {
+                s.copy(colorPreset = preset, lastLightPreset = preset)
+            } else {
+                s.copy(colorPreset = preset)
+            }
+        }
+    }
+
+    fun stepFontSize(deltaSp: Float) {
+        updateSettingsImmediate { s ->
+            val next = ((s.fontSizeSp + deltaSp) * 2f).roundToInt() / 2f
+            s.copy(fontSizeSp = next.coerceIn(14f, 32f))
+        }
+    }
+
+    fun resetTypography() {
+        updateSettingsImmediate { it.resetTypography() }
+    }
+
+    fun selectFont(fontId: String) {
+        updateSettingsImmediate { it.copy(fontId = fontId) }
+    }
+
+    fun importFonts(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val result = fontRepository.import(uris)
+            val err = when {
+                result.failedNames.isEmpty() -> null
+                result.imported.isEmpty() -> appContext.getString(R.string.reader_fonts_invalid_file)
+                else -> appContext.getString(
+                    R.string.reader_fonts_import_partial_failed,
+                    result.failedNames.joinToString("、"),
+                )
+            }
+            _uiState.update { it.copy(fontImportError = err) }
+        }
+    }
+
+    fun clearFontImportError() {
+        _uiState.update { it.copy(fontImportError = null) }
+    }
+
+    fun deleteFont(fontId: String) {
+        viewModelScope.launch {
+            fontRepository.delete(fontId)
+            fontManager.clearCacheForFont(fontId)
+            if (currentSettings.fontId == fontId) {
+                settingsDataSource.update {
+                    it.copy(fontId = ReaderFontManager.HANYI_ZHONGHEI_JIAN_ID)
+                }
+            }
+        }
+    }
+
+    fun selectTapZoneMode(mode: TapZoneMode) {
+        updateSettingsImmediate { it.copy(tapZoneMode = mode) }
+    }
+
+    fun saveCustomTapGrid(grid: List<TapAction>) {
+        if (grid.size != 9 || TapAction.MENU !in grid) return
+        updateSettingsImmediate {
+            it.copy(
+                tapZoneMode = TapZoneMode.CUSTOM,
+                customTapGrid = grid,
+            )
+        }
     }
 
     fun turnNext() {
@@ -237,7 +468,7 @@ internal class ReaderViewModel @Inject constructor(
             it.copy(
                 currentChapterIndex = chapterIndex,
                 isMenuVisible = false,
-                isTocVisible = false,
+                activePanel = ReaderPanel.NONE,
             )
         }
         ensureChapterReadyAndPreload(targetChapter = chapterIndex, jumpToLastPage = false)
@@ -370,7 +601,7 @@ internal class ReaderViewModel @Inject constructor(
             val layout = withContext(Dispatchers.Default) {
                 val spec = buildTypesetSpec(key.widthPx, key.heightPx, key.settings)
                 val bodyTypeface = fontManager.getTypeface(key.settings.fontId, key.settings.fontWeight)
-                val titleTypeface = fontManager.getTypeface(key.settings.fontId, ReaderFontManager.TITLE_WEIGHT)
+                val titleTypeface = fontManager.getTitleTypeface(key.settings.fontId)
                 val typesetter = ChapterTypesetter(
                     spec = spec,
                     body = fontManager.createMeasurer(bodyTypeface, spec.bodyFontPx),
@@ -450,6 +681,7 @@ internal class ReaderViewModel @Inject constructor(
             titleFontPx = titleFontPx,
             titleLineHeightPx = titleLineHeightPx,
             titleGapAfterPx = lineHeightPx,
+            punctuationCompression = settings.punctuationCompression,
         )
     }
 
@@ -610,5 +842,6 @@ internal class ReaderViewModel @Inject constructor(
 
     private companion object {
         const val SAVE_DEBOUNCE_MS = 500L
+        const val SLIDER_THROTTLE_MS = 150L
     }
 }
