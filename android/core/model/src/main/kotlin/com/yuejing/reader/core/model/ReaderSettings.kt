@@ -16,7 +16,7 @@ enum class ReaderColorPreset(
 }
 
 data class ReaderSettings(
-    val fontSizeSp: Float = 21f,
+    val fontSizeSp: Float = 20f,
     val lineHeightMultiplier: Float = 1.40f,
     val paragraphSpacingEm: Float = 0.70f,
     val letterSpacingEm: Float = 0f,
