@@ -1,0 +1,31 @@
+package com.yuejing.reader.core.database
+
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
+
+@Database(
+    entities = [
+        BookEntity::class,
+        BookFileEntity::class,
+        ShelfGroupEntity::class,
+        ChapterEntity::class,
+        ReadingProgressEntity::class,
+        BookmarkEntity::class,
+        HighlightNoteEntity::class,
+        ReadingSessionEntity::class,
+    ],
+    version = 1,
+    exportSchema = true,
+)
+@TypeConverters(DatabaseConverters::class)
+abstract class YueJingDatabase : RoomDatabase() {
+    abstract fun bookDao(): BookDao
+    abstract fun bookFileDao(): BookFileDao
+    abstract fun shelfGroupDao(): ShelfGroupDao
+    abstract fun chapterDao(): ChapterDao
+    abstract fun readingProgressDao(): ReadingProgressDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun highlightNoteDao(): HighlightNoteDao
+    abstract fun readingSessionDao(): ReadingSessionDao
+}

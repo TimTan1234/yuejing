@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookshelf_title">书架</string>
+    <string name="bookshelf_empty_title">书架空空如也</string>
+    <string name="bookshelf_empty_subtitle">去书库导入一本吧</string>
+    <string name="bookshelf_chapter_count">共 %1$d 章</string>
+    <string name="bookshelf_toc_title">目录</string>
+    <string name="bookshelf_toc_empty">暂无章节目录</string>
+</resources>

@@ -1,0 +1,216 @@
+package com.yuejing.reader.core.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import androidx.room.withTransaction
+import com.yuejing.reader.core.database.BookDao
+import com.yuejing.reader.core.database.BookEntity
+import com.yuejing.reader.core.database.BookFileDao
+import com.yuejing.reader.core.database.BookFileEntity
+import com.yuejing.reader.core.database.ChapterDao
+import com.yuejing.reader.core.database.ChapterEntity
+import com.yuejing.reader.core.database.YueJingDatabase
+import com.yuejing.reader.core.model.ReadStatus
+import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.parser.BookKey
+import com.yuejing.reader.core.parser.ParseException
+import com.yuejing.reader.core.parser.ParsedBook
+import com.yuejing.reader.core.parser.epub.EpubParser
+import com.yuejing.reader.core.parser.txt.TxtParser
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+import javax.inject.Inject
+
+data class ImportResult(val imported: Int, val reused: Int, val failures: List<ImportFailure>)
+
+data class ImportFailure(val fileName: String, val reason: String)
+
+class BookImportRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val database: YueJingDatabase,
+    private val bookDao: BookDao,
+    private val bookFileDao: BookFileDao,
+    private val chapterDao: ChapterDao,
+) {
+    private val booksDir get() = File(context.filesDir, "books")
+    private val coversDir get() = File(context.filesDir, "covers")
+
+    suspend fun import(uris: List<Uri>): ImportResult = withContext(Dispatchers.IO) {
+        var imported = 0
+        var reused = 0
+        val failures = mutableListOf<ImportFailure>()
+        for (uri in uris) {
+            val name = displayName(uri)
+            try {
+                if (importOne(uri, name)) imported++ else reused++
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ParseException) {
+                failures += ImportFailure(name, e.message ?: FAILED)
+            } catch (e: Exception) {
+                Log.w(TAG, "Import failed: $name", e)
+                failures += ImportFailure(name, FAILED)
+            }
+        }
+        ImportResult(imported, reused, failures)
+    }
+
+    /** Returns true when a new book was created, false when an existing record was reused. */
+    private suspend fun importOne(uri: Uri, name: String): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext != "txt" && ext != "epub") throw ParseException("仅支持 txt 和 epub 文件")
+
+        val tmpDir = File(booksDir, "tmp").apply { mkdirs() }
+        val tmp = File(tmpDir, "${UUID.randomUUID()}.tmp")
+        var finalFile: File? = null
+        var coverFile: File? = null
+        var committed = false
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw ParseException("无法读取文件")
+            input.use { src -> tmp.outputStream().use { src.copyTo(it) } }
+
+            val key = BookKey.compute(tmp)
+            val existing = bookDao.getByBookKey(key)
+            val now = System.currentTimeMillis()
+
+            if (existing != null) {
+                val fileRow = bookFileDao.getByBookId(existing.id)
+                val fileMissing = fileRow == null || !File(fileRow.localFilePath).exists()
+                var newFileRow: BookFileEntity? = null
+                var newChapters: List<ChapterEntity>? = null
+                if (fileMissing) {
+                    val parsed = parse(tmp, name, ext)
+                    finalFile = File(booksDir, "${existing.id}.$ext")
+                    moveFile(tmp, finalFile)
+                    coverFile = writeCover(existing.id, parsed)
+                    newFileRow = BookFileEntity(
+                        bookId = existing.id,
+                        localFilePath = finalFile.absolutePath,
+                        charset = parsed.charset,
+                        coverPath = coverFile?.absolutePath ?: fileRow?.coverPath,
+                        fileSize = finalFile.length(),
+                    )
+                    // A record restored by sync has no local chapter rows yet; rebuild them from the file.
+                    newChapters = chapterEntities(existing.id, parsed)
+                }
+                if (newFileRow != null || existing.isDeleted) {
+                    database.withTransaction {
+                        newFileRow?.let { bookFileDao.upsert(it) }
+                        newChapters?.let {
+                            chapterDao.deleteByBookId(existing.id)
+                            chapterDao.insertAll(it)
+                        }
+                        if (existing.isDeleted) {
+                            bookDao.update(existing.copy(isDeleted = false, updatedAt = now))
+                        }
+                    }
+                }
+                committed = true
+                return false
+            }
+
+            val parsed = parse(tmp, name, ext)
+            val id = UUID.randomUUID().toString()
+            finalFile = File(booksDir, "$id.$ext")
+            moveFile(tmp, finalFile)
+            coverFile = writeCover(id, parsed)
+            val book = BookEntity(
+                id = id,
+                bookKey = key,
+                title = parsed.title,
+                author = parsed.author,
+                sourceType = parsed.sourceType,
+                totalChapters = parsed.chapters.size,
+                tocRegex = null,
+                readStatus = ReadStatus.UNREAD,
+                groupId = null,
+                isPinned = false,
+                pinnedAt = null,
+                lastReadAt = null,
+                addedAt = now,
+                updatedAt = now,
+                isDeleted = false,
+            )
+            val fileRow = BookFileEntity(
+                bookId = id,
+                localFilePath = finalFile.absolutePath,
+                charset = parsed.charset,
+                coverPath = coverFile?.absolutePath,
+                fileSize = finalFile.length(),
+            )
+            val chapters = chapterEntities(id, parsed)
+            database.withTransaction {
+                bookDao.insert(book)
+                bookFileDao.upsert(fileRow)
+                chapterDao.insertAll(chapters)
+            }
+            committed = true
+            return true
+        } finally {
+            tmp.delete()
+            if (!committed) {
+                finalFile?.delete()
+                coverFile?.delete()
+            }
+        }
+    }
+
+    private fun chapterEntities(bookId: String, parsed: ParsedBook): List<ChapterEntity> =
+        parsed.chapters.map {
+            val start = it.byteStart
+            val end = it.byteEnd
+            ChapterEntity(
+                bookId = bookId,
+                chapterIndex = it.index,
+                title = it.title,
+                volumeTitle = it.volumeTitle,
+                href = it.href,
+                contentOffset = start,
+                contentLength = if (start != null && end != null) end - start else null,
+                globalCharStart = it.globalCharStart,
+                sourceUrl = null,
+                isCached = false,
+            )
+        }
+
+    private fun parse(file: File, name: String, ext: String): ParsedBook =
+        if (ext == "txt") TxtParser.parse(file, name) else EpubParser.parse(file)
+
+    private fun writeCover(bookId: String, parsed: ParsedBook): File? {
+        val bytes = parsed.coverImage ?: return null
+        val extension = parsed.coverExtension ?: return null
+        coversDir.mkdirs()
+        return File(coversDir, "$bookId.$extension").also { it.writeBytes(bytes) }
+    }
+
+    private fun moveFile(from: File, to: File) {
+        to.parentFile?.mkdirs()
+        if (!from.renameTo(to)) {
+            from.copyTo(to, overwrite = true)
+            from.delete()
+        }
+    }
+
+    private fun displayName(uri: Uri): String {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c ->
+                if (c.moveToFirst()) {
+                    val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (i >= 0) c.getString(i)?.let { return it }
+                }
+            }
+        return uri.lastPathSegment ?: "未知文件"
+    }
+
+    private companion object {
+        const val FAILED = "导入失败"
+        const val TAG = "BookImport"
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mine_title">我的</string>
+    <string name="mine_empty_title">阅读记录与偏好设置</string>
+    <string name="mine_empty_subtitle">阅读时长统计、划线笔记与同步配置将在此呈现</string>
+</resources>

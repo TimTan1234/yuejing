@@ -1,0 +1,122 @@
+package com.yuejing.reader.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface BookDao {
+    @Insert
+    suspend fun insert(entity: BookEntity)
+
+    @Update
+    suspend fun update(entity: BookEntity)
+
+    @Query("SELECT * FROM books WHERE id = :id")
+    suspend fun getById(id: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE bookKey = :bookKey")
+    suspend fun getByBookKey(bookKey: String): BookEntity?
+
+    @Query("SELECT * FROM books WHERE isDeleted = 0 ORDER BY addedAt DESC, id")
+    fun observeBookshelf(): Flow<List<BookEntity>>
+}
+
+@Dao
+interface BookFileDao {
+    @Insert
+    suspend fun insert(entity: BookFileEntity)
+
+    @Update
+    suspend fun update(entity: BookFileEntity)
+
+    @Upsert
+    suspend fun upsert(entity: BookFileEntity)
+
+    @Query("SELECT * FROM book_files WHERE bookId = :bookId")
+    suspend fun getByBookId(bookId: String): BookFileEntity?
+}
+
+@Dao
+interface ShelfGroupDao {
+    @Insert
+    suspend fun insert(entity: ShelfGroupEntity)
+
+    @Update
+    suspend fun update(entity: ShelfGroupEntity)
+
+    @Query("SELECT * FROM shelf_groups WHERE id = :id")
+    suspend fun getById(id: String): ShelfGroupEntity?
+}
+
+@Dao
+interface ChapterDao {
+    @Insert
+    suspend fun insert(entity: ChapterEntity): Long
+
+    @Update
+    suspend fun update(entity: ChapterEntity)
+
+    @Query("SELECT * FROM chapters WHERE id = :id")
+    suspend fun getById(id: Long): ChapterEntity?
+
+    @Insert
+    suspend fun insertAll(entities: List<ChapterEntity>)
+
+    @Query("DELETE FROM chapters WHERE bookId = :bookId")
+    suspend fun deleteByBookId(bookId: String)
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
+    fun observeByBookId(bookId: String): Flow<List<ChapterEntity>>
+}
+
+@Dao
+interface ReadingProgressDao {
+    @Insert
+    suspend fun insert(entity: ReadingProgressEntity)
+
+    @Update
+    suspend fun update(entity: ReadingProgressEntity)
+
+    @Query("SELECT * FROM reading_progress WHERE bookKey = :bookKey")
+    suspend fun getByBookKey(bookKey: String): ReadingProgressEntity?
+}
+
+@Dao
+interface BookmarkDao {
+    @Insert
+    suspend fun insert(entity: BookmarkEntity)
+
+    @Update
+    suspend fun update(entity: BookmarkEntity)
+
+    @Query("SELECT * FROM bookmarks WHERE id = :id")
+    suspend fun getById(id: String): BookmarkEntity?
+}
+
+@Dao
+interface HighlightNoteDao {
+    @Insert
+    suspend fun insert(entity: HighlightNoteEntity)
+
+    @Update
+    suspend fun update(entity: HighlightNoteEntity)
+
+    @Query("SELECT * FROM highlight_notes WHERE id = :id")
+    suspend fun getById(id: String): HighlightNoteEntity?
+}
+
+@Dao
+interface ReadingSessionDao {
+    @Insert
+    suspend fun insert(entity: ReadingSessionEntity)
+
+    @Update
+    suspend fun update(entity: ReadingSessionEntity)
+
+    @Query("SELECT * FROM reading_sessions WHERE id = :id")
+    suspend fun getById(id: String): ReadingSessionEntity?
+}

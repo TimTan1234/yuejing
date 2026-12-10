@@ -1,0 +1,26 @@
+package tmpbench
+import com.yuejing.reader.core.parser.txt.TxtParser
+import java.io.File
+import kotlin.test.Test
+class BenchTest {
+    @Test fun bench() {
+        val f = File.createTempFile("bench", ".txt")
+        val para = "　　他抬起头，看向远处的群山，心中涌起一股说不出的滋味。“走吧，”他说，“天快黑了。”\n"
+        f.outputStream().buffered().use { out ->
+            for (c in 1..2000) {
+                out.write("第${c}章 风起\n".toByteArray(charset("GB18030")))
+                repeat(300) { out.write(para.toByteArray(charset("GB18030"))) }
+            }
+        }
+        val rt = Runtime.getRuntime(); System.gc()
+        val t = System.nanoTime()
+        val book = TxtParser.parse(f, "bench.txt")
+        val ms = (System.nanoTime() - t) / 1_000_000
+        val t2 = System.nanoTime()
+        val ch = book.chapters[1000]
+        TxtParser.readChapter(f, book.charset!!, ch.byteStart!!, ch.byteEnd!!)
+        val ms2 = (System.nanoTime() - t2) / 1_000_000
+        println("BENCH size=${f.length()/1048576}MB chapters=${book.chapters.size} charset=${book.charset} parseMs=$ms readChapterMs=$ms2 usedMB=${(rt.totalMemory()-rt.freeMemory())/1048576}")
+        f.delete()
+    }
+}
