@@ -23,7 +23,9 @@ kotlin {
 
 dependencies {
     api(project(":core:model"))
+    api(project(":core:reader-engine"))
     implementation(project(":core:database"))
+    implementation(project(":core:datastore"))
     implementation(project(":core:parser"))
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

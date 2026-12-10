@@ -25,6 +25,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.yuejing.reader.feature.bookshelf.BookshelfScreen
 import com.yuejing.reader.feature.library.LibraryScreen
+import com.yuejing.reader.feature.reader.ReaderRoute
+import com.yuejing.reader.feature.reader.ReaderScreen
 import com.yuejing.reader.feature.settings.MineScreen
 import kotlinx.serialization.Serializable
 
@@ -55,25 +57,29 @@ fun YueJingApp() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
 
+    val isReader = destination?.hasRoute(ReaderRoute::class) == true
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         bottomBar = {
-            NavigationBar {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = destination?.hasRoute(tab.route::class) == true,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            if (!isReader) {
+                NavigationBar {
+                    tabs.forEach { tab ->
+                        NavigationBarItem(
+                            selected = destination?.hasRoute(tab.route::class) == true,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = null) },
-                        label = { Text(stringResource(tab.labelRes)) },
-                    )
+                            },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(stringResource(tab.labelRes)) },
+                        )
+                    }
                 }
             }
         },
@@ -81,13 +87,20 @@ fun YueJingApp() {
         NavHost(
             navController = navController,
             startDestination = BookshelfRoute,
-            modifier = Modifier
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding),
+            modifier = if (isReader) {
+                Modifier
+            } else {
+                Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+            },
         ) {
-            composable<BookshelfRoute> { BookshelfScreen() }
+            composable<BookshelfRoute> {
+                BookshelfScreen(onOpenBook = { navController.navigate(ReaderRoute(it)) })
+            }
             composable<LibraryRoute> { LibraryScreen() }
             composable<MineRoute> { MineScreen() }
+            composable<ReaderRoute> { ReaderScreen(onBack = { navController.popBackStack() }) }
         }
     }
 }

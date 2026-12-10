@@ -91,11 +91,17 @@ interface ChapterDao {
     suspend fun deleteByBookId(bookId: String)
 
     @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
+    suspend fun getByBookId(bookId: String): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
     fun observeByBookId(bookId: String): Flow<List<ChapterEntity>>
 }
 
 @Dao
 interface ReadingProgressDao {
+    @Upsert
+    suspend fun upsert(entity: ReadingProgressEntity)
+
     @Insert
     suspend fun insert(entity: ReadingProgressEntity)
 

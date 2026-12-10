@@ -7,29 +7,20 @@ import com.yuejing.reader.core.data.searchShelf
 import com.yuejing.reader.core.data.sortShelf
 import com.yuejing.reader.core.datastore.BookshelfPreferencesDataSource
 import com.yuejing.reader.core.model.Book
-import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.ShelfGroup
 import com.yuejing.reader.core.model.ShelfItem
 import com.yuejing.reader.core.model.ShelfSortOrder
 import com.yuejing.reader.core.model.ShelfViewMode
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-
-data class VolumeChapterGroup(
-    val volumeTitle: String?,
-    val chapters: List<Chapter>,
-)
 
 data class BookshelfUiState(
     val shelfItems: List<ShelfItem> = emptyList(),
@@ -44,8 +35,6 @@ data class BookshelfUiState(
     val selectedBookIds: Set<String> = emptySet(),
     val allSelectedPinned: Boolean = false,
     val openGroup: ShelfItem.GroupItem? = null,
-    val tocBook: Book? = null,
-    val tocVolumeGroups: List<VolumeChapterGroup> = emptyList(),
 )
 
 private data class InteractionState(
@@ -54,10 +43,8 @@ private data class InteractionState(
     val isManaging: Boolean = false,
     val selectedBookIds: Set<String> = emptySet(),
     val openGroupId: String? = null,
-    val tocBook: Book? = null,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class BookshelfViewModel @Inject constructor(
     private val bookshelfRepository: BookshelfRepository,
@@ -66,18 +53,12 @@ class BookshelfViewModel @Inject constructor(
 
     private val interaction = MutableStateFlow(InteractionState())
 
-    private val tocChapters = interaction.flatMapLatest { state ->
-        val book = state.tocBook
-        if (book == null) flowOf(emptyList()) else bookshelfRepository.observeChapters(book.id)
-    }
-
     val uiState: StateFlow<BookshelfUiState> = combine(
         bookshelfRepository.observeShelfItems(),
         preferencesDataSource.viewMode,
         preferencesDataSource.sortOrder,
         interaction,
-        tocChapters,
-    ) { rawItems, viewMode, sortOrder, ui, chapters ->
+    ) { rawItems, viewMode, sortOrder, ui ->
         val sortedItems = sortShelf(rawItems, sortOrder)
         val allBookItems = sortedItems.flatMap { item ->
             when (item) {
@@ -114,8 +95,6 @@ class BookshelfViewModel @Inject constructor(
             selectedBookIds = validSelection,
             allSelectedPinned = allSelectedPinned,
             openGroup = openGroup,
-            tocBook = ui.tocBook,
-            tocVolumeGroups = groupChaptersByVolume(chapters),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -211,14 +190,6 @@ class BookshelfViewModel @Inject constructor(
         interaction.update { it.copy(openGroupId = null) }
     }
 
-    fun openToc(book: Book) {
-        interaction.update { it.copy(tocBook = book) }
-    }
-
-    fun closeToc() {
-        interaction.update { it.copy(tocBook = null) }
-    }
-
     fun createGroupAndMove(name: String, bookIds: Collection<String>) {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || bookIds.isEmpty()) return
@@ -286,25 +257,4 @@ class BookshelfViewModel @Inject constructor(
             exitManageMode()
         }
     }
-}
-
-internal fun groupChaptersByVolume(chapters: List<Chapter>): List<VolumeChapterGroup> {
-    if (chapters.isEmpty()) return emptyList()
-    val groups = mutableListOf<VolumeChapterGroup>()
-    var currentVolume = chapters.first().volumeTitle?.takeIf { it.isNotBlank() }
-    var currentList = mutableListOf<Chapter>()
-
-    for (chapter in chapters) {
-        val vol = chapter.volumeTitle?.takeIf { it.isNotBlank() }
-        if (vol != currentVolume && currentList.isNotEmpty()) {
-            groups += VolumeChapterGroup(currentVolume, currentList)
-            currentVolume = vol
-            currentList = mutableListOf()
-        }
-        currentList += chapter
-    }
-    if (currentList.isNotEmpty()) {
-        groups += VolumeChapterGroup(currentVolume, currentList)
-    }
-    return groups
 }

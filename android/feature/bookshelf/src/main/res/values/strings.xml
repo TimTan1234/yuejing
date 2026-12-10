@@ -5,8 +5,6 @@
     <string name="bookshelf_empty_subtitle">去书库导入一本吧</string>
     <string name="bookshelf_chapter_count">共 %1$d 章</string>
     <string name="bookshelf_book_count">%1$d 本</string>
-    <string name="bookshelf_toc_title">目录</string>
-    <string name="bookshelf_toc_empty">暂无章节目录</string>
 
     <!-- 顶部栏与搜索 -->
     <string name="bookshelf_action_search">搜索</string>

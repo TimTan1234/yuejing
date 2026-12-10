@@ -46,6 +46,7 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:designsystem"))
     implementation(project(":feature:bookshelf"))
+    implementation(project(":feature:reader"))
     implementation(project(":feature:library"))
     implementation(project(":feature:settings"))
 

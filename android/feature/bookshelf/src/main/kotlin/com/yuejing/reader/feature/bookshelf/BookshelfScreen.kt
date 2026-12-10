@@ -21,13 +21,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +53,7 @@ import com.yuejing.reader.core.model.ShelfViewMode
 import com.yuejing.reader.core.model.SourceType
 
 @Composable
-fun BookshelfScreen(modifier: Modifier = Modifier) {
+fun BookshelfScreen(onOpenBook: (String) -> Unit, modifier: Modifier = Modifier) {
     val viewModel: BookshelfViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -71,8 +69,7 @@ fun BookshelfScreen(modifier: Modifier = Modifier) {
         onToggleSelectAll = viewModel::toggleSelectAll,
         onToggleBookSelection = viewModel::toggleBookSelection,
         onToggleGroupSelection = viewModel::toggleGroupSelection,
-        onBookClick = viewModel::openToc,
-        onCloseToc = viewModel::closeToc,
+        onBookClick = { onOpenBook(it.id) },
         onOpenGroup = viewModel::openGroup,
         onCloseGroup = viewModel::closeGroup,
         onCreateGroupAndMove = viewModel::createGroupAndMove,
@@ -102,7 +99,6 @@ internal fun BookshelfScreenContent(
     onToggleBookSelection: (String) -> Unit,
     onToggleGroupSelection: (ShelfItem.GroupItem) -> Unit,
     onBookClick: (Book) -> Unit,
-    onCloseToc: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onCloseGroup: () -> Unit,
     onCreateGroupAndMove: (String, Collection<String>) -> Unit,
@@ -384,21 +380,6 @@ internal fun BookshelfScreenContent(
             onConfirm = { deleteFiles -> onRemoveFromShelf(bookIds, deleteFiles) },
         )
     }
-
-    // 目录面板（点击书仍打开现有目录面板）
-    uiState.tocBook?.let { selectedBook ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = onCloseToc,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            BookTocSheetContent(
-                book = selectedBook,
-                volumeGroups = uiState.tocVolumeGroups,
-            )
-        }
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -629,7 +610,6 @@ private fun BookshelfGridPreview() {
             onToggleBookSelection = {},
             onToggleGroupSelection = {},
             onBookClick = {},
-            onCloseToc = {},
             onOpenGroup = {},
             onCloseGroup = {},
             onCreateGroupAndMove = { _, _ -> },
