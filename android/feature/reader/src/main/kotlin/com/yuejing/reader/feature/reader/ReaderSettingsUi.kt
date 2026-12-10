@@ -72,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -625,8 +626,8 @@ internal fun ReaderSettingsBottomSheet(
                                                         }
                                                     },
                                                 )
-                                                .padding(horizontal = 10.dp),
-                                            contentAlignment = Alignment.Center,
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = Alignment.CenterStart,
                                         ) {
                                             Text(
                                                 text = if (selected) "✓ ${font.displayName}" else font.displayName,
@@ -983,8 +984,8 @@ private fun CapsuleStepSlider(
                         .size(thumbSizeDp)
                         .shadow(2.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(colors.background)
-                        .border(1.5.dp, colors.accent, CircleShape),
+                        // Solid light thumb like the reference app: ~#D0D0D0 on dark themes, near white on light ones.
+                        .background(lerp(colors.background, Color.White, 0.8f)),
                 )
             }
         }
