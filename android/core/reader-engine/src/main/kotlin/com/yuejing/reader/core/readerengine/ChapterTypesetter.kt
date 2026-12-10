@@ -29,13 +29,14 @@ class ChapterTypesetter(
                     measurer.advances(text, advances)
                     val height = if (isTitle) spec.titleLineHeightPx else spec.lineHeightPx
                     val spacing = if (isTitle) 0f else spec.letterSpacingPx
+                    val halfEm = if (!isTitle && spec.punctuationCompression) 0.5f * spec.bodyFontPx else 0f
                     val breaks = breakBoundaries(text, advances, spacing)
                     var start = 0
                     do {
                         val firstLine = start == 0
                         val indent = if (!isTitle && firstLine && spec.firstLineIndent) 2f * spec.bodyFontPx else 0f
-                        val end = lineEnd(text, start, advances, spacing, indent, breaks)
-                        val x = positions(text, start, end, advances, spacing, indent, !isTitle && spec.justify)
+                        val end = lineEnd(text, start, advances, spacing, indent, breaks, halfEm)
+                        val x = positions(text, start, end, advances, spacing, indent, !isTitle && spec.justify, halfEm)
                         val top = pages.place(height, if (firstLine) gap else 0f, block.rawStart + start)
                         pages.addLine(Line(text, start, end, x, top, height, isTitle, block.rawStart + start))
                         start = end
@@ -79,15 +80,32 @@ class ChapterTypesetter(
         spacing: Float,
         indent: Float,
         breaks: BooleanArray,
+        halfEm: Float,
     ): Int {
         var end = start
         var lastFit = start
+        var lastLegalFit = start
         var width = indent.toDouble()
         while (end < text.length) {
+            if (halfEm > 0f && end > start) {
+                width -= pairCompression(text, end - 1, end, advances, spacing, halfEm)
+            }
             width += advances[end].toDouble() + spacing
             end = text.nextGlyph(end)
-            if (width > spec.contentWidth) break
-            if (breaks[end]) lastFit = end
+            if (width > spec.contentWidth) {
+                // A narrow second mark can make the pair fit even when the first mark alone did not.
+                if (halfEm > 0f && end < text.length) {
+                    val reduction = pairCompression(text, end - 1, end, advances, spacing, halfEm)
+                    if (reduction > 0.0 && width - reduction + (advances[end].toDouble() + spacing) <= spec.contentWidth) {
+                        continue
+                    }
+                }
+                break
+            }
+            if (breaks[end]) {
+                lastFit = end
+                if (halfEm > 0f && end < text.length && permitsBreak(text, end)) lastLegalFit = end
+            }
         }
         if (lastFit == text.length) return lastFit
         if (lastFit == start) {
@@ -95,12 +113,12 @@ class ChapterTypesetter(
             while (!breaks[end]) end++
             return end
         }
+        // Compressed prefixes can be narrower than earlier prefixes, so use only measured fits.
+        if (halfEm > 0f) return if (lastLegalFit > start) lastLegalFit else lastFit
 
         var adjusted = lastFit
         while (adjusted > start) {
-            if (breaks[adjusted] && text[adjusted] !in FORBIDDEN_LINE_START &&
-                text[adjusted - 1] !in FORBIDDEN_LINE_END
-            ) {
+            if (breaks[adjusted] && permitsBreak(text, adjusted)) {
                 return adjusted
             }
             adjusted--
@@ -108,6 +126,9 @@ class ChapterTypesetter(
         // On a very narrow line, both punctuation constraints cannot always be satisfied.
         return lastFit
     }
+
+    private fun permitsBreak(text: String, offset: Int): Boolean =
+        text[offset] !in FORBIDDEN_LINE_START && text[offset - 1] !in FORBIDDEN_LINE_END
 
     private fun positions(
         text: String,
@@ -117,6 +138,7 @@ class ChapterTypesetter(
         spacing: Float,
         indent: Float,
         justify: Boolean,
+        halfEm: Float,
     ): FloatArray {
         var extraPerGap = 0.0
         if (justify && end < text.length) {
@@ -126,6 +148,7 @@ class ChapterTypesetter(
             while (index < end) {
                 val next = text.nextGlyph(index)
                 naturalWidth += advances[index].toDouble() + spacing
+                if (halfEm > 0f && next < end) naturalWidth -= pairCompression(text, index, next, advances, spacing, halfEm)
                 if (next < end && stretchesBetween(text[index], text[next])) gaps++
                 index = next
             }
@@ -142,10 +165,35 @@ class ChapterTypesetter(
             // A surrogate pair occupies one glyph position but two raw UTF-16 offsets.
             if (next - index == 2) x[index - start + 1] = left.toFloat()
             left += advances[index].toDouble() + spacing
+            if (halfEm > 0f && next < end) left -= pairCompression(text, index, next, advances, spacing, halfEm)
             if (extraPerGap != 0.0 && next < end && stretchesBetween(text[index], text[next])) left += extraPerGap
             index = next
         }
         return x
+    }
+
+    private fun pairCompression(
+        text: String,
+        first: Int,
+        second: Int,
+        advances: FloatArray,
+        spacing: Float,
+        halfEm: Float,
+    ): Double {
+        if (!text[first].isFullWidthPunctuation() || !text[second].isFullWidthPunctuation()) return 0.0
+        return minOf(halfEm.toDouble(), (advances[first].toDouble() + spacing).coerceAtLeast(0.0))
+    }
+
+    private fun Char.isFullWidthPunctuation(): Boolean {
+        // …… and —— are drawn as continuous pairs; compressing them would break the line.
+        if (this in "‘’“”·") return true
+        if (this !in '\u3001'..'\u303F' && this !in '\uFF01'..'\uFF60') return false
+        return when (category) {
+            CharCategory.DASH_PUNCTUATION, CharCategory.START_PUNCTUATION, CharCategory.END_PUNCTUATION,
+            CharCategory.INITIAL_QUOTE_PUNCTUATION, CharCategory.FINAL_QUOTE_PUNCTUATION,
+            CharCategory.CONNECTOR_PUNCTUATION, CharCategory.OTHER_PUNCTUATION -> true
+            else -> false
+        }
     }
 
     private fun stretchesBetween(left: Char, right: Char): Boolean =

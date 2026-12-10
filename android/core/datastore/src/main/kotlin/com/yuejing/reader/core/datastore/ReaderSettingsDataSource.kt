@@ -11,6 +11,8 @@ import com.yuejing.reader.core.datastore.di.ReaderSettingsStore
 import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
+import com.yuejing.reader.core.model.TapAction
+import com.yuejing.reader.core.model.TapZoneMode
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -22,7 +24,8 @@ class ReaderSettingsDataSource @Inject constructor(
 
     suspend fun update(transform: (ReaderSettings) -> ReaderSettings) {
         dataStore.edit { preferences ->
-            val updated = transform(readSettings(preferences))
+            val current = readSettings(preferences)
+            val updated = transform(current)
             preferences[Keys.fontSizeSp] = updated.fontSizeSp
             preferences[Keys.lineHeightMultiplier] = updated.lineHeightMultiplier
             preferences[Keys.paragraphSpacingEm] = updated.paragraphSpacingEm
@@ -41,12 +44,21 @@ class ReaderSettingsDataSource @Inject constructor(
             preferences[Keys.colorPreset] = updated.colorPreset.name
             preferences[Keys.pageTurnMode] = updated.pageTurnMode.name
             preferences[Keys.localOverride] = updated.localOverride
+            preferences[Keys.volumeKeyTurn] = updated.volumeKeyTurn
+            preferences[Keys.volumeKeyReversed] = updated.volumeKeyReversed
+            preferences[Keys.tapZoneMode] = updated.tapZoneMode.name
+            val grid = updated.customTapGrid.takeIf { it.isValidTapGrid() } ?: current.customTapGrid
+            preferences[Keys.customTapGrid] = grid.joinToString(",") { it.name }
+            preferences[Keys.lastLightPreset] = updated.lastLightPreset.name
         }
     }
 
     private fun readSettings(preferences: Preferences): ReaderSettings {
         val colorPresetName = preferences[Keys.colorPreset]
         val pageTurnModeName = preferences[Keys.pageTurnMode]
+        val stored = preferences.asMap()
+        val tapZoneModeName = stored[Keys.tapZoneMode] as? String
+        val lastLightPresetName = stored[Keys.lastLightPreset] as? String
         return ReaderSettings(
             fontSizeSp = preferences[Keys.fontSizeSp] ?: defaults.fontSizeSp,
             lineHeightMultiplier = preferences[Keys.lineHeightMultiplier] ?: defaults.lineHeightMultiplier,
@@ -63,8 +75,25 @@ class ReaderSettingsDataSource @Inject constructor(
             pageTurnMode = PageTurnMode.entries.firstOrNull { it.name == pageTurnModeName }
                 ?: defaults.pageTurnMode,
             localOverride = preferences[Keys.localOverride] ?: defaults.localOverride,
+            volumeKeyTurn = stored[Keys.volumeKeyTurn] as? Boolean ?: defaults.volumeKeyTurn,
+            volumeKeyReversed = stored[Keys.volumeKeyReversed] as? Boolean ?: defaults.volumeKeyReversed,
+            tapZoneMode = TapZoneMode.entries.firstOrNull { it.name == tapZoneModeName }
+                ?: defaults.tapZoneMode,
+            customTapGrid = readTapGrid(stored[Keys.customTapGrid] as? String),
+            lastLightPreset = ReaderColorPreset.entries.firstOrNull { it.name == lastLightPresetName }
+                ?: defaults.lastLightPreset,
         )
     }
+
+    private fun readTapGrid(value: String?): List<TapAction> {
+        val names = value?.split(',') ?: return defaults.customTapGrid
+        val grid = names.map { name ->
+            TapAction.entries.firstOrNull { it.name == name } ?: return defaults.customTapGrid
+        }
+        return if (grid.isValidTapGrid()) grid else defaults.customTapGrid
+    }
+
+    private fun List<TapAction>.isValidTapGrid(): Boolean = size == 9 && TapAction.MENU in this
 
     private object Keys {
         val fontSizeSp = floatPreferencesKey("font_size_sp")
@@ -80,6 +109,11 @@ class ReaderSettingsDataSource @Inject constructor(
         val colorPreset = stringPreferencesKey("color_preset")
         val pageTurnMode = stringPreferencesKey("page_turn_mode")
         val localOverride = booleanPreferencesKey("local_override")
+        val volumeKeyTurn = booleanPreferencesKey("volume_key_turn")
+        val volumeKeyReversed = booleanPreferencesKey("volume_key_reversed")
+        val tapZoneMode = stringPreferencesKey("tap_zone_mode")
+        val customTapGrid = stringPreferencesKey("custom_tap_grid")
+        val lastLightPreset = stringPreferencesKey("last_light_preset")
     }
 
     private companion object {

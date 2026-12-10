@@ -32,9 +32,9 @@ class FontRepository @Inject constructor(
     private val fontsDir get() = File(context.filesDir, "fonts")
     private val revision = MutableStateFlow(0)
 
-    /** Built-in Source Han Sans, system font, then imported fonts by import time. */
+    /** Built-in Hanyi Zhonghei (default), Source Han Sans, system font, then imported fonts by import time. */
     val fonts: Flow<List<ReaderFont>> = revision.map {
-        withContext(Dispatchers.IO) { listOf(BUILT_IN, SYSTEM) + importedFonts() }
+        withContext(Dispatchers.IO) { listOf(HANYI, BUILT_IN, SYSTEM) + importedFonts() }
     }
 
     suspend fun import(uris: List<Uri>): FontImportResult = withContext(Dispatchers.IO) {
@@ -117,6 +117,7 @@ class FontRepository @Inject constructor(
     private companion object {
         const val TAG = "FontRepository"
         const val FILE_PREFIX = "file:"
+        val HANYI = ReaderFont("hanyi_zhonghei_jian", "汉仪中黑", null, isVariable = false, isBuiltIn = true)
         val BUILT_IN = ReaderFont("source_han_sans_sc_vf", "思源黑体", null, isVariable = true, isBuiltIn = true)
         val SYSTEM = ReaderFont("system", "系统字体", null, isVariable = false, isBuiltIn = true)
     }

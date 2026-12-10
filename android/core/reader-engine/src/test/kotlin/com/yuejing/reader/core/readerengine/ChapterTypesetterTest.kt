@@ -64,6 +64,55 @@ class ChapterTypesetterTest {
     }
 
     @Test
+    fun compressionReducesOnlyTheFirstFullWidthMarkInEachPair() {
+        val text = "甲！”乙。"
+        val normal = paragraph(text).single()
+        val compressed = paragraph(text, spec.copy(punctuationCompression = true)).single()
+        assertContentEquals(floatArrayOf(0f, 10f, 20f, 30f, 40f), normal.x)
+        assertContentEquals(floatArrayOf(0f, 10f, 15f, 25f, 35f), compressed.x)
+        assertContentEquals(
+            paragraph("A!?B").single().x,
+            paragraph("A!?B", spec.copy(punctuationCompression = true)).single().x,
+        )
+    }
+
+    @Test
+    fun compressionFitsClosingMarksBeforeKinsokuMovesThePrecedingCharacter() {
+        val text = "甲乙！”丙"
+        val narrow = spec.copy(contentWidth = 35f)
+        assertEquals(listOf("甲", "乙！”", "丙"), paragraph(text, narrow).map { it.slice })
+        val compressed = paragraph(text, narrow.copy(punctuationCompression = true))
+        assertEquals(listOf("甲乙！”", "丙"), compressed.map { it.slice })
+        assertContentEquals(floatArrayOf(0f, 10f, 20f, 25f), compressed[0].x)
+    }
+
+    @Test
+    fun justificationUsesCompressionOnlyWhenBothMarksAreOnTheSameLine() {
+        val compressed = spec.copy(contentWidth = 25f, justify = true, punctuationCompression = true)
+        val aloneAtEnd = paragraph("甲，“乙", compressed)
+        assertEquals(listOf("甲，", "“乙"), aloneAtEnd.map { it.slice })
+        assertContentEquals(floatArrayOf(0f, 15f), aloneAtEnd[0].x)
+
+        val paired = paragraph("甲！”乙", compressed.copy(contentWidth = 27f))
+        assertEquals(listOf("甲！”", "乙"), paired.map { it.slice })
+        assertContentEquals(floatArrayOf(0f, 11f, 17f), paired[0].x)
+    }
+
+    @Test
+    fun kinsokuDoesNotChooseAnOverfullPrefixAheadOfANarrowCompressedPair() {
+        val fixed = fixedMeasurer()
+        val widths = GlyphMeasurer { text, out ->
+            fixed.advances(text, out)
+            for (index in text.indices) if (text[index] == '“') out[index] = 2f
+        }
+        val compressed = spec.copy(contentWidth = 28f, punctuationCompression = true)
+        val lines = ChapterTypesetter(compressed, widths, widths)
+            .layout(0, listOf(ContentBlock.Paragraph("甲乙，“丙", 0)), null)
+            .contentPages.single().lines
+        assertEquals(listOf("甲", "乙，“丙"), lines.map { it.slice })
+    }
+
+    @Test
     fun pageBreakKeepsContinuationOffsetAndSkipsParagraphGapAtTopOfPage() {
         val blocks = listOf(
             ContentBlock.Paragraph("甲乙丙丁戊己", 12),

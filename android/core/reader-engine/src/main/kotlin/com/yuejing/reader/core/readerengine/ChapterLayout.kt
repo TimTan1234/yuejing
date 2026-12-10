@@ -20,6 +20,7 @@ data class TypesetSpec(
     val titleFontPx: Float,
     val titleLineHeightPx: Float,
     val titleGapAfterPx: Float,
+    val punctuationCompression: Boolean = false,
 )
 
 data class VolumeCover(val bookTitle: String, val volumeTitle: String)
