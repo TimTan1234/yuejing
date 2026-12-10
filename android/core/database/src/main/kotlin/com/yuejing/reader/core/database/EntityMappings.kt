@@ -56,6 +56,8 @@ fun ShelfGroupEntity.asModel(): ShelfGroup = ShelfGroup(
     sortOrder = sortOrder,
     updatedAt = updatedAt,
     isDeleted = isDeleted,
+    isPinned = isPinned,
+    pinnedAt = pinnedAt,
 )
 
 fun ShelfGroup.asEntity(): ShelfGroupEntity = ShelfGroupEntity(
@@ -64,6 +66,8 @@ fun ShelfGroup.asEntity(): ShelfGroupEntity = ShelfGroupEntity(
     sortOrder = sortOrder,
     updatedAt = updatedAt,
     isDeleted = isDeleted,
+    isPinned = isPinned,
+    pinnedAt = pinnedAt,
 )
 
 fun ReadingProgressEntity.asModel(): ReadingProgress = ReadingProgress(

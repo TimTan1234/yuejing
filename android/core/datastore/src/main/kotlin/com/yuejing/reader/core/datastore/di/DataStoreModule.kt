@@ -10,15 +10,33 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import javax.inject.Qualifier
 import javax.inject.Singleton
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class ReaderSettingsStore
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class BookshelfPrefsStore
 
 @Module
 @InstallIn(SingletonComponent::class)
 object DataStoreModule {
     @Provides
     @Singleton
+    @ReaderSettingsStore
     fun provideReaderSettingsDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create {
             context.preferencesDataStoreFile("reader_settings")
+        }
+
+    @Provides
+    @Singleton
+    @BookshelfPrefsStore
+    fun provideBookshelfPreferencesDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+        PreferenceDataStoreFactory.create {
+            context.preferencesDataStoreFile("bookshelf_prefs")
         }
 }

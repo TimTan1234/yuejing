@@ -1,5 +1,6 @@
 package com.yuejing.reader.core.database
 
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
@@ -15,8 +16,9 @@ import androidx.room.TypeConverters
         HighlightNoteEntity::class,
         ReadingSessionEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(DatabaseConverters::class)
 abstract class YueJingDatabase : RoomDatabase() {

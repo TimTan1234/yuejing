@@ -4,6 +4,78 @@
     <string name="bookshelf_empty_title">书架空空如也</string>
     <string name="bookshelf_empty_subtitle">去书库导入一本吧</string>
     <string name="bookshelf_chapter_count">共 %1$d 章</string>
+    <string name="bookshelf_book_count">%1$d 本</string>
     <string name="bookshelf_toc_title">目录</string>
     <string name="bookshelf_toc_empty">暂无章节目录</string>
+
+    <!-- 顶部栏与搜索 -->
+    <string name="bookshelf_action_search">搜索</string>
+    <string name="bookshelf_action_switch_to_list">切换为列表视图</string>
+    <string name="bookshelf_action_switch_to_grid">切换为宫格视图</string>
+    <string name="bookshelf_action_sort">排序</string>
+    <string name="bookshelf_action_manage">管理</string>
+    <string name="bookshelf_action_done">完成</string>
+    <string name="bookshelf_action_select_all">全选</string>
+    <string name="bookshelf_action_unselect_all">取消全选</string>
+    <string name="bookshelf_action_close">关闭</string>
+    <string name="bookshelf_search_placeholder">搜索书名或作者</string>
+    <string name="bookshelf_search_empty">没有找到相关书籍</string>
+
+    <!-- 排序 -->
+    <string name="bookshelf_sort_recent_read">最近阅读</string>
+    <string name="bookshelf_sort_added">添加时间</string>
+    <string name="bookshelf_sort_title">书名拼音</string>
+
+    <!-- 状态与角标 -->
+    <string name="bookshelf_status_unread">未读</string>
+    <string name="bookshelf_status_reading">在读</string>
+    <string name="bookshelf_status_finished">读完</string>
+    <string name="bookshelf_status_finished_full">已读完</string>
+    <string name="bookshelf_badge_pinned">置顶</string>
+    <string name="bookshelf_progress_percent">%1$d%%</string>
+    <string name="bookshelf_last_read_time">最近阅读 %1$s</string>
+    <string name="bookshelf_added_time">添加于 %1$s</string>
+
+    <!-- 批量管理 -->
+    <string name="bookshelf_selected_count">已选 %1$d 本</string>
+    <string name="bookshelf_batch_move_to_group">移入分组</string>
+    <string name="bookshelf_batch_pin">置顶</string>
+    <string name="bookshelf_batch_unpin">取消置顶</string>
+    <string name="bookshelf_batch_mark_finished">标记已读完</string>
+    <string name="bookshelf_batch_remove">移出书架</string>
+
+    <!-- 长按菜单与分组 -->
+    <string name="bookshelf_menu_pin">置顶</string>
+    <string name="bookshelf_menu_unpin">取消置顶</string>
+    <string name="bookshelf_menu_move_to_group">移入分组</string>
+    <string name="bookshelf_menu_remove_from_group">移出分组</string>
+    <string name="bookshelf_menu_mark_status">阅读状态</string>
+    <string name="bookshelf_menu_details">书籍详情</string>
+    <string name="bookshelf_menu_remove">移出书架</string>
+    <string name="bookshelf_menu_rename_group">重命名分组</string>
+
+    <!-- 弹窗 -->
+    <string name="bookshelf_dialog_confirm">确定</string>
+    <string name="bookshelf_dialog_cancel">取消</string>
+    <string name="bookshelf_dialog_save">保存</string>
+    <string name="bookshelf_dialog_create_group">新建分组</string>
+    <string name="bookshelf_dialog_group_name_hint">请输入分组名称</string>
+    <string name="bookshelf_dialog_default_group_name">新分组</string>
+    <string name="bookshelf_dialog_select_group_title">移入分组</string>
+    <string name="bookshelf_dialog_remove_title">移出书架</string>
+    <string name="bookshelf_dialog_remove_message">确定将选中的 %1$d 本书移出书架吗？</string>
+    <string name="bookshelf_dialog_delete_files">同时删除本地文件</string>
+
+    <!-- 书籍详情 -->
+    <string name="bookshelf_detail_title">书名</string>
+    <string name="bookshelf_detail_author">作者</string>
+    <string name="bookshelf_detail_author_unknown">未知</string>
+    <string name="bookshelf_detail_format">格式</string>
+    <string name="bookshelf_detail_chapters">章节数</string>
+    <string name="bookshelf_detail_added_at">添加时间</string>
+    <string name="bookshelf_format_txt">TXT</string>
+    <string name="bookshelf_format_epub">EPUB</string>
+    <string name="bookshelf_format_webdav">WebDAV</string>
+    <string name="bookshelf_format_opds">OPDS</string>
+    <string name="bookshelf_format_book_source">书源</string>
 </resources>

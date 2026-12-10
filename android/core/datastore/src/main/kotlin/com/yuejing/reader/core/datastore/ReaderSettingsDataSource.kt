@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.yuejing.reader.core.datastore.di.ReaderSettingsStore
 import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
@@ -15,7 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 class ReaderSettingsDataSource @Inject constructor(
-    private val dataStore: DataStore<Preferences>,
+    @ReaderSettingsStore private val dataStore: DataStore<Preferences>,
 ) {
     val settings: Flow<ReaderSettings> = dataStore.data.map(::readSettings)
 

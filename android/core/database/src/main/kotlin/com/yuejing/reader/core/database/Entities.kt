@@ -1,5 +1,6 @@
 package com.yuejing.reader.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -58,6 +59,9 @@ data class ShelfGroupEntity(
     val sortOrder: Int,
     val updatedAt: Long,
     val isDeleted: Boolean,
+    @ColumnInfo(defaultValue = "0")
+    val isPinned: Boolean,
+    val pinnedAt: Long?,
 )
 
 @Entity(

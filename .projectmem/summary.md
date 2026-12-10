@@ -26,6 +26,7 @@ Replace this placeholder with a concise description of what this project does, w
 - TXT benchmark harness kept at docs/tasks/M1.2-txt-bench.kt.txt; copy into core/parser/src/test/kotlin/tmpbench/ to run, then delete (do not commit as a test). [docs/tasks/M1.2-txt-bench.kt.txt]
 - Device delivery: private GitHub repo TimTan1234/yuejing; debug APKs published as prerelease per milestone (gh release create v0.1.0-mX.Y). Debug-signed; switch to fixed release key before sharing with friends. [android/app/build/outputs/apk/debug/]
 - gotcha: Test phone Honor AAK-AN00 (MagicOS, Android 16/SDK 36), wireless adb at 192.168.3.6 (ports change; discover with `adb mdns services`). Its package installer UI can spin on "installing" forever even though install already succeeded; check `pm list packages com.yuejing` and launch with `am... [android/app]
+- gotcha: Compose debug builds jank on first scroll (TOC 560 items: 19 janky frames debug vs 1 release on Honor AAK-AN00). Always judge performance and do device acceptance on assembleRelease (currently signed with debug key). [android/app/build.gradle.kts]
 
 ## Key files
 - `docs/01-product-and-architecture.md`
@@ -39,6 +40,7 @@ Replace this placeholder with a concise description of what this project does, w
 - `docs/tasks/M1.2-txt-bench.kt.txt`
 - `android/app/build/outputs/apk/debug/`
 - `android/app`
+- `android/app/build.gradle.kts`
 
 ## Open questions
 - None logged yet.

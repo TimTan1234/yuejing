@@ -28,6 +28,8 @@ data class ShelfGroup(
     val sortOrder: Int,
     val updatedAt: Long,
     val isDeleted: Boolean,
+    val isPinned: Boolean,
+    val pinnedAt: Long?,
 )
 
 data class ReadingProgress(

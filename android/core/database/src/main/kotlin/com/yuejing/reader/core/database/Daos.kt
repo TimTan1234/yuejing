@@ -15,6 +15,12 @@ interface BookDao {
     @Update
     suspend fun update(entity: BookEntity)
 
+    @Update
+    suspend fun updateAll(entities: List<BookEntity>)
+
+    @Query("SELECT * FROM books WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<String>): List<BookEntity>
+
     @Query("SELECT * FROM books WHERE id = :id")
     suspend fun getById(id: String): BookEntity?
 
@@ -23,6 +29,9 @@ interface BookDao {
 
     @Query("SELECT * FROM books WHERE isDeleted = 0 ORDER BY addedAt DESC, id")
     fun observeBookshelf(): Flow<List<BookEntity>>
+
+    @Query("SELECT * FROM books WHERE isDeleted = 0 AND groupId IN (:groupIds)")
+    suspend fun getActiveByGroupIds(groupIds: List<String>): List<BookEntity>
 }
 
 @Dao
@@ -38,6 +47,12 @@ interface BookFileDao {
 
     @Query("SELECT * FROM book_files WHERE bookId = :bookId")
     suspend fun getByBookId(bookId: String): BookFileEntity?
+
+    @Query("SELECT * FROM book_files")
+    fun observeAll(): Flow<List<BookFileEntity>>
+
+    @Query("DELETE FROM book_files WHERE bookId = :bookId")
+    suspend fun deleteByBookId(bookId: String)
 }
 
 @Dao
@@ -50,6 +65,12 @@ interface ShelfGroupDao {
 
     @Query("SELECT * FROM shelf_groups WHERE id = :id")
     suspend fun getById(id: String): ShelfGroupEntity?
+
+    @Query("SELECT * FROM shelf_groups WHERE isDeleted = 0")
+    fun observeActive(): Flow<List<ShelfGroupEntity>>
+
+    @Query("SELECT * FROM shelf_groups WHERE id IN (:ids) AND isDeleted = 0")
+    suspend fun getActiveByIds(ids: List<String>): List<ShelfGroupEntity>
 }
 
 @Dao
@@ -83,6 +104,9 @@ interface ReadingProgressDao {
 
     @Query("SELECT * FROM reading_progress WHERE bookKey = :bookKey")
     suspend fun getByBookKey(bookKey: String): ReadingProgressEntity?
+
+    @Query("SELECT * FROM reading_progress")
+    fun observeAll(): Flow<List<ReadingProgressEntity>>
 }
 
 @Dao
