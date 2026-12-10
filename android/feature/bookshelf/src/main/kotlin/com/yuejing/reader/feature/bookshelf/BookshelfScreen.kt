@@ -75,7 +75,6 @@ fun BookshelfScreen(modifier: Modifier = Modifier) {
         onCloseToc = viewModel::closeToc,
         onOpenGroup = viewModel::openGroup,
         onCloseGroup = viewModel::closeGroup,
-        onMergeIntoNewGroup = viewModel::mergeIntoNewGroup,
         onCreateGroupAndMove = viewModel::createGroupAndMove,
         onMoveToGroup = viewModel::moveToGroup,
         onRemoveFromGroup = viewModel::removeFromGroup,
@@ -106,7 +105,6 @@ internal fun BookshelfScreenContent(
     onCloseToc: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onCloseGroup: () -> Unit,
-    onMergeIntoNewGroup: (String, String) -> Unit,
     onCreateGroupAndMove: (String, Collection<String>) -> Unit,
     onMoveToGroup: (Collection<String>, String) -> Unit,
     onRemoveFromGroup: (Collection<String>) -> Unit,
@@ -280,8 +278,6 @@ internal fun BookshelfScreenContent(
                         onGroupLongClick = { group -> menuGroup = group },
                         onToggleBookSelection = onToggleBookSelection,
                         onToggleGroupSelection = onToggleGroupSelection,
-                        onMergeIntoNewGroup = onMergeIntoNewGroup,
-                        onMoveToGroup = { bookId, groupId -> onMoveToGroup(listOf(bookId), groupId) },
                     )
                 }
 
@@ -636,7 +632,6 @@ private fun BookshelfGridPreview() {
             onCloseToc = {},
             onOpenGroup = {},
             onCloseGroup = {},
-            onMergeIntoNewGroup = { _, _ -> },
             onCreateGroupAndMove = { _, _ -> },
             onMoveToGroup = { _, _ -> },
             onRemoveFromGroup = {},

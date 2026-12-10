@@ -219,13 +219,6 @@ class BookshelfViewModel @Inject constructor(
         interaction.update { it.copy(tocBook = null) }
     }
 
-    fun mergeIntoNewGroup(draggedBookId: String, targetBookId: String) {
-        if (draggedBookId == targetBookId) return
-        viewModelScope.launch {
-            bookshelfRepository.mergeIntoNewGroup(draggedBookId, targetBookId)
-        }
-    }
-
     fun createGroupAndMove(name: String, bookIds: Collection<String>) {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || bookIds.isEmpty()) return

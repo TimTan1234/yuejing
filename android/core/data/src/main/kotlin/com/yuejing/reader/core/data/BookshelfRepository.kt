@@ -66,9 +66,6 @@ class BookshelfRepository @Inject constructor(
         topBooks + groupItems
     }
 
-    suspend fun mergeIntoNewGroup(draggedBookId: String, targetBookId: String): String =
-        createGroup(DEFAULT_GROUP_NAME, listOf(targetBookId, draggedBookId))
-
     suspend fun createGroup(name: String, bookIds: Collection<String>): String {
         val groupId = UUID.randomUUID().toString()
         database.withTransaction {
@@ -184,9 +181,5 @@ class BookshelfRepository @Inject constructor(
             bookDao.updateAll(remaining.map { it.copy(groupId = null, updatedAt = now) })
             shelfGroupDao.update(group.copy(isDeleted = true, updatedAt = now))
         }
-    }
-
-    private companion object {
-        const val DEFAULT_GROUP_NAME = "新分组"
     }
 }

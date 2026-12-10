@@ -17,6 +17,7 @@ Replace this placeholder with a concise description of what this project does, w
 - Sync server: one instance, multiple tokens (CLI user add/revoke, hashed), one SQLite per user. LWW by server receive order. Scope adds replace rules, book sources, reader settings (per-device override), tocRegex. [docs/03-sync-and-roadmap.md]
 - Book sources: shared build ships Legado engine + bundled initial sources (copyright risk accepted); subscriptions from sync server GET /api/v1/sources and arbitrary URLs. [docs/03-sync-and-roadmap.md]
 - Roadmap: split M1.4 into M1.4a (engine + cover page-turn + settings panel) and M1.4b (scroll + curl). Backup = ZIP of versioned JSON matching sync payload. Reference screenshots go in docs/reference/. [docs/03-sync-and-roadmap.md]
+- Bookshelf: drag-to-merge removed (user decision 2026-12-10). Grouping only via long-press menu / batch "移入分组"; long-press on a grid book opens the menu. mergeIntoNewGroup removed from repository and UI. [android/feature/bookshelf/src/main/kotlin/com/yuejing/reader/feature/bookshelf/BookshelfGrid.kt]
 
 ## Notes
 - Build env: JDK 17 at ~/opt/jdk17, Android SDK at ~/opt/android-sdk (local.properties sdk.dir, gitignored). Build with `JAVA_HOME=~/opt/jdk17 ./gradlew assembleDebug` from android/. No system java on PATH. [android/]
@@ -27,11 +28,13 @@ Replace this placeholder with a concise description of what this project does, w
 - Device delivery: private GitHub repo TimTan1234/yuejing; debug APKs published as prerelease per milestone (gh release create v0.1.0-mX.Y). Debug-signed; switch to fixed release key before sharing with friends. [android/app/build/outputs/apk/debug/]
 - gotcha: Test phone Honor AAK-AN00 (MagicOS, Android 16/SDK 36), wireless adb at 192.168.3.6 (ports change; discover with `adb mdns services`). Its package installer UI can spin on "installing" forever even though install already succeeded; check `pm list packages com.yuejing` and launch with `am... [android/app]
 - gotcha: Compose debug builds jank on first scroll (TOC 560 items: 19 janky frames debug vs 1 release on Honor AAK-AN00). Always judge performance and do device acceptance on assembleRelease (currently signed with debug key). [android/app/build.gradle.kts]
+- gotcha: Compose grid card with custom long-press pointerInput plus .clickable: release after a long press without moving also fired onClick. Fix: put the drag pointerInput after .clickable (inner node, sees events first) and consume the final up change. [android/feature/bookshelf/src/main/kotlin/com/yuejing/reader/feature/bookshelf/BookshelfGrid.kt]
 
 ## Key files
 - `docs/01-product-and-architecture.md`
 - `docs/03-sync-and-roadmap.md`
 - `docs/02-reader-typography-engine.md`
+- `android/feature/bookshelf/src/main/kotlin/com/yuejing/reader/feature/bookshelf/BookshelfGrid.kt`
 - `android/`
 - `android/app/src/main/java/com/yuejing/reader/YueJingApp.kt`
 - `docs/tasks/M1.1-contract.md`

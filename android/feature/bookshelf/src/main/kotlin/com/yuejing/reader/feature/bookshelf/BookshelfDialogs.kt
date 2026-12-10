@@ -153,7 +153,6 @@ internal fun FolderDetailSheet(
                         item = bookItem,
                         isManaging = false,
                         isSelected = false,
-                        isMergeTarget = false,
                         modifier = Modifier.combinedClickable(
                             onClick = { onBookClick(bookItem.book) },
                             onLongClick = { onBookLongClick(bookItem) },
