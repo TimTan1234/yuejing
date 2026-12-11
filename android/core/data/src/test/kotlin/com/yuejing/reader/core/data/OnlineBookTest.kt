@@ -74,6 +74,27 @@ class OnlineGroupingTest {
         assertEquals("辰东", cleanAuthor(" 作者：辰东 "))
         assertEquals("辰东", cleanAuthor("作者:辰东"))
         assertEquals("辰东", cleanAuthor("辰东"))
+        assertEquals("辰东", cleanAuthor("<b>辰东</b>"))
+        assertEquals("", cleanAuthor("<JX_TEXT el_same_tag_index=\"1\" el_sa"))
+        assertEquals("季越人", cleanAuthor("季越人…"))
+        assertEquals("", cleanAuthor("未知作者"))
+    }
+
+    @Test
+    fun looseAuthorsMergeIntoMainGroupOfSameTitle() {
+        val arrived = listOf(
+            ArrivedHit(0, 0, hit("a", "玄鉴仙族", author = "季越人")),
+            ArrivedHit(1, 1, hit("b", "玄鉴仙族", author = "季越人")),
+            ArrivedHit(2, 2, hit("c", "玄鉴仙族", author = "")),
+            ArrivedHit(3, 3, hit("d", "玄鉴仙族", author = "季越人 著")),
+            ArrivedHit(4, 4, hit("e", "玄鉴仙族", author = "陆仙天")),
+            ArrivedHit(5, 5, hit("f", "玄鉴仙族外传", author = "")),
+        )
+        val groups = groupHits("玄鉴仙族", arrived, emptyMap())
+        assertEquals(listOf("季越人", "陆仙天", ""), groups.map { it.author })
+        assertEquals(listOf("a", "b", "c", "d"), groups[0].hits.map { it.sourceId })
+        // Merged hits carry the group author, so adding any of them yields the group's bookKey.
+        assertTrue(groups[0].hits.all { onlineBookKey(it.name, it.author) == groups[0].bookKey })
     }
 
     @Test

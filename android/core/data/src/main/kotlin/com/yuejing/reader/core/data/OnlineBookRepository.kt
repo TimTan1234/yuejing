@@ -80,41 +80,76 @@ fun onlineBookKey(name: String, author: String): String {
 }
 
 private val AUTHOR_LABEL = Regex("""^\s*作\s*者\s*[:：]?\s*""")
+private val HTML_TAG = Regex("""<[^>]*>""")
+private val TRAILING_ELLIPSIS = Regex("""(…|\.{3,})+$""")
+private val UNKNOWN_AUTHORS = setOf("未知", "未知作者", "佚名", "null", "undefined")
 
-/** Sources often return "作者：X"; strip the label so the same book groups together. */
-internal fun cleanAuthor(raw: String): String = raw.replace(AUTHOR_LABEL, "").trim()
+/**
+ * Sources return "作者：X", HTML fragments, truncated "X…" or placeholders like "未知作者".
+ * Normalize so the same book groups together; unusable values become "".
+ */
+internal fun cleanAuthor(raw: String): String {
+    var text = raw.replace(HTML_TAG, "")
+    if (text.contains('<')) return "" // unclosed markup: the rule grabbed page source
+    text = text.replace(AUTHOR_LABEL, "").trim().replace(TRAILING_ELLIPSIS, "").trim()
+    return if (text in UNKNOWN_AUTHORS) "" else text
+}
 
 internal class ArrivedHit(val rank: Int, val seq: Int, val hit: OnlineSearchHit)
+
+private class HitBucket(val first: ArrivedHit, val items: MutableList<ArrivedHit>)
 
 /** [shelf] maps bookKey to the shelf book id. [rank] of a hit is its source's position by weight (lower first). */
 internal fun groupHits(keyword: String, arrived: List<ArrivedHit>, shelf: Map<String, String>): List<OnlineSearchGroup> {
     val wanted = keyword.trim()
-    class Bucket(val first: ArrivedHit, val items: MutableList<ArrivedHit>)
-    val buckets = LinkedHashMap<String, Bucket>()
+    val buckets = LinkedHashMap<String, HitBucket>()
     for (item in arrived.sortedBy { it.seq }) {
         // Many sources return unrelated listings when nothing matches; keep only hits that mention the keyword.
         if (!item.hit.name.contains(wanted, ignoreCase = true) && !item.hit.author.contains(wanted, ignoreCase = true)) continue
         val key = onlineBookKey(item.hit.name, item.hit.author)
-        buckets.getOrPut(key) { Bucket(item, mutableListOf()) }.items += item
+        buckets.getOrPut(key) { HitBucket(item, mutableListOf()) }.items += item
     }
+    mergeLooseAuthors(buckets)
     return buckets.entries
         .sortedWith(
-            compareByDescending<Map.Entry<String, Bucket>> { it.value.first.hit.name.trim() == wanted }
+            compareByDescending<Map.Entry<String, HitBucket>> { it.value.first.hit.name.trim() == wanted }
                 .thenByDescending { it.value.items.size }
                 .thenBy { it.value.first.seq },
         )
         .map { (key, bucket) ->
-            val hits = bucket.items.sortedWith(compareBy({ it.rank }, { it.seq })).map { it.hit }
+            val author = bucket.first.hit.author.trim()
+            // Merged hits carry the group's author so addToShelf derives the same bookKey.
+            val hits = bucket.items.sortedWith(compareBy({ it.rank }, { it.seq })).map { it.hit.copy(author = author) }
             OnlineSearchGroup(
                 bookKey = key,
                 name = bucket.first.hit.name.trim(),
-                author = bucket.first.hit.author.trim(),
+                author = author,
                 coverUrl = hits.firstNotNullOfOrNull { it.coverUrl?.takeIf(String::isNotBlank) },
                 intro = hits.firstNotNullOfOrNull { it.intro?.takeIf(String::isNotBlank) },
                 hits = hits,
                 shelfBookId = shelf[key],
             )
         }
+}
+
+/**
+ * Within one title, fold a bucket into a larger one when its author is empty or one author is a
+ * prefix of the other ("季越人" vs "季越人 著"). The larger bucket keeps its key and author.
+ */
+private fun mergeLooseAuthors(buckets: LinkedHashMap<String, HitBucket>) {
+    val bySize = buckets.entries.map { it.key to it.value }.sortedByDescending { it.second.items.size }
+    for ((key, bucket) in bySize.reversed()) {
+        val name = bucket.first.hit.name.trim()
+        val author = bucket.first.hit.author.trim()
+        val target = bySize.firstOrNull { (otherKey, other) ->
+            val otherAuthor = other.first.hit.author.trim()
+            otherKey != key && otherKey in buckets && other.items.size >= bucket.items.size &&
+                other.first.hit.name.trim() == name && otherAuthor.isNotEmpty() &&
+                (author.isEmpty() || author.startsWith(otherAuthor) || otherAuthor.startsWith(author))
+        }?.second ?: continue
+        target.items += bucket.items
+        buckets.remove(key)
+    }
 }
 
 /** Volume rows are not chapters; their title becomes the volumeTitle of the chapters that follow. */
