@@ -164,10 +164,14 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
     }
 
     private inner class Step(private val name: String, private val source: BookSource, private val state: SourceState) {
+        // Row fields repeat for every result row or chapter; log each field only the first time.
+        private val loggedRules = mutableSetOf<String>()
+        private val loggedCounts = mutableSetOf<String>()
+
         fun <T : Any> required(value: T?, field: String): T = value ?: throw SourceException("$name 失败（$field）：缺少规则")
 
         fun <T> evaluate(field: String, rule: String, run: () -> T): T {
-            log("$name 规则 $field：$rule")
+            if (loggedRules.add(field)) log("$name 规则 $field：$rule")
             try {
                 return run()
             } catch (e: Exception) {
@@ -191,7 +195,7 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
 
         fun values(rule: String?, field: String, frame: RuleFrame, nodes: Boolean = false): List<Any> =
             if (rule.isNullOrBlank()) emptyList() else evaluate(field, rule) {
-                rules.values(rule, frame, nodes).also { log("$name $field：${it.size} 条结果") }
+                rules.values(rule, frame, nodes).also { if (loggedCounts.add(field)) log("$name $field：${it.size} 条结果") }
             }
 
         fun rows(rule: String?, field: String, frame: RuleFrame): List<Any> =
