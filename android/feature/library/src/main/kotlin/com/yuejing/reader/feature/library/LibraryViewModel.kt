@@ -346,11 +346,14 @@ internal class LibraryViewModel @Inject constructor(
 
     fun trustFormCertificateAndRetry() {
         val cert = _uiState.value.formState.certPrompt?.certificate ?: return
-        _uiState.update { it.copy(formState = it.formState.copy(certPrompt = null)) }
-        testAndSaveRemote(overrideTrustedSha256 = cert.sha256)
+        // Keep the trusted fingerprint in the form so a retry after e.g. a wrong password does not ask again.
+        _uiState.update {
+            it.copy(formState = it.formState.copy(certPrompt = null, existingTrustedCertSha256 = cert.sha256))
+        }
+        testAndSaveRemote()
     }
 
-    fun testAndSaveRemote(overrideTrustedSha256: String? = null) {
+    fun testAndSaveRemote() {
         val form = _uiState.value.formState
         if (form.isTesting) return
 
@@ -373,7 +376,7 @@ internal class LibraryViewModel @Inject constructor(
             else -> form.password
         }
         val effectiveName = form.name.trim().ifEmpty { extractHost(normalizedUrl) }
-        val effectiveTrustedCert = overrideTrustedSha256 ?: form.existingTrustedCertSha256
+        val effectiveTrustedCert = form.existingTrustedCertSha256
 
         viewModelScope.launch {
             _uiState.update {

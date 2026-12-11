@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +83,11 @@ internal fun OpdsBrowsePage(
     onTrustCertAndRetry: () -> Unit,
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val submitSearch = {
+        focusManager.clearFocus()
+        onSubmitSearch()
+    }
     val library = state.library
     val layer = state.currentLayer
     val listState = rememberLazyListState()
@@ -185,7 +191,7 @@ internal fun OpdsBrowsePage(
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
+                                keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -202,7 +208,7 @@ internal fun OpdsBrowsePage(
                     }
                     TextButton(
                         enabled = state.searchInput.isNotBlank() && !state.isLoading,
-                        onClick = onSubmitSearch,
+                        onClick = submitSearch,
                     ) {
                         Text(
                             text = stringResource(R.string.library_opds_search_action),
