@@ -9,6 +9,8 @@ sealed interface ShelfItem {
         val book: Book,
         val coverPath: String?,
         val progressPercent: Float?,
+        /** Chapter title saved with the reading progress; null when the book was never opened. */
+        val lastChapterTitle: String? = null,
     ) : ShelfItem
 
     data class GroupItem(

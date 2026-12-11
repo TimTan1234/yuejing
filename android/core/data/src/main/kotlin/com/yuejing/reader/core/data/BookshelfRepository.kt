@@ -44,12 +44,13 @@ class BookshelfRepository @Inject constructor(
         readingProgressDao.observeAll(),
     ) { books, groups, files, progresses ->
         val coverByBook = files.associate { it.bookId to it.coverPath }
-        val percentByKey = progresses.associate { it.bookKey to it.progressPercent }
+        val progressByKey = progresses.associateBy { it.bookKey }
         val items = books.associate { entity ->
             entity.id to ShelfItem.BookItem(
                 book = entity.asModel(),
                 coverPath = coverByBook[entity.id],
-                progressPercent = percentByKey[entity.bookKey],
+                progressPercent = progressByKey[entity.bookKey]?.progressPercent,
+                lastChapterTitle = progressByKey[entity.bookKey]?.chapterTitle,
             )
         }
         val byGroup = books.filter { it.groupId != null }.groupBy { it.groupId }

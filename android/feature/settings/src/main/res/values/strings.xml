@@ -11,6 +11,7 @@
     <string name="mine_last_7_days">近 7 天</string>
     <string name="mine_duration_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="mine_duration_minutes">%1$d 分钟</string>
+    <string name="mine_duration_under_minute">不到 1 分钟</string>
 
     <!-- 星期标签 -->
     <string name="mine_weekday_mon">一</string>

@@ -28,7 +28,9 @@ internal fun formatReadingDuration(seconds: Long): String {
     val totalMinutes = (seconds.coerceAtLeast(0L) / 60L).toInt()
     val hours = totalMinutes / 60
     val minutes = totalMinutes % 60
-    return if (hours > 0) {
+    return if (seconds in 1L..59L) {
+        stringResource(R.string.mine_duration_under_minute)
+    } else if (hours > 0) {
         stringResource(R.string.mine_duration_hours_minutes, hours, minutes)
     } else {
         stringResource(R.string.mine_duration_minutes, minutes)
