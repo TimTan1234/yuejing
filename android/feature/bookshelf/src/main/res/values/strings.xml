@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="bookshelf_brand_title">阅境</string>
     <string name="bookshelf_title">书架</string>
     <string name="bookshelf_empty_title">书架空空如也</string>
     <string name="bookshelf_empty_subtitle">去书库导入一本吧</string>
     <string name="bookshelf_chapter_count">共 %1$d 章</string>
     <string name="bookshelf_book_count">%1$d 本</string>
+    <string name="bookshelf_continue_reading">继续读</string>
+    <string name="bookshelf_action_more">更多</string>
 
     <!-- 顶部栏与搜索 -->
     <string name="bookshelf_action_search">搜索</string>
@@ -29,6 +32,7 @@
     <string name="bookshelf_status_reading">在读</string>
     <string name="bookshelf_status_finished">读完</string>
     <string name="bookshelf_status_finished_full">已读完</string>
+    <string name="bookshelf_status_read_percent">已读 %1$d%%</string>
     <string name="bookshelf_badge_pinned">置顶</string>
     <string name="bookshelf_progress_percent">%1$d%%</string>
     <string name="bookshelf_last_read_time">最近阅读 %1$s</string>

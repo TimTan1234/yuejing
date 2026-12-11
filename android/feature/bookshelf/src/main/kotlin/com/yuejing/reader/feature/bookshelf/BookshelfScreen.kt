@@ -1,18 +1,32 @@
 package com.yuejing.reader.feature.bookshelf
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -31,16 +45,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuejing.reader.core.designsystem.theme.YueJingTheme
@@ -84,7 +103,7 @@ fun BookshelfScreen(onOpenBook: (String) -> Unit, modifier: Modifier = Modifier)
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun BookshelfScreenContent(
     uiState: BookshelfUiState,
@@ -111,6 +130,7 @@ internal fun BookshelfScreenContent(
     onRemoveFromShelf: (Collection<String>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var menuBook by remember { mutableStateOf<Pair<ShelfItem.BookItem, Boolean>?>(null) }
     var menuGroup by remember { mutableStateOf<ShelfItem.GroupItem?>(null) }
@@ -119,10 +139,13 @@ internal fun BookshelfScreenContent(
     var detailsBook by remember { mutableStateOf<Book?>(null) }
     var removeTargetBookIds by remember { mutableStateOf<Collection<String>?>(null) }
 
+    val shelfListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val gridRows = remember(uiState.shelfItems) { uiState.shelfItems.chunked(3) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.surface),
     ) {
         when {
             uiState.isManaging -> {
@@ -161,6 +184,61 @@ internal fun BookshelfScreenContent(
                         titleContentColor = MaterialTheme.colorScheme.onSurface,
                     ),
                 )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = YueJingThemeTokens.extendedColors.divider,
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (uiState.shelfItems.isEmpty()) {
+                        BookshelfEmptyContent()
+                    } else if (uiState.viewMode == ShelfViewMode.GRID) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                        ) {
+                            itemsIndexed(
+                                items = gridRows,
+                                key = { index, row -> gridRowKey(index, row) },
+                            ) { _, rowItems ->
+                                BookshelfGridRow(
+                                    rowItems = rowItems,
+                                    isManaging = true,
+                                    selectedBookIds = uiState.selectedBookIds,
+                                    onBookClick = onBookClick,
+                                    onBookLongClick = {},
+                                    onGroupClick = {},
+                                    onGroupLongClick = {},
+                                    onToggleBookSelection = onToggleBookSelection,
+                                    onToggleGroupSelection = onToggleGroupSelection,
+                                )
+                            }
+                        }
+                    } else {
+                        BookshelfListView(
+                            items = uiState.shelfItems,
+                            isManaging = true,
+                            selectedBookIds = uiState.selectedBookIds,
+                            onBookClick = onBookClick,
+                            onBookLongClick = {},
+                            onGroupClick = {},
+                            onGroupLongClick = {},
+                            onToggleBookSelection = onToggleBookSelection,
+                            onToggleGroupSelection = onToggleGroupSelection,
+                        )
+                    }
+                }
+                BatchActionBottomBar(
+                    hasSelection = uiState.selectedBookIds.isNotEmpty(),
+                    allSelectedPinned = uiState.allSelectedPinned,
+                    onMoveToGroup = { moveTargetBookIds = uiState.selectedBookIds },
+                    onTogglePin = {
+                        onSetBooksPinned(uiState.selectedBookIds, !uiState.allSelectedPinned)
+                    },
+                    onMarkFinished = {
+                        onSetReadStatus(uiState.selectedBookIds, ReadStatus.FINISHED)
+                    },
+                    onRemove = { removeTargetBookIds = uiState.selectedBookIds },
+                )
             }
 
             uiState.isSearching -> {
@@ -169,143 +247,181 @@ internal fun BookshelfScreenContent(
                     onQueryChange = onSearchQueryChange,
                     onClose = onCloseSearch,
                 )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = YueJingThemeTokens.extendedColors.divider,
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (uiState.searchQuery.isNotBlank()) {
+                        BookshelfSearchResultList(
+                            results = uiState.searchResults,
+                            onBookClick = onBookClick,
+                            onBookLongClick = { item ->
+                                menuBook = item to (item.book.groupId != null)
+                            },
+                        )
+                    } else if (uiState.shelfItems.isEmpty()) {
+                        BookshelfEmptyContent()
+                    } else if (uiState.viewMode == ShelfViewMode.GRID) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                        ) {
+                            itemsIndexed(
+                                items = gridRows,
+                                key = { index, row -> gridRowKey(index, row) },
+                            ) { _, rowItems ->
+                                BookshelfGridRow(
+                                    rowItems = rowItems,
+                                    isManaging = false,
+                                    selectedBookIds = emptySet(),
+                                    onBookClick = onBookClick,
+                                    onBookLongClick = { item -> menuBook = item to false },
+                                    onGroupClick = { group -> onOpenGroup(group.group.id) },
+                                    onGroupLongClick = { group -> menuGroup = group },
+                                    onToggleBookSelection = onToggleBookSelection,
+                                    onToggleGroupSelection = onToggleGroupSelection,
+                                )
+                            }
+                        }
+                    } else {
+                        BookshelfListView(
+                            items = uiState.shelfItems,
+                            isManaging = false,
+                            selectedBookIds = emptySet(),
+                            onBookClick = onBookClick,
+                            onBookLongClick = { item -> menuBook = item to false },
+                            onGroupClick = { group -> onOpenGroup(group.group.id) },
+                            onGroupLongClick = { group -> menuGroup = group },
+                            onToggleBookSelection = onToggleBookSelection,
+                            onToggleGroupSelection = onToggleGroupSelection,
+                        )
+                    }
+                }
             }
 
             else -> {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.bookshelf_title),
-                            style = MaterialTheme.typography.titleLarge,
+                val recentBook = if (uiState.openGroup == null) uiState.recentReadingBook else null
+                LazyColumn(
+                    state = shelfListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    item(key = "top_brand_bar") {
+                        BookshelfBrandHeader(
+                            viewMode = uiState.viewMode,
+                            moreMenuExpanded = moreMenuExpanded,
+                            onOpenSearch = onOpenSearch,
+                            onOpenMoreMenu = { moreMenuExpanded = true },
+                            onDismissMoreMenu = { moreMenuExpanded = false },
+                            onToggleViewMode = {
+                                moreMenuExpanded = false
+                                onToggleViewMode()
+                            },
                         )
-                    },
-                    actions = {
-                        IconButton(onClick = onOpenSearch) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = stringResource(R.string.bookshelf_action_search),
-                                tint = MaterialTheme.colorScheme.onSurface,
+                    }
+
+                    if (recentBook != null) {
+                        item(key = "recent_reading") {
+                            RecentReadingSection(
+                                bookItem = recentBook,
+                                onContinueReading = { onBookClick(recentBook.book) },
                             )
                         }
-                        IconButton(onClick = onToggleViewMode) {
-                            val isGrid = uiState.viewMode == ShelfViewMode.GRID
-                            Icon(
-                                imageVector = if (isGrid) BookshelfIcons.ListView else BookshelfIcons.GridView,
-                                contentDescription = stringResource(
-                                    if (isGrid) {
-                                        R.string.bookshelf_action_switch_to_list
-                                    } else {
-                                        R.string.bookshelf_action_switch_to_grid
-                                    },
-                                ),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
+                    }
+
+                    stickyHeader(key = "shelf_action_bar") {
+                        BookshelfActionBar(
+                            sortOrder = uiState.sortOrder,
+                            sortMenuExpanded = sortMenuExpanded,
+                            canManage = uiState.shelfItems.isNotEmpty(),
+                            onOpenSortMenu = { sortMenuExpanded = true },
+                            onDismissSortMenu = { sortMenuExpanded = false },
+                            onSelectSortOrder = { order ->
+                                sortMenuExpanded = false
+                                onSelectSortOrder(order)
+                            },
+                            onEnterManageMode = onEnterManageMode,
+                        )
+                    }
+
+                    when {
+                        uiState.shelfItems.isEmpty() -> {
+                            item(key = "empty_shelf") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillParentMaxHeight(0.68f)
+                                        .fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BookshelfEmptyContent()
+                                }
+                            }
                         }
-                        Box {
-                            IconButton(onClick = { sortMenuExpanded = true }) {
-                                Icon(
-                                    imageVector = BookshelfIcons.Sort,
-                                    contentDescription = stringResource(R.string.bookshelf_action_sort),
-                                    tint = MaterialTheme.colorScheme.onSurface,
+
+                        uiState.viewMode == ShelfViewMode.GRID -> {
+                            itemsIndexed(
+                                items = gridRows,
+                                key = { index, row -> gridRowKey(index, row) },
+                            ) { _, rowItems ->
+                                BookshelfGridRow(
+                                    rowItems = rowItems,
+                                    isManaging = false,
+                                    selectedBookIds = emptySet(),
+                                    onBookClick = onBookClick,
+                                    onBookLongClick = { item -> menuBook = item to false },
+                                    onGroupClick = { group -> onOpenGroup(group.group.id) },
+                                    onGroupLongClick = { group -> menuGroup = group },
+                                    onToggleBookSelection = onToggleBookSelection,
+                                    onToggleGroupSelection = onToggleGroupSelection,
                                 )
                             }
-                            SortDropdownMenu(
-                                expanded = sortMenuExpanded,
-                                currentOrder = uiState.sortOrder,
-                                onDismiss = { sortMenuExpanded = false },
-                                onSelect = { order ->
-                                    sortMenuExpanded = false
-                                    onSelectSortOrder(order)
-                                },
-                            )
                         }
-                        TextButton(
-                            enabled = uiState.shelfItems.isNotEmpty(),
-                            onClick = onEnterManageMode,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.bookshelf_action_manage),
-                                color = if (uiState.shelfItems.isNotEmpty()) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+
+                        else -> {
+                            items(
+                                items = uiState.shelfItems,
+                                key = { item ->
+                                    when (item) {
+                                        is ShelfItem.BookItem -> "book:${item.book.id}"
+                                        is ShelfItem.GroupItem -> "group:${item.group.id}"
+                                    }
                                 },
-                            )
+                            ) { item ->
+                                when (item) {
+                                    is ShelfItem.BookItem -> {
+                                        ShelfListBookRow(
+                                            item = item,
+                                            isManaging = false,
+                                            isSelected = false,
+                                            onClick = { onBookClick(item.book) },
+                                            onLongClick = { menuBook = item to false },
+                                        )
+                                    }
+
+                                    is ShelfItem.GroupItem -> {
+                                        ShelfListGroupRow(
+                                            item = item,
+                                            isManaging = false,
+                                            isSelected = false,
+                                            onClick = { onOpenGroup(item.group.id) },
+                                            onLongClick = { menuGroup = item },
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 88.dp),
+                                    thickness = 0.5.dp,
+                                    color = YueJingThemeTokens.extendedColors.divider,
+                                )
+                            }
                         }
-                    },
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                )
-            }
-        }
-
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = YueJingThemeTokens.extendedColors.divider,
-        )
-
-        Box(modifier = Modifier.weight(1f)) {
-            when {
-                uiState.isSearching && uiState.searchQuery.isNotBlank() -> {
-                    BookshelfSearchResultList(
-                        results = uiState.searchResults,
-                        onBookClick = onBookClick,
-                        onBookLongClick = { item ->
-                            menuBook = item to (item.book.groupId != null)
-                        },
-                    )
-                }
-
-                uiState.shelfItems.isEmpty() -> {
-                    BookshelfEmptyContent()
-                }
-
-                uiState.viewMode == ShelfViewMode.GRID -> {
-                    BookshelfGridView(
-                        items = uiState.shelfItems,
-                        isManaging = uiState.isManaging,
-                        selectedBookIds = uiState.selectedBookIds,
-                        onBookClick = onBookClick,
-                        onBookLongClick = { item -> menuBook = item to false },
-                        onGroupClick = { group -> onOpenGroup(group.group.id) },
-                        onGroupLongClick = { group -> menuGroup = group },
-                        onToggleBookSelection = onToggleBookSelection,
-                        onToggleGroupSelection = onToggleGroupSelection,
-                    )
-                }
-
-                else -> {
-                    BookshelfListView(
-                        items = uiState.shelfItems,
-                        isManaging = uiState.isManaging,
-                        selectedBookIds = uiState.selectedBookIds,
-                        onBookClick = onBookClick,
-                        onBookLongClick = { item -> menuBook = item to false },
-                        onGroupClick = { group -> onOpenGroup(group.group.id) },
-                        onGroupLongClick = { group -> menuGroup = group },
-                        onToggleBookSelection = onToggleBookSelection,
-                        onToggleGroupSelection = onToggleGroupSelection,
-                    )
+                    }
                 }
             }
-        }
-
-        if (uiState.isManaging) {
-            BatchActionBottomBar(
-                hasSelection = uiState.selectedBookIds.isNotEmpty(),
-                allSelectedPinned = uiState.allSelectedPinned,
-                onMoveToGroup = { moveTargetBookIds = uiState.selectedBookIds },
-                onTogglePin = {
-                    onSetBooksPinned(uiState.selectedBookIds, !uiState.allSelectedPinned)
-                },
-                onMarkFinished = {
-                    onSetReadStatus(uiState.selectedBookIds, ReadStatus.FINISHED)
-                },
-                onRemove = { removeTargetBookIds = uiState.selectedBookIds },
-            )
         }
     }
 
@@ -380,6 +496,289 @@ internal fun BookshelfScreenContent(
             onConfirm = { deleteFiles -> onRemoveFromShelf(bookIds, deleteFiles) },
         )
     }
+}
+
+private fun gridRowKey(index: Int, row: List<ShelfItem>): String {
+    val firstKey = when (val first = row.firstOrNull()) {
+        is ShelfItem.BookItem -> "b:${first.book.id}"
+        is ShelfItem.GroupItem -> "g:${first.group.id}"
+        null -> "empty"
+    }
+    return "row:$index:$firstKey"
+}
+
+@Composable
+private fun BookshelfBrandHeader(
+    viewMode: ShelfViewMode,
+    moreMenuExpanded: Boolean,
+    onOpenSearch: () -> Unit,
+    onOpenMoreMenu: () -> Unit,
+    onDismissMoreMenu: () -> Unit,
+    onToggleViewMode: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(YueJingThemeTokens.extendedColors.shelfHeaderBackground)
+            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.bookshelf_brand_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onOpenSearch) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = stringResource(R.string.bookshelf_action_search),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Box {
+            IconButton(onClick = onOpenMoreMenu) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = stringResource(R.string.bookshelf_action_more),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            DropdownMenu(
+                expanded = moreMenuExpanded,
+                onDismissRequest = onDismissMoreMenu,
+                containerColor = MaterialTheme.colorScheme.surface,
+            ) {
+                val isGrid = viewMode == ShelfViewMode.GRID
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = stringResource(
+                                if (isGrid) {
+                                    R.string.bookshelf_action_switch_to_list
+                                } else {
+                                    R.string.bookshelf_action_switch_to_grid
+                                },
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isGrid) BookshelfIcons.ListView else BookshelfIcons.GridView,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = onToggleViewMode,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentReadingSection(
+    bookItem: ShelfItem.BookItem,
+    onContinueReading: () -> Unit,
+) {
+    val chapterTitle = bookItem.lastChapterTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val statusText = bookReadStatusText(bookItem.book.readStatus, bookItem.progressPercent)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(YueJingThemeTokens.extendedColors.shelfHeaderBackground)
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp),
+    ) {
+        Surface(
+            color = YueJingThemeTokens.extendedColors.shelfHeaderCard,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onContinueReading),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BookCover(
+                    title = bookItem.book.title,
+                    author = bookItem.book.author,
+                    coverPath = bookItem.coverPath,
+                    modifier = Modifier.width(44.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = bookItem.book.title,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (chapterTitle != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = chapterTitle,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(
+                                text = " · $statusText",
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = statusText,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.bookshelf_continue_reading),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookshelfActionBar(
+    sortOrder: ShelfSortOrder,
+    sortMenuExpanded: Boolean,
+    canManage: Boolean,
+    onOpenSortMenu: () -> Unit,
+    onDismissSortMenu: () -> Unit,
+    onSelectSortOrder: (ShelfSortOrder) -> Unit,
+    onEnterManageMode: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(YueJingThemeTokens.extendedColors.shelfHeaderBackground),
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stringResource(R.string.bookshelf_title),
+                        fontSize = 17.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(20.dp)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(1.5.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Box {
+                    TextButton(
+                        onClick = onOpenSortMenu,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = sortOrderLabel(sortOrder),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = stringResource(R.string.bookshelf_action_sort),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    SortDropdownMenu(
+                        expanded = sortMenuExpanded,
+                        currentOrder = sortOrder,
+                        onDismiss = onDismissSortMenu,
+                        onSelect = onSelectSortOrder,
+                    )
+                }
+                TextButton(
+                    enabled = canManage,
+                    onClick = onEnterManageMode,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.bookshelf_action_manage),
+                        fontSize = 13.sp,
+                        color = if (canManage) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun sortOrderLabel(order: ShelfSortOrder): String = when (order) {
+    ShelfSortOrder.RECENT_READ -> stringResource(R.string.bookshelf_sort_recent_read)
+    ShelfSortOrder.ADDED -> stringResource(R.string.bookshelf_sort_added)
+    ShelfSortOrder.TITLE -> stringResource(R.string.bookshelf_sort_title)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -585,19 +984,26 @@ private fun BookshelfGridPreview() {
         sourceType = SourceType.LOCAL_EPUB,
         totalChapters = 128,
         tocRegex = null,
-        readStatus = ReadStatus.UNREAD,
+        readStatus = ReadStatus.READING,
         groupId = null,
         isPinned = true,
         pinnedAt = 100L,
-        lastReadAt = null,
+        lastReadAt = 1_700_000_000_000L,
         addedAt = 1_700_000_000_000L,
         updatedAt = 1_700_000_000_000L,
         isDeleted = false,
     )
+    val bookItem = ShelfItem.BookItem(
+        book = sampleBook,
+        coverPath = null,
+        progressPercent = 36f,
+        lastChapterTitle = "第5章 大地惊雷",
+    )
     YueJingTheme(darkTheme = false) {
         BookshelfScreenContent(
             uiState = BookshelfUiState(
-                shelfItems = listOf(ShelfItem.BookItem(sampleBook, null, null)),
+                shelfItems = listOf(bookItem),
+                recentReadingBook = bookItem,
             ),
             onToggleViewMode = {},
             onSelectSortOrder = {},

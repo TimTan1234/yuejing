@@ -14,14 +14,20 @@ import androidx.compose.ui.graphics.Color
 @Immutable
 data class YueJingExtendedColors(
     val divider: Color,
+    val shelfHeaderBackground: Color,
+    val shelfHeaderCard: Color,
 )
 
 private val LightExtendedColors = YueJingExtendedColors(
     divider = YueJingColors.LightDivider,
+    shelfHeaderBackground = YueJingColors.LightShelfHeaderBackground,
+    shelfHeaderCard = YueJingColors.LightShelfHeaderCard,
 )
 
 private val DarkExtendedColors = YueJingExtendedColors(
     divider = YueJingColors.DarkDivider,
+    shelfHeaderBackground = YueJingColors.DarkShelfHeaderBackground,
+    shelfHeaderCard = YueJingColors.DarkShelfHeaderCard,
 )
 
 val LocalYueJingExtendedColors = staticCompositionLocalOf { LightExtendedColors }

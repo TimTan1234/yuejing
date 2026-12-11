@@ -6,16 +6,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -33,10 +29,13 @@ import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.ShelfItem
 
+/**
+ * 书架宫格的一行（固定 3 列，外边距 16dp、列间距 24dp，同一排封面顶边对齐）。
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun BookshelfGridView(
-    items: List<ShelfItem>,
+internal fun BookshelfGridRow(
+    rowItems: List<ShelfItem>,
     isManaging: Boolean,
     selectedBookIds: Set<String>,
     onBookClick: (Book) -> Unit,
@@ -47,42 +46,50 @@ internal fun BookshelfGridView(
     onToggleGroupSelection: (ShelfItem.GroupItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-        modifier = modifier.fillMaxSize(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        items(
-            items = items,
-            key = { item ->
+        for (col in 0 until 3) {
+            val item = rowItems.getOrNull(col)
+            if (item == null) {
+                Spacer(modifier = Modifier.weight(1f))
+            } else {
                 when (item) {
-                    is ShelfItem.BookItem -> "book:${item.book.id}"
-                    is ShelfItem.GroupItem -> "group:${item.group.id}"
-                }
-            },
-        ) { item ->
-            when (item) {
-                is ShelfItem.BookItem -> BookGridCardVisual(
-                    item = item,
-                    isManaging = isManaging,
-                    isSelected = item.book.id in selectedBookIds,
-                    modifier = Modifier.combinedClickable(
-                        onClick = {
-                            if (isManaging) onToggleBookSelection(item.book.id) else onBookClick(item.book)
-                        },
-                        onLongClick = { if (!isManaging) onBookLongClick(item) },
-                    ),
-                )
+                    is ShelfItem.BookItem -> BookGridCardVisual(
+                        item = item,
+                        isManaging = isManaging,
+                        isSelected = item.book.id in selectedBookIds,
+                        modifier = Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                onClick = {
+                                    if (isManaging) {
+                                        onToggleBookSelection(item.book.id)
+                                    } else {
+                                        onBookClick(item.book)
+                                    }
+                                },
+                                onLongClick = { if (!isManaging) onBookLongClick(item) },
+                            ),
+                    )
 
-                is ShelfItem.GroupItem -> ShelfGridGroupCard(
-                    item = item,
-                    isManaging = isManaging,
-                    isSelected = item.books.isNotEmpty() && item.books.all { it.book.id in selectedBookIds },
-                    onClick = { if (isManaging) onToggleGroupSelection(item) else onGroupClick(item) },
-                    onLongClick = { if (!isManaging) onGroupLongClick(item) },
-                )
+                    is ShelfItem.GroupItem -> ShelfGridGroupCard(
+                        item = item,
+                        isManaging = isManaging,
+                        isSelected = item.books.isNotEmpty() &&
+                            item.books.all { it.book.id in selectedBookIds },
+                        onClick = {
+                            if (isManaging) onToggleGroupSelection(item) else onGroupClick(item)
+                        },
+                        onLongClick = { if (!isManaging) onGroupLongClick(item) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -104,8 +111,6 @@ internal fun BookGridCardVisual(
                 modifier = Modifier.fillMaxWidth(),
             )
             BookCoverOverlayBadges(
-                readStatus = item.book.readStatus,
-                progressPercent = item.progressPercent,
                 isPinned = item.book.isPinned,
                 modifier = Modifier.matchParentSize(),
             )
@@ -127,19 +132,20 @@ internal fun BookGridCardVisual(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = item.book.title,
-            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 18.sp,
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
-            text = stringResource(R.string.bookshelf_chapter_count, item.book.totalChapters),
-            style = MaterialTheme.typography.bodySmall,
+            text = bookReadStatusText(item.book.readStatus, item.progressPercent),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -149,15 +155,16 @@ internal fun BookGridCardVisual(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfGridGroupCard(
+internal fun ShelfGridGroupCard(
     item: ShelfItem.GroupItem,
     isManaging: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClick = onClick,
@@ -205,19 +212,20 @@ private fun ShelfGridGroupCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = item.group.name,
-            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 18.sp,
         )
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = stringResource(R.string.bookshelf_book_count, item.books.size),
-            style = MaterialTheme.typography.bodySmall,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

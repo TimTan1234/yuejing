@@ -24,6 +24,7 @@ import javax.inject.Inject
 
 data class BookshelfUiState(
     val shelfItems: List<ShelfItem> = emptyList(),
+    val recentReadingBook: ShelfItem.BookItem? = null,
     val searchResults: List<ShelfItem.BookItem> = emptyList(),
     val allGroups: List<ShelfGroup> = emptyList(),
     val allBookIds: Set<String> = emptySet(),
@@ -72,6 +73,10 @@ class BookshelfViewModel @Inject constructor(
             .filter { it.book.id in validSelection }
             .all { it.book.isPinned }
 
+        val recentReadingBook = allBookItems
+            .filter { it.book.lastReadAt != null && it.progressPercent != null }
+            .maxByOrNull { it.book.lastReadAt!! }
+
         val allGroups = sortedItems.filterIsInstance<ShelfItem.GroupItem>().map { it.group }
         val openGroup = ui.openGroupId?.let { id ->
             sortedItems.filterIsInstance<ShelfItem.GroupItem>().firstOrNull { it.group.id == id }
@@ -84,6 +89,7 @@ class BookshelfViewModel @Inject constructor(
 
         BookshelfUiState(
             shelfItems = sortedItems,
+            recentReadingBook = recentReadingBook,
             searchResults = searchResults,
             allGroups = allGroups,
             allBookIds = allBookIds,

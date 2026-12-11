@@ -34,12 +34,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.Book
-import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.ShelfItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 @Composable
 internal fun BookshelfListView(
@@ -157,7 +155,7 @@ internal fun BookshelfSearchResultList(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfListBookRow(
+internal fun ShelfListBookRow(
     item: ShelfItem.BookItem,
     isManaging: Boolean,
     isSelected: Boolean,
@@ -173,17 +171,7 @@ private fun ShelfListBookRow(
     } else {
         stringResource(R.string.bookshelf_added_time, formattedTime)
     }
-    val progressPercent = item.progressPercent
-    val progressOrChapters = when {
-        book.readStatus == ReadStatus.FINISHED -> stringResource(R.string.bookshelf_status_finished_full)
-        progressPercent != null -> {
-            val pct = (progressPercent * 100f).roundToInt().coerceIn(0, 100)
-            "${stringResource(R.string.bookshelf_chapter_count, book.totalChapters)} · ${
-                stringResource(R.string.bookshelf_progress_percent, pct)
-            }"
-        }
-        else -> stringResource(R.string.bookshelf_chapter_count, book.totalChapters)
-    }
+    val statusText = bookReadStatusText(book.readStatus, item.progressPercent)
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -243,8 +231,9 @@ private fun ShelfListBookRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = progressOrChapters,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = statusText,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -274,7 +263,7 @@ private fun ShelfListBookRow(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShelfListGroupRow(
+internal fun ShelfListGroupRow(
     item: ShelfItem.GroupItem,
     isManaging: Boolean,
     isSelected: Boolean,

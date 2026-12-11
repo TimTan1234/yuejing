@@ -17,6 +17,8 @@ object YueJingColors {
     val LightOnSurface = Color(0xFF1F1F1F)
     val LightOnSurfaceVariant = Color(0xFF757575)
     val LightDivider = Color(0xFFEAEAEA)
+    val LightShelfHeaderBackground = Color(0xFFF5EFEF)
+    val LightShelfHeaderCard = Color(0xFFFCF8F8)
 
     // 夜间暗黑模式
     val DarkPrimary = Color(0xFFE05248)
@@ -30,4 +32,6 @@ object YueJingColors {
     val DarkOnSurface = Color(0xFFD9D9D9)
     val DarkOnSurfaceVariant = Color(0xFF8F8F8F)
     val DarkDivider = Color(0xFF2A2A2A)
+    val DarkShelfHeaderBackground = Color(0xFF261F1F)
+    val DarkShelfHeaderCard = Color(0xFF302727)
 }

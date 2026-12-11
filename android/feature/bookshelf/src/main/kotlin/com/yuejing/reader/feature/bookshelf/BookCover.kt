@@ -37,7 +37,7 @@ import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.ShelfItem
 import java.io.File
 import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.floor
 
 /**
  * 生成文字封面使用的沉稳书封底色板（按书名哈希稳定选取）。
@@ -216,67 +216,48 @@ internal fun FolderThumbCover(
     }
 }
 
+/**
+ * 统一的阅读状态文案（宫格、列表、最近阅读共用，按 M3.3 契约 §0）。
+ *
+ * - `readStatus == FINISHED` -> 已读完
+ * - `progressPercent != null && progressPercent > 0f` -> 已读 N%（向下取整，范围 1..99；小于 1% 显示 1%）
+ * - 其他 -> 未读
+ */
 @Composable
-internal fun BookCoverOverlayBadges(
+internal fun bookReadStatusText(
     readStatus: ReadStatus,
     progressPercent: Float?,
+): String = when {
+    readStatus == ReadStatus.FINISHED -> stringResource(R.string.bookshelf_status_finished_full)
+    progressPercent != null && progressPercent > 0f -> {
+        val pct = floor(progressPercent.toDouble()).toInt().coerceIn(1, 99)
+        stringResource(R.string.bookshelf_status_read_percent, pct)
+    }
+    else -> stringResource(R.string.bookshelf_status_unread)
+}
+
+@Composable
+internal fun BookCoverOverlayBadges(
     isPinned: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (!isPinned) return
     Box(modifier = modifier) {
-        if (isPinned) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(MaterialTheme.colorScheme.primary)
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.bookshelf_badge_pinned),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    fontSize = 9.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-
-        val statusLabel = when {
-            readStatus == ReadStatus.FINISHED -> stringResource(R.string.bookshelf_status_finished)
-            progressPercent != null -> {
-                val pct = (progressPercent * 100f).roundToInt().coerceIn(0, 100)
-                stringResource(R.string.bookshelf_progress_percent, pct)
-            }
-            readStatus == ReadStatus.UNREAD -> stringResource(R.string.bookshelf_status_unread)
-            else -> null
-        }
-
-        if (statusLabel != null) {
-            val isFinished = readStatus == ReadStatus.FINISHED
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        if (isFinished) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-                        } else {
-                            Color.Black.copy(alpha = 0.58f)
-                        },
-                    )
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-            ) {
-                Text(
-                    text = statusLabel,
-                    color = Color.White,
-                    fontSize = 9.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(4.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(MaterialTheme.colorScheme.primary)
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.bookshelf_badge_pinned),
+                color = MaterialTheme.colorScheme.onPrimary,
+                fontSize = 9.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Medium,
+            )
         }
     }
 }
