@@ -9,14 +9,16 @@ import re
 import sys
 import tempfile
 import urllib.request
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 BASE = "https://siweimidu.github.io/QiDianRankTracker/"
 SLUGS = ("hotsales", "yuepiao", "pubnewbook", "female-hotsales", "female-yuepiao", "female-newsign")
 DEFAULT = Path(__file__).resolve().parents[2] / "android/app/src/main/assets/qidian/catalog.json"
 
 
-def fetch(path):
-    req = urllib.request.Request(BASE + path, headers={"User-Agent": "YueJingCatalog/1.0"})
+def fetch(base, path):
+    req = urllib.request.Request(base + path, headers={"User-Agent": "YueJingCatalog/1.0"})
     with urllib.request.urlopen(req, timeout=30) as response:
         data = response.read(5_000_001)
     if len(data) > 5_000_000:
@@ -30,8 +32,8 @@ def date(value):
     return dt.date.fromisoformat(value)
 
 
-def build():
-    index = fetch("api/boards.json")
+def build(base=BASE):
+    index = fetch(base, "api/boards.json")
     updated = index["updated_at"]
     dt.datetime.fromisoformat(updated)
     entries = index["boards"]
@@ -46,7 +48,7 @@ def build():
         channel = "female" if slug.startswith("female-") else "male"
         if entry.get("channel") != channel:
             raise ValueError("wrong channel: " + slug)
-        raw = fetch("api/" + slug + "/latest/all.json")
+        raw = fetch(base, "api/" + slug + "/latest/all.json")
         if raw["board"]["slug"] != slug or raw["board"]["channel"] != channel:
             raise ValueError("wrong board: " + slug)
         if date(raw["date"]) != date(entry["date"]):
@@ -78,7 +80,18 @@ def build():
             if not isinstance(entry.get(key), str) or not entry[key]:
                 raise ValueError("invalid board " + key + ": " + slug)
         boards.append({"slug": slug, "name": entry["name"], "channel": channel, "metric": entry["metric"], "date": raw["date"], "books": books})
-    return {"version": 1, "updatedAt": updated, "source": BASE, "boards": boards}
+    return {"version": 1, "updatedAt": updated, "source": base, "boards": boards}
+
+
+def validate_freshness(snapshot, today, max_age_days):
+    cutoff = today - dt.timedelta(days=max_age_days)
+    stale = [f'{board["slug"]} ({board["date"]})' for board in snapshot["boards"]
+             if date(board["date"]) < cutoff]
+    if stale:
+        raise ValueError(f"upstream dates earlier than {cutoff}: " + ", ".join(stale))
+    future = [board["slug"] for board in snapshot["boards"] if date(board["date"]) > today]
+    if future:
+        raise ValueError("future board dates: " + ", ".join(future))
 
 
 def write_atomic(path, snapshot):
@@ -106,9 +119,19 @@ def write_atomic(path, snapshot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT, help="snapshot path (default: bundled Android asset)")
+    parser.add_argument("--source-base", default=BASE, help="HTTPS base URL of a compatible QiDianRankTracker feed")
+    parser.add_argument("--max-age-days", type=int, help="Reject boards older than this many Beijing calendar days")
     args = parser.parse_args()
+    source = urlsplit(args.source_base)
+    if source.scheme != "https" or not source.hostname or source.query or source.fragment or source.username:
+        parser.error("--source-base must be an HTTPS base URL")
+    if args.max_age_days is not None and not 0 <= args.max_age_days <= 365:
+        parser.error("--max-age-days must be between 0 and 365")
     try:
-        snapshot = build()
+        snapshot = build(args.source_base.rstrip("/") + "/")
+        if args.max_age_days is not None:
+            today = dt.datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            validate_freshness(snapshot, today, args.max_age_days)
         write_atomic(args.output, snapshot)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print("Catalog refresh failed; existing snapshot retained:", exc, file=sys.stderr)

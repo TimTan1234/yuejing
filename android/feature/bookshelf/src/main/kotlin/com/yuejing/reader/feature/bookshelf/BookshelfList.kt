@@ -171,7 +171,7 @@ internal fun ShelfListBookRow(
     } else {
         stringResource(R.string.bookshelf_added_time, formattedTime)
     }
-    val statusText = bookReadStatusText(book.readStatus, item.progressPercent)
+    val (statusText, isStatusAccent) = bookCardStatusText(item)
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -234,7 +234,11 @@ internal fun ShelfListBookRow(
                         text = statusText,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isStatusAccent) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

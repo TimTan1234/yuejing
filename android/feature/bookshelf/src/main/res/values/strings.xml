@@ -80,4 +80,11 @@
     <string name="bookshelf_format_webdav">WebDAV</string>
     <string name="bookshelf_format_opds">OPDS</string>
     <string name="bookshelf_format_book_source">书源</string>
+
+    <!-- 在线书更新与批量缓存 -->
+    <string name="bookshelf_update_found">%1$d 本书有更新</string>
+    <string name="bookshelf_update_none">暂无更新</string>
+    <string name="bookshelf_update_failed_suffix">，%1$d 本检查失败</string>
+    <string name="bookshelf_card_caching">缓存中 %1$d/%2$d</string>
+    <string name="bookshelf_card_new_chapters">%1$d 章更新</string>
 </resources>

@@ -1,0 +1,101 @@
+package com.yuejing.reader.feature.bookshelf
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.yuejing.reader.core.data.ShelfCoverResult
+import com.yuejing.reader.core.model.Book
+import kotlinx.coroutines.CancellationException
+
+@Composable
+internal fun BookshelfCoverDialog(
+    book: Book,
+    onScrape: suspend (String, String) -> ShelfCoverResult,
+    onDismiss: () -> Unit,
+) {
+    var link by remember(book.id) { mutableStateOf("") }
+    var request by remember(book.id) { mutableStateOf<String?>("") }
+    var result by remember(book.id) { mutableStateOf<ShelfCoverResult?>(null) }
+    LaunchedEffect(book.id, request) {
+        val requestedLink = request ?: return@LaunchedEffect
+        result = try {
+            onScrape(book.id, requestedLink)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ShelfCoverResult.DOWNLOAD_FAILED
+        }
+        request = null
+    }
+    val busy = request != null
+    val saved = result == ShelfCoverResult.SAVED || result == ShelfCoverResult.SKIPPED_EXISTING
+    val unavailable = result == ShelfCoverResult.BOOK_UNAVAILABLE
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.bookshelf_cover_action)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(book.title, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(
+                        when (result) {
+                            ShelfCoverResult.SAVED, ShelfCoverResult.SKIPPED_EXISTING -> R.string.bookshelf_cover_saved
+                            ShelfCoverResult.NOT_FOUND -> R.string.bookshelf_cover_not_found
+                            ShelfCoverResult.DOWNLOAD_FAILED -> R.string.bookshelf_cover_download_failed
+                            ShelfCoverResult.INVALID_LINK -> R.string.bookshelf_cover_invalid_link
+                            ShelfCoverResult.BOOK_UNAVAILABLE -> R.string.bookshelf_cover_unavailable
+                            null -> R.string.bookshelf_cover_searching
+                        },
+                    ),
+                )
+                if (busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else if (!saved && !unavailable) {
+                    OutlinedTextField(
+                        value = link,
+                        onValueChange = { link = it },
+                        label = { Text(stringResource(R.string.bookshelf_cover_link)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (saved || unavailable) {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.bookshelf_action_done)) }
+            } else if (!busy) {
+                TextButton(
+                    onClick = {
+                        result = null
+                        request = link.trim()
+                    },
+                ) { Text(stringResource(R.string.bookshelf_cover_retry)) }
+            }
+        },
+        dismissButton = {
+            if (!saved && !unavailable) {
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.bookshelf_cover_cancel)) }
+            }
+        },
+    )
+}

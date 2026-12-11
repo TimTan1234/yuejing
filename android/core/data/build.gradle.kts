@@ -12,6 +12,7 @@ android {
     defaultConfig {
         minSdk = 26
         resValue("string", "catalog_endpoint", providers.gradleProperty("catalogUrl").orElse("").get())
+        resValue("string", "qidian_cover_lookup_endpoint", providers.gradleProperty("coverLookupUrl").orElse("").get())
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -36,6 +37,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     api(libs.kotlinx.serialization.json)
     implementation(libs.hilt.android)
+    implementation(libs.jsoup)
     ksp(libs.hilt.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)

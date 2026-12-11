@@ -175,6 +175,7 @@ internal fun BookActionMenuSheet(
     onRemoveFromGroup: () -> Unit,
     onSetReadStatus: (ReadStatus) -> Unit,
     onShowDetails: () -> Unit,
+    onScrapeCover: () -> Unit,
     onRequestRemove: () -> Unit,
 ) {
     val book = bookItem.book
@@ -272,6 +273,13 @@ internal fun BookActionMenuSheet(
                 onClick = {
                     onDismiss()
                     onShowDetails()
+                },
+            )
+            ActionMenuRow(
+                text = stringResource(R.string.bookshelf_cover_action),
+                onClick = {
+                    onDismiss()
+                    onScrapeCover()
                 },
             )
             ActionMenuRow(

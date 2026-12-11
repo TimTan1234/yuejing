@@ -2,7 +2,9 @@ package com.yuejing.reader.feature.bookshelf
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yuejing.reader.core.data.BookshelfCoverRepository
 import com.yuejing.reader.core.data.BookshelfRepository
+import com.yuejing.reader.core.data.OnlineBookRepository
 import com.yuejing.reader.core.data.searchShelf
 import com.yuejing.reader.core.data.sortShelf
 import com.yuejing.reader.core.datastore.BookshelfPreferencesDataSource
@@ -12,11 +14,15 @@ import com.yuejing.reader.core.model.ShelfGroup
 import com.yuejing.reader.core.model.ShelfItem
 import com.yuejing.reader.core.model.ShelfSortOrder
 import com.yuejing.reader.core.model.ShelfViewMode
+import com.yuejing.reader.core.model.UpdateSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,6 +42,7 @@ data class BookshelfUiState(
     val selectedBookIds: Set<String> = emptySet(),
     val allSelectedPinned: Boolean = false,
     val openGroup: ShelfItem.GroupItem? = null,
+    val isRefreshing: Boolean = false,
 )
 
 private data class InteractionState(
@@ -49,17 +56,23 @@ private data class InteractionState(
 @HiltViewModel
 class BookshelfViewModel @Inject constructor(
     private val bookshelfRepository: BookshelfRepository,
+    private val coverRepository: BookshelfCoverRepository,
+    private val onlineBookRepository: OnlineBookRepository,
     private val preferencesDataSource: BookshelfPreferencesDataSource,
 ) : ViewModel() {
 
     private val interaction = MutableStateFlow(InteractionState())
+    private val _isRefreshing = MutableStateFlow(false)
+    private val _updateEvents = Channel<UpdateSummary>(Channel.BUFFERED)
+    val updateEvents = _updateEvents.receiveAsFlow()
 
     val uiState: StateFlow<BookshelfUiState> = combine(
         bookshelfRepository.observeShelfItems(),
         preferencesDataSource.viewMode,
         preferencesDataSource.sortOrder,
         interaction,
-    ) { rawItems, viewMode, sortOrder, ui ->
+        _isRefreshing,
+    ) { rawItems, viewMode, sortOrder, ui, isRefreshing ->
         val sortedItems = sortShelf(rawItems, sortOrder)
         val allBookItems = sortedItems.flatMap { item ->
             when (item) {
@@ -101,12 +114,32 @@ class BookshelfViewModel @Inject constructor(
             selectedBookIds = validSelection,
             allSelectedPinned = allSelectedPinned,
             openGroup = openGroup,
+            isRefreshing = isRefreshing,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = BookshelfUiState(),
     )
+
+    fun refreshUpdates() {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                val summary = onlineBookRepository.checkUpdates(force = true)
+                _updateEvents.send(summary)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _updateEvents.send(UpdateSummary(checked = 0, updatedBooks = 0, failed = 1))
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
+    }
+
+    suspend fun scrapeCover(bookId: String, bookLink: String) = coverRepository.scrape(bookId, bookLink)
 
     fun toggleViewMode() {
         val next = when (uiState.value.viewMode) {

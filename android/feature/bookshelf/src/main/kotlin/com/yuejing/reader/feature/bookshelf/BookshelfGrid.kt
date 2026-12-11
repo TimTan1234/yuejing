@@ -142,11 +142,12 @@ internal fun BookGridCardVisual(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(3.dp))
+        val (statusText, isAccent) = bookCardStatusText(item)
         Text(
-            text = bookReadStatusText(item.book.readStatus, item.progressPercent),
+            text = statusText,
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (isAccent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

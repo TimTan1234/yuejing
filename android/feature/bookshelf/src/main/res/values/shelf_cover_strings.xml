@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookshelf_cover_action">刮削封面</string>
+    <string name="bookshelf_cover_searching">正在匹配晋江和起点封面…</string>
+    <string name="bookshelf_cover_saved">已保存封面。</string>
+    <string name="bookshelf_cover_not_found">未找到唯一匹配的书目。也可以粘贴这本书的晋江或起点作品链接。</string>
+    <string name="bookshelf_cover_download_failed">封面下载失败。可以重试或提供晋江或起点作品链接。</string>
+    <string name="bookshelf_cover_invalid_link">请输入有效的晋江或起点作品链接。</string>
+    <string name="bookshelf_cover_unavailable">这本书已不在书架，或书籍文件记录不可用。</string>
+    <string name="bookshelf_cover_link">晋江或起点作品链接</string>
+    <string name="bookshelf_cover_retry">获取封面</string>
+    <string name="bookshelf_cover_cancel">取消</string>
+</resources>

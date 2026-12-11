@@ -1,7 +1,9 @@
 package com.yuejing.reader
 
 import android.app.Application
+import com.yuejing.reader.core.data.AutomaticCoverScheduler
 import com.yuejing.reader.core.data.BookSourceRepository
+import com.yuejing.reader.core.data.OnlineBookRepository
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -15,9 +17,18 @@ class YueJingApplication : Application() {
     @Inject
     lateinit var bookSources: BookSourceRepository
 
+    @Inject
+    lateinit var onlineBooks: OnlineBookRepository
+
+    @Inject
+    lateinit var automaticCovers: AutomaticCoverScheduler
+
     override fun onCreate() {
         super.onCreate()
-        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        scope.launch { runQuietly { automaticCovers.run() } }
+        scope.launch { runQuietly { onlineBooks.checkUpdates(false) } }
+        scope.launch {
             runQuietly { bookSources.ensureBuiltinSources() }
             runQuietly { bookSources.refreshDueSubscriptions() }
         }
@@ -29,7 +40,7 @@ class YueJingApplication : Application() {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            // Source startup work is best-effort and must never crash the app.
+            // Startup maintenance is best-effort and must never crash the app.
         }
     }
 }

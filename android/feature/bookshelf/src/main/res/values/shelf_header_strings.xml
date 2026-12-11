@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bookshelf_header_welcome">开始阅读</string>
+    <string name="bookshelf_header_welcome_hint">到「精选」找书，或从书库导入本地书籍</string>
+</resources>
