@@ -36,9 +36,12 @@ class ChapterTypesetter(
                         val firstLine = start == 0
                         val indent = if (!isTitle && firstLine && spec.firstLineIndent) 2f * spec.bodyFontPx else 0f
                         val end = lineEnd(text, start, advances, spacing, indent, breaks, halfEm)
-                        val x = positions(text, start, end, advances, spacing, indent, !isTitle && spec.justify, halfEm)
                         val top = pages.place(height, if (firstLine) gap else 0f, block.rawStart + start)
-                        pages.addLine(Line(text, start, end, x, top, height, isTitle, block.rawStart + start))
+                        val line = makeLine(
+                            text, start, end, advances, spacing, indent, isTitle, halfEm,
+                            top, height, block.rawStart + start,
+                        )
+                        pages.addLine(line)
                         start = end
                     } while (start < text.length)
                 }
@@ -130,18 +133,21 @@ class ChapterTypesetter(
     private fun permitsBreak(text: String, offset: Int): Boolean =
         text[offset] !in FORBIDDEN_LINE_START && text[offset - 1] !in FORBIDDEN_LINE_END
 
-    private fun positions(
+    private fun makeLine(
         text: String,
         start: Int,
         end: Int,
         advances: FloatArray,
         spacing: Float,
         indent: Float,
-        justify: Boolean,
+        isTitle: Boolean,
         halfEm: Float,
-    ): FloatArray {
+        top: Float,
+        height: Float,
+        rawStart: Int,
+    ): Line {
         var extraPerGap = 0.0
-        if (justify && end < text.length) {
+        if (!isTitle && spec.justify && end < text.length) {
             var naturalWidth = indent.toDouble()
             var gaps = 0
             var index = start
@@ -159,17 +165,22 @@ class ChapterTypesetter(
         val x = FloatArray(end - start)
         var left = indent.toDouble()
         var index = start
+        var lastGlyphAdvance = 0f
         while (index < end) {
             val next = text.nextGlyph(index)
             x[index - start] = left.toFloat()
             // A surrogate pair occupies one glyph position but two raw UTF-16 offsets.
             if (next - index == 2) x[index - start + 1] = left.toFloat()
             left += advances[index].toDouble() + spacing
+            lastGlyphAdvance = advances[index]
             if (halfEm > 0f && next < end) left -= pairCompression(text, index, next, advances, spacing, halfEm)
             if (extraPerGap != 0.0 && next < end && stretchesBetween(text[index], text[next])) left += extraPerGap
             index = next
         }
-        return x
+        return Line(text, start, end, x, top, height, isTitle, rawStart).also {
+            it.lastGlyphAdvance = lastGlyphAdvance
+            it.justificationGap = extraPerGap.toFloat()
+        }
     }
 
     private fun pairCompression(
@@ -196,11 +207,6 @@ class ChapterTypesetter(
         }
     }
 
-    private fun stretchesBetween(left: Char, right: Char): Boolean =
-        !left.isLatinWordChar() || !right.isLatinWordChar()
-
-    private fun Char.isLatinWordChar(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
-
     private fun String.nextGlyph(index: Int): Int =
         if (this[index].isHighSurrogate() && index + 1 < length && this[index + 1].isLowSurrogate()) {
             index + 2
@@ -213,6 +219,11 @@ class ChapterTypesetter(
         const val FORBIDDEN_LINE_END = "“‘（【《「『([{"
     }
 }
+
+internal fun stretchesBetween(left: Char, right: Char): Boolean =
+    !left.isLatinWordChar() || !right.isLatinWordChar()
+
+private fun Char.isLatinWordChar(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 
 private class ChapterPages(private val spec: TypesetSpec, cover: VolumeCover?) {
     private val pages = ArrayList<Page>().apply { if (cover != null) add(Page.Cover(cover)) }

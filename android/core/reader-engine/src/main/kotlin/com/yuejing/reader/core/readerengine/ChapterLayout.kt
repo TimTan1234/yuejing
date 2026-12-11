@@ -34,7 +34,10 @@ class Line(
     val height: Float,
     val isTitle: Boolean,
     val rawStart: Int,
-)
+) {
+    internal var lastGlyphAdvance: Float = Float.NaN
+    internal var justificationGap: Float = 0f
+}
 
 class PlacedImage(
     val zipPath: String,

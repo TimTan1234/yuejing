@@ -125,6 +125,15 @@ interface BookmarkDao {
 
     @Query("SELECT * FROM bookmarks WHERE id = :id")
     suspend fun getById(id: String): BookmarkEntity?
+
+    @Query("SELECT * FROM bookmarks WHERE bookKey = :bookKey AND isDeleted = 0 ORDER BY chapterIndex, charOffset")
+    fun observeByBookKey(bookKey: String): Flow<List<BookmarkEntity>>
+
+    @Query(
+        "SELECT * FROM bookmarks WHERE bookKey = :bookKey AND chapterIndex = :chapterIndex " +
+            "AND isDeleted = 0 AND charOffset >= :start AND charOffset < :end",
+    )
+    suspend fun getActiveInRange(bookKey: String, chapterIndex: Int, start: Int, end: Int): List<BookmarkEntity>
 }
 
 @Dao
@@ -137,6 +146,15 @@ interface HighlightNoteDao {
 
     @Query("SELECT * FROM highlight_notes WHERE id = :id")
     suspend fun getById(id: String): HighlightNoteEntity?
+
+    @Query("SELECT * FROM highlight_notes WHERE bookKey = :bookKey AND isDeleted = 0 ORDER BY chapterIndex, startOffset")
+    fun observeByBookKey(bookKey: String): Flow<List<HighlightNoteEntity>>
+
+    @Query(
+        "SELECT * FROM highlight_notes WHERE bookKey = :bookKey AND chapterIndex = :chapterIndex " +
+            "AND isDeleted = 0 AND startOffset < :end AND endOffset > :start ORDER BY startOffset",
+    )
+    suspend fun getActiveInRange(bookKey: String, chapterIndex: Int, start: Int, end: Int): List<HighlightNoteEntity>
 }
 
 @Dao

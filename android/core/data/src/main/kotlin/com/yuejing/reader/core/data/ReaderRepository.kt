@@ -80,6 +80,10 @@ class ReaderRepository @Inject constructor(
         }
     }
 
+    /** Display text in raw range [start, end) of a chapter, newlines removed. */
+    suspend fun chapterText(bookId: String, chapterIndex: Int, start: Int, end: Int): String =
+        chapterTextOf(loadChapter(bookId, chapterIndex), start, end)
+
     suspend fun loadImage(bookId: String, zipPath: String): ByteArray? = withContext(Dispatchers.IO) {
         val file = bookFileDao.getByBookId(bookId) ?: return@withContext null
         EpubParser.readResource(File(file.localFilePath), zipPath)
@@ -131,3 +135,16 @@ class ReaderRepository @Inject constructor(
         return if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
     }
 }
+
+internal fun chapterTextOf(blocks: List<ContentBlock>, start: Int, end: Int): String = buildString {
+    for (block in blocks) {
+        val text = when (block) {
+            is ContentBlock.Title -> block.text
+            is ContentBlock.Paragraph -> block.text
+            is ContentBlock.Image -> continue
+        }
+        val from = (start - block.rawStart).coerceAtLeast(0)
+        val to = (end - block.rawStart).coerceAtMost(text.length)
+        if (from < to) append(text, from, to)
+    }
+}.replace("\n", "").replace("\r", "")
