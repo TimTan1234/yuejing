@@ -174,7 +174,25 @@
     <string name="discovery_more">更多 ›</string>
     <string name="discovery_close">关闭</string>
     <string name="discovery_continue_reading">继续阅读</string>
+    <string name="discovery_search_in_sources">在书源中搜索</string>
     <string name="discovery_view_source">查看原站</string>
     <string name="discovery_open_url_failed">无法打开作品页</string>
     <string name="discovery_meta_separator"> · </string>
+
+    <!-- 在线书聚合搜索与详情 -->
+    <string name="online_search_placeholder">在已启用书源中搜索</string>
+    <string name="online_search_clear">清空</string>
+    <string name="online_search_progress">已搜索 %1$d/%2$d 个书源</string>
+    <string name="online_search_source_count">%1$d 个书源</string>
+    <string name="online_search_on_shelf">已在书架</string>
+    <string name="online_search_searching">搜索中…</string>
+    <string name="online_search_empty">没有找到相关书籍</string>
+    <string name="online_search_failed_sources">%1$d 个书源失败</string>
+    <string name="online_search_latest_chapter">最新：%1$s</string>
+    <string name="online_detail_sources_title">选择书源（%1$d）</string>
+    <string name="online_detail_add_to_shelf">加入书架</string>
+    <string name="online_detail_start_reading">开始阅读</string>
+    <string name="online_detail_added_toast">已加入书架</string>
+    <string name="online_detail_add_failed">加入书架失败</string>
+    <string name="online_detail_author_unknown">未知作者</string>
 </resources>

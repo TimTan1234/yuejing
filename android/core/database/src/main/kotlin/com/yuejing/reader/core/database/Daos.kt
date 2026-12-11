@@ -36,9 +36,14 @@ interface BookDao {
     @Query("SELECT * FROM books")
     suspend fun getAll(): List<BookEntity>
 
+    @Query("SELECT id, bookKey FROM books WHERE isDeleted = 0 AND bookKey LIKE 'online:%'")
+    suspend fun getActiveOnlineKeys(): List<BookIdKey>
+
     @Upsert
     suspend fun upsertAll(entities: List<BookEntity>)
 }
+
+data class BookIdKey(val id: String, val bookKey: String)
 
 @Dao
 interface BookFileDao {
@@ -62,6 +67,24 @@ interface BookFileDao {
 
     @Query("SELECT * FROM book_files")
     suspend fun getAll(): List<BookFileEntity>
+}
+
+@Dao
+interface OnlineBookDao {
+    @Upsert
+    suspend fun upsert(entity: OnlineBookEntity)
+
+    @Query("SELECT * FROM online_books WHERE bookId = :bookId")
+    suspend fun getByBookId(bookId: String): OnlineBookEntity?
+
+    @Query("SELECT * FROM online_books")
+    fun observeAll(): Flow<List<OnlineBookEntity>>
+
+    @Query("UPDATE online_books SET coverPath = :coverPath WHERE bookId = :bookId")
+    suspend fun setCoverPath(bookId: String, coverPath: String?)
+
+    @Query("DELETE FROM online_books WHERE bookId = :bookId")
+    suspend fun deleteByBookId(bookId: String)
 }
 
 @Dao
@@ -104,6 +127,12 @@ interface ChapterDao {
 
     @Query("DELETE FROM chapters WHERE bookId = :bookId")
     suspend fun deleteByBookId(bookId: String)
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId AND chapterIndex = :chapterIndex")
+    suspend fun getByIndex(bookId: String, chapterIndex: Int): ChapterEntity?
+
+    @Query("UPDATE chapters SET isCached = 1 WHERE bookId = :bookId AND chapterIndex = :chapterIndex")
+    suspend fun markCached(bookId: String, chapterIndex: Int)
 
     @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
     suspend fun getByBookId(bookId: String): List<ChapterEntity>

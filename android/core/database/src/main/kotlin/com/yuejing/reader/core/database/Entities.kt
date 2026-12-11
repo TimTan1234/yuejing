@@ -194,3 +194,29 @@ data class SourceSubscriptionEntity(
     val updatedAt: Long,
     val isDeleted: Boolean,
 )
+
+@Entity(
+    tableName = "online_books",
+    foreignKeys = [
+        ForeignKey(
+            entity = BookEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["bookId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class OnlineBookEntity(
+    @PrimaryKey
+    val bookId: String,
+    val sourceId: String,
+    val sourceUrl: String,
+    val bookUrl: String,
+    val tocUrl: String,
+    val coverUrl: String?,
+    val coverPath: String?,
+    val intro: String?,
+    val kind: String?,
+    val lastChapter: String?,
+    val tocUpdatedAt: Long,
+)

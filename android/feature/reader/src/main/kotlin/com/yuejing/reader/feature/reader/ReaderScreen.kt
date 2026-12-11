@@ -249,9 +249,12 @@ fun ReaderScreen(
             )
         }
 
+        // Opaque reader background: the page view may still hold the previous chapter's bitmap.
         if (uiState.isLoading && !hasRenderedContent) {
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(uiState.settings.colorPreset.backgroundArgb)),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -275,6 +278,7 @@ fun ReaderScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(Color(uiState.settings.colorPreset.backgroundArgb))
                     .padding(32.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -381,6 +385,7 @@ fun ReaderScreen(
                 chapters = uiState.chapters,
                 isSearching = uiState.isSearchingBook,
                 limitReached = uiState.searchLimitReached,
+                cachedChaptersOnly = uiState.searchCachedChaptersOnly,
                 listState = searchListState,
                 colors = panelColors,
                 onQueryChange = viewModel::updateSearchQuery,

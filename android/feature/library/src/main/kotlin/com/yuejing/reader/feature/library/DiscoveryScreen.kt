@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -51,10 +53,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,7 +89,11 @@ private enum class QuickAction(
 private val FINISHED_BOOK_STATUSES = setOf("完结", "完本", "已完结")
 
 @Composable
-internal fun DiscoveryScreen(onLibrary: () -> Unit, onRead: (String) -> Unit) {
+internal fun DiscoveryScreen(
+    onLibrary: () -> Unit,
+    onSearchSources: (String) -> Unit,
+    onRead: (String) -> Unit,
+) {
     val vm: DiscoveryViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val loaded = uiState.boards
@@ -140,6 +148,7 @@ internal fun DiscoveryScreen(onLibrary: () -> Unit, onRead: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val tokens = YueJingThemeTokens.extendedColors
     val metaSeparator = stringResource(R.string.discovery_meta_separator)
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Row(
@@ -166,6 +175,16 @@ internal fun DiscoveryScreen(onLibrary: () -> Unit, onRead: (String) -> Unit) {
                 },
                 singleLine = true,
                 shape = CircleShape,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        val trimmed = query.trim()
+                        if (trimmed.isNotEmpty()) {
+                            keyboardController?.hide()
+                            onSearchSources(trimmed)
+                        }
+                    },
+                ),
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedBorderColor = Color.Transparent,
                     unfocusedContainerColor = colors.surfaceContainerHigh,
@@ -387,18 +406,11 @@ internal fun DiscoveryScreen(onLibrary: () -> Unit, onRead: (String) -> Unit) {
             confirmButton = {
                 TextButton(
                     onClick = {
+                        selected = ""
                         if (localBookId != null) {
-                            selected = ""
                             onRead(localBookId)
                         } else {
-                            runCatching { uri.openUri("https://www.qidian.com/book/${book.id}/") }
-                                .onFailure {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.discovery_open_url_failed),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
+                            onSearchSources(book.title)
                         }
                     },
                 ) {
@@ -407,18 +419,38 @@ internal fun DiscoveryScreen(onLibrary: () -> Unit, onRead: (String) -> Unit) {
                             if (localBookId != null) {
                                 R.string.discovery_continue_reading
                             } else {
-                                R.string.discovery_view_source
+                                R.string.discovery_search_in_sources
                             },
                         ),
                     )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { selected = "" }) {
-                    Text(
-                        stringResource(R.string.discovery_close),
-                        color = colors.onSurfaceVariant,
-                    )
+                if (localBookId != null) {
+                    TextButton(onClick = { selected = "" }) {
+                        Text(
+                            stringResource(R.string.discovery_close),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = {
+                            runCatching { uri.openUri("https://www.qidian.com/book/${book.id}/") }
+                                .onFailure {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.discovery_open_url_failed),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                        },
+                    ) {
+                        Text(
+                            stringResource(R.string.discovery_view_source),
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             },
         )

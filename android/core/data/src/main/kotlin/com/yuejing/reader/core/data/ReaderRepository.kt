@@ -33,6 +33,7 @@ class ReaderRepository @Inject constructor(
     private val chapterDao: ChapterDao,
     private val readingProgressDao: ReadingProgressDao,
     private val deviceIdDataSource: DeviceIdDataSource,
+    private val onlineBookRepository: OnlineBookRepository,
 ) {
     suspend fun openBook(bookId: String): ReaderBook {
         val (book, chapters, progress) = database.withTransaction {
@@ -50,11 +51,19 @@ class ReaderRepository @Inject constructor(
                 readingProgressDao.getByBookKey(entity.bookKey)?.asModel(),
             )
         }
-        return ReaderBook(book, chapters, progress)
+        return ReaderBook(book, chapters, if (book.sourceType == SourceType.BOOK_SOURCE) progress?.alignedTo(chapters) else progress)
     }
 
-    suspend fun loadChapter(bookId: String, chapterIndex: Int): List<ContentBlock> = withContext(Dispatchers.IO) {
+    /** [prefetch] only affects online books: it starts caching the chapters after [chapterIndex]. */
+    suspend fun loadChapter(bookId: String, chapterIndex: Int, prefetch: Boolean = true): List<ContentBlock> = withContext(Dispatchers.IO) {
         val book = bookDao.getById(bookId) ?: error("book not found: $bookId")
+        if (book.sourceType == SourceType.BOOK_SOURCE) {
+            val title = chapterDao.getByIndex(bookId, chapterIndex)?.title ?: error("chapter not found: $chapterIndex")
+            val raw = onlineBookRepository.chapterText(bookId, chapterIndex)
+            val blocks = ContentBuilder.fromTxt(raw, title, null)
+            if (prefetch) onlineBookRepository.prefetch(bookId, chapterIndex + 1)
+            return@withContext blocks
+        }
         val file = bookFileDao.getByBookId(bookId) ?: error("book file not found: $bookId")
         val chapters = chapterDao.getByBookId(bookId)
         val chapter = chapters.first { it.chapterIndex == chapterIndex }
@@ -134,6 +143,13 @@ class ReaderRepository @Inject constructor(
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         return if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
     }
+}
+
+/** Online chapter lists can change between visits: when the title at the saved index differs, follow the title. */
+internal fun ReadingProgress.alignedTo(chapters: List<Chapter>): ReadingProgress {
+    if (chapters.getOrNull(chapterIndex)?.title == chapterTitle) return this
+    val match = chapters.firstOrNull { it.title == chapterTitle } ?: return this
+    return copy(chapterIndex = match.index)
 }
 
 internal fun chapterTextOf(blocks: List<ContentBlock>, start: Int, end: Int): String = buildString {

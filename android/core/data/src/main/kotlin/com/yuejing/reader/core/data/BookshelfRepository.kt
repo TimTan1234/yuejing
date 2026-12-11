@@ -1,10 +1,12 @@
 package com.yuejing.reader.core.data
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.yuejing.reader.core.database.BookDao
 import com.yuejing.reader.core.database.BookEntity
 import com.yuejing.reader.core.database.BookFileDao
 import com.yuejing.reader.core.database.ChapterDao
+import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.ShelfGroupDao
 import com.yuejing.reader.core.database.ShelfGroupEntity
@@ -14,6 +16,7 @@ import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.ShelfItem
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -24,6 +27,8 @@ import java.util.UUID
 import javax.inject.Inject
 
 class BookshelfRepository @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val onlineBookDao: OnlineBookDao,
     private val database: YueJingDatabase,
     private val bookDao: BookDao,
     private val bookFileDao: BookFileDao,
@@ -42,8 +47,10 @@ class BookshelfRepository @Inject constructor(
         shelfGroupDao.observeActive(),
         bookFileDao.observeAll(),
         readingProgressDao.observeAll(),
-    ) { books, groups, files, progresses ->
-        val coverByBook = files.associate { it.bookId to it.coverPath }
+        onlineBookDao.observeAll(),
+    ) { books, groups, files, progresses, onlineBooks ->
+        val coverByBook = files.associate { it.bookId to it.coverPath } +
+            onlineBooks.associate { it.bookId to it.coverPath }
         val progressByKey = progresses.associateBy { it.bookKey }
         val items = books.associate { entity ->
             entity.id to ShelfItem.BookItem(
@@ -139,6 +146,7 @@ class BookshelfRepository @Inject constructor(
 
     suspend fun removeFromShelf(bookIds: Collection<String>, deleteFiles: Boolean) {
         val filesToDelete = mutableListOf<File>()
+        val onlineDirsToDelete = mutableListOf<File>()
         database.withTransaction {
             val now = System.currentTimeMillis()
             val books = bookDao.getByIds(bookIds.toList())
@@ -152,13 +160,17 @@ class BookshelfRepository @Inject constructor(
                     }
                     bookFileDao.deleteByBookId(book.id)
                     chapterDao.deleteByBookId(book.id)
+                    onlineBookDao.getByBookId(book.id)?.coverPath?.let { filesToDelete += File(it) }
+                    onlineBookDao.deleteByBookId(book.id)
+                    onlineDirsToDelete += File(context.filesDir, "online/${book.id}")
                 }
             }
             dissolveSmallGroups(oldGroupIds, now)
         }
-        if (filesToDelete.isNotEmpty()) {
+        if (filesToDelete.isNotEmpty() || onlineDirsToDelete.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 filesToDelete.forEach { runCatching { it.delete() } }
+                onlineDirsToDelete.forEach { runCatching { it.deleteRecursively() } }
             }
         }
     }

@@ -767,6 +767,7 @@ internal fun BookSearchOverlay(
     chapters: List<Chapter>,
     isSearching: Boolean,
     limitReached: Boolean,
+    cachedChaptersOnly: Boolean = false,
     listState: LazyListState,
     colors: ReaderPanelColors,
     onQueryChange: (String) -> Unit,
@@ -873,6 +874,18 @@ internal fun BookSearchOverlay(
                 )
             } else {
                 HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
+            }
+
+            if (cachedChaptersOnly) {
+                Text(
+                    text = stringResource(R.string.reader_search_cached_only),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.secondaryText,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.surfaceElevated)
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                )
             }
 
             if (limitReached) {

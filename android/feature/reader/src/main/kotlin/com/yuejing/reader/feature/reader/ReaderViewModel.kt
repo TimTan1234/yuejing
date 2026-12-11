@@ -18,6 +18,7 @@ import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.data.ReaderRepository
 import com.yuejing.reader.core.data.ReadingStatsRepository
 import com.yuejing.reader.core.datastore.ReaderSettingsDataSource
+import com.yuejing.reader.core.model.SourceType
 import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.HighlightNote
@@ -88,6 +89,7 @@ internal data class ReaderUiState(
     val searchResults: List<SearchHit> = emptyList(),
     val isSearchingBook: Boolean = false,
     val searchLimitReached: Boolean = false,
+    val searchCachedChaptersOnly: Boolean = false,
     val returnToSearchOnBack: Boolean = false,
 ) {
     val isAnyOverlayOpen: Boolean
@@ -254,7 +256,11 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun retry() {
-        openBook()
+        if (readerBook == null) {
+            openBook()
+        } else {
+            ensureChapterReadyAndPreload(targetChapter = currentChapterIndex, jumpToLastPage = false)
+        }
     }
 
     private fun openBook() {
@@ -751,6 +757,12 @@ internal class ReaderViewModel @Inject constructor(
                 returnToSearchOnBack = false,
             )
         }
+        viewModelScope.launch {
+            val cachedOnly = runCatching {
+                bookSearchRepository.searchesCachedChaptersOnly(bookId)
+            }.getOrDefault(false)
+            _uiState.update { it.copy(searchCachedChaptersOnly = cachedOnly) }
+        }
         if (!initialQuery.isNullOrBlank()) {
             updateSearchQuery(initialQuery)
         }
@@ -866,6 +878,18 @@ internal class ReaderViewModel @Inject constructor(
         }
 
         layoutJob?.cancel()
+        // Online chapters may need a slow fetch: show loading instead of the stale page.
+        // Local chapters lay out fast, so keep the old page to avoid a flicker.
+        if (readerBook?.book?.sourceType == SourceType.BOOK_SOURCE) {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    pageTriple = null,
+                    scrollSnapshot = null,
+                )
+            }
+        }
         layoutJob = viewModelScope.launch {
             val layout = getOrLayoutChapter(targetChapter, key)
             if (layout != null && currentChapterIndex == targetChapter) {
@@ -1115,6 +1139,18 @@ internal class ReaderViewModel @Inject constructor(
         }
 
         layoutJob?.cancel()
+        // Online chapters may need a slow fetch: show loading instead of the stale page.
+        // Local chapters lay out fast, so keep the old page to avoid a flicker.
+        if (readerBook?.book?.sourceType == SourceType.BOOK_SOURCE) {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    pageTriple = null,
+                    scrollSnapshot = null,
+                )
+            }
+        }
         layoutJob = viewModelScope.launch {
             val layout = getOrLayoutChapter(targetChapter, key)
             if (layout != null && currentChapterIndex == targetChapter) {

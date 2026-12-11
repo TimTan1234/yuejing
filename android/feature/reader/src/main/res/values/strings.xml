@@ -112,4 +112,5 @@
     <string name="reader_search_limit_reached">结果过多，仅显示前 500 条</string>
     <string name="reader_search_searching">正在搜索…</string>
     <string name="reader_search_count">已找到 %1$d 条</string>
+    <string name="reader_search_cached_only">仅搜索已缓存的章节</string>
 </resources>

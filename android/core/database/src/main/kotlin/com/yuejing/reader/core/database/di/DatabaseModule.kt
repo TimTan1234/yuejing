@@ -8,6 +8,7 @@ import com.yuejing.reader.core.database.BookSourceDao
 import com.yuejing.reader.core.database.BookmarkDao
 import com.yuejing.reader.core.database.ChapterDao
 import com.yuejing.reader.core.database.HighlightNoteDao
+import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.ReadingSessionDao
 import com.yuejing.reader.core.database.RemoteLibraryDao
@@ -72,4 +73,8 @@ object DatabaseModule {
     @Provides
     fun provideSourceSubscriptionDao(database: YueJingDatabase): SourceSubscriptionDao =
         database.sourceSubscriptionDao()
+
+    @Provides
+    fun provideOnlineBookDao(database: YueJingDatabase): OnlineBookDao =
+        database.onlineBookDao()
 }

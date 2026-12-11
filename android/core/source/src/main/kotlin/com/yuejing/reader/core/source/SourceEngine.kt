@@ -1,17 +1,27 @@
 package com.yuejing.reader.core.source
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import okhttp3.OkHttpClient
 
-/** Blocking entry points. Each search starts a new chain for its source; cookies survive for the engine lifetime. */
+/**
+ * Blocking entry points. Calls for the same source run one at a time; calls for different sources run in parallel.
+ * Each search starts a new chain for its source; cookies survive for the engine lifetime.
+ */
 class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
     private val log = log
     private val network = SourceNetwork(client, log)
     private val scripts: JsEngine = JsEngine(::fetchFromJs, network::cookie, log, respond = ::respondToJs, editCookie = network::editCookie)
     private val urls = AnalyzeUrl(scripts::eval, log)
     private val rules = AnalyzeRule(scripts::eval)
-    private val states = HashMap<String, SourceState>()
+    private val states = ConcurrentHashMap<String, SourceState>()
+    private val locks = ConcurrentHashMap<String, ReentrantLock>()
 
-    @Synchronized
+    // ReentrantLock, not synchronized: an inlined monitor inside stage()'s try/catch fails ART verification (VerifyError).
+    private inline fun <T> locked(source: BookSource, run: () -> T): T =
+        locks.getOrPut(source.bookSourceUrl) { ReentrantLock() }.withLock(run)
+
     fun search(source: BookSource, keyword: String, page: Int = 1): List<SearchResult> =
         stage(source, "搜索") {
             val state = SourceState().also {
@@ -41,7 +51,6 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
             found
         }
 
-    @Synchronized
     fun bookDetail(source: BookSource, bookUrl: String): BookDetail = stage(source, "详情") {
         val state = state(source)
         val step = Step("详情", source, state)
@@ -74,7 +83,6 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
         detail
     }
 
-    @Synchronized
     fun toc(source: BookSource, detail: BookDetail): List<TocChapter> = stage(source, "目录") {
         val state = state(source)
         state.book = detail
@@ -106,7 +114,6 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
         if (listRule.startsWith("-")) ordered.asReversed() else ordered
     }
 
-    @Synchronized
     fun content(source: BookSource, detail: BookDetail, chapter: TocChapter, nextChapterUrl: String?): String =
         stage(source, "正文") {
             val state = state(source)
@@ -155,7 +162,7 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
     private inline fun <T> stage(source: BookSource, step: String, run: () -> T): T {
         if (!source.isSupported()) throw SourceException("$step 失败（bookSourceType）：不支持的书源类型")
         try {
-            return run()
+            return locked(source, run)
         } catch (e: SourceException) {
             throw e
         } catch (e: Exception) {

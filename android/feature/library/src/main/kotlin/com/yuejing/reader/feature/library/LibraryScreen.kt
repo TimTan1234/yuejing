@@ -135,7 +135,13 @@ fun LibraryScreen(modifier: Modifier = Modifier, onReadBook: (String) -> Unit = 
     }
 
     var toolsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = toolsOpen && uiState.currentPage == LibraryPage.Home) { toolsOpen = false }
+    var onlineSearchKeyword by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = onlineSearchKeyword != null && uiState.currentPage == LibraryPage.Home) {
+        onlineSearchKeyword = null
+    }
+    BackHandler(enabled = onlineSearchKeyword == null && toolsOpen && uiState.currentPage == LibraryPage.Home) {
+        toolsOpen = false
+    }
     BackHandler(enabled = uiState.currentPage != LibraryPage.Home) {
         if (uiState.currentPage is LibraryPage.DebugSource) {
             sourceViewModel.stopDebug()
@@ -145,19 +151,31 @@ fun LibraryScreen(modifier: Modifier = Modifier, onReadBook: (String) -> Unit = 
 
     Box(modifier = modifier.fillMaxSize()) {
         when (uiState.currentPage) {
-            LibraryPage.Home -> if (!toolsOpen) {
-                DiscoveryScreen(onLibrary = { toolsOpen = true }, onRead = onReadBook)
-            } else LibraryScreenContent(
-                uiState = uiState,
-                enabledSourceCount = sourceUiState.enabledCount,
-                totalSourceCount = sourceUiState.totalCount,
-                onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
-                onAddRemoteClick = viewModel::openAddRemote,
-                onOpenRemoteClick = viewModel::openRemoteLibrary,
-                onEditRemoteClick = viewModel::openEditRemote,
-                onDeleteRemoteConfirm = viewModel::deleteRemoteLibrary,
-                onOpenBookSourcesClick = viewModel::openBookSources,
-            )
+            LibraryPage.Home -> when {
+                onlineSearchKeyword != null -> OnlineSearchPage(
+                    initialKeyword = onlineSearchKeyword!!,
+                    onBack = { onlineSearchKeyword = null },
+                    onReadBook = onReadBook,
+                )
+
+                !toolsOpen -> DiscoveryScreen(
+                    onLibrary = { toolsOpen = true },
+                    onSearchSources = { keyword -> onlineSearchKeyword = keyword },
+                    onRead = onReadBook,
+                )
+
+                else -> LibraryScreenContent(
+                    uiState = uiState,
+                    enabledSourceCount = sourceUiState.enabledCount,
+                    totalSourceCount = sourceUiState.totalCount,
+                    onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
+                    onAddRemoteClick = viewModel::openAddRemote,
+                    onOpenRemoteClick = viewModel::openRemoteLibrary,
+                    onEditRemoteClick = viewModel::openEditRemote,
+                    onDeleteRemoteConfirm = viewModel::deleteRemoteLibrary,
+                    onOpenBookSourcesClick = viewModel::openBookSources,
+                )
+            }
 
             is LibraryPage.EditRemote -> RemoteLibraryFormPage(
                 state = uiState.formState,

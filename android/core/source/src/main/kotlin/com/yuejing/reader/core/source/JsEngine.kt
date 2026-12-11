@@ -65,7 +65,7 @@ internal class JsEngine(
     private val memoryCache = HashMap<String, Pair<String, Long>>()
     private val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs)
     private val deadline = ThreadLocal<Long>()
-    private val libraries = HashMap<Pair<String, String>, String>()
+    private val libraries = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, String>()
     private val factory = object : ContextFactory() {
         override fun makeContext(): Context = super.makeContext().apply {
             optimizationLevel = -1

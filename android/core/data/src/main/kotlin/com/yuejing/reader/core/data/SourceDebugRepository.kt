@@ -40,7 +40,7 @@ sealed interface SourceDebugEvent {
 private const val TOC_PREVIEW = 20
 private const val CONTENT_PREVIEW = 3000
 
-private class MemoryCookieJar : CookieJar {
+internal class MemoryCookieJar : CookieJar {
     private val store = mutableListOf<Cookie>()
 
     @Synchronized
