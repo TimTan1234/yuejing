@@ -88,7 +88,12 @@ fun ReaderScreen(
         }
     }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.onReaderResumed()
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.onReaderStopped()
         viewModel.saveProgressNow()
     }
 
@@ -119,6 +124,7 @@ fun ReaderScreen(
                 when (native.action) {
                     KeyEvent.ACTION_DOWN -> {
                         if (native.repeatCount == 0) {
+                            viewModel.onUserInteraction()
                             // 选择状态下音量键仍可翻页，翻页后清除选区
                             if (uiState.activeSelection != null) {
                                 viewModel.clearSelection()

@@ -92,19 +92,12 @@ class BookImportRepository @Inject constructor(
                 var newFileRow: BookFileEntity? = null
                 var newChapters: List<ChapterEntity>? = null
                 if (fileMissing) {
-                    val parsed = parse(tmp, name, ext)
-                    finalFile = File(booksDir, "${existing.id}.$ext")
-                    moveFile(tmp, finalFile)
-                    coverFile = writeCover(existing.id, parsed)
-                    newFileRow = BookFileEntity(
-                        bookId = existing.id,
-                        localFilePath = finalFile.absolutePath,
-                        charset = parsed.charset,
-                        coverPath = coverFile?.absolutePath ?: fileRow?.coverPath,
-                        fileSize = finalFile.length(),
-                    )
+                    val installed = installFile(tmp, name, ext, existing.id)
+                    finalFile = installed.file
+                    coverFile = installed.cover
+                    newFileRow = installed.fileRow.copy(coverPath = installed.fileRow.coverPath ?: fileRow?.coverPath)
                     // A record restored by sync has no local chapter rows yet; rebuild them from the file.
-                    newChapters = chapterEntities(existing.id, parsed)
+                    newChapters = installed.chapters
                 }
                 if (newFileRow != null || existing.isDeleted) {
                     database.withTransaction {
@@ -122,11 +115,11 @@ class BookImportRepository @Inject constructor(
                 return existing.title
             }
 
-            val parsed = parse(tmp, name, ext)
             val id = UUID.randomUUID().toString()
-            finalFile = File(booksDir, "$id.$ext")
-            moveFile(tmp, finalFile)
-            coverFile = writeCover(id, parsed)
+            val installed = installFile(tmp, name, ext, id)
+            val parsed = installed.parsed
+            finalFile = installed.file
+            coverFile = installed.cover
             val book = BookEntity(
                 id = id,
                 bookKey = key,
@@ -144,14 +137,8 @@ class BookImportRepository @Inject constructor(
                 updatedAt = now,
                 isDeleted = false,
             )
-            val fileRow = BookFileEntity(
-                bookId = id,
-                localFilePath = finalFile.absolutePath,
-                charset = parsed.charset,
-                coverPath = coverFile?.absolutePath,
-                fileSize = finalFile.length(),
-            )
-            val chapters = chapterEntities(id, parsed)
+            val fileRow = installed.fileRow
+            val chapters = installed.chapters
             database.withTransaction {
                 bookDao.insert(book)
                 bookFileDao.upsert(fileRow)
@@ -166,6 +153,37 @@ class BookImportRepository @Inject constructor(
                 coverFile?.delete()
             }
         }
+    }
+
+    internal class InstalledBook(
+        val parsed: ParsedBook,
+        val file: File,
+        val cover: File?,
+        val fileRow: BookFileEntity,
+        val chapters: List<ChapterEntity>,
+    )
+
+    /** Parses [tmp], moves it into the books dir as `<bookId>.<ext>`, writes the cover. Cleans up on failure. */
+    internal fun installFile(tmp: File, name: String, ext: String, bookId: String): InstalledBook {
+        val parsed = parse(tmp, name, ext)
+        val file = File(booksDir, "$bookId.$ext")
+        var cover: File? = null
+        try {
+            moveFile(tmp, file)
+            cover = writeCover(bookId, parsed)
+        } catch (e: Exception) {
+            file.delete()
+            cover?.delete()
+            throw e
+        }
+        val fileRow = BookFileEntity(
+            bookId = bookId,
+            localFilePath = file.absolutePath,
+            charset = parsed.charset,
+            coverPath = cover?.absolutePath,
+            fileSize = file.length(),
+        )
+        return InstalledBook(parsed, file, cover, fileRow, chapterEntities(bookId, parsed))
     }
 
     private fun chapterEntities(bookId: String, parsed: ParsedBook): List<ChapterEntity> =

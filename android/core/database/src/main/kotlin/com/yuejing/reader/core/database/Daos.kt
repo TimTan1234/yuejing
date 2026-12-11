@@ -32,6 +32,12 @@ interface BookDao {
 
     @Query("SELECT * FROM books WHERE isDeleted = 0 AND groupId IN (:groupIds)")
     suspend fun getActiveByGroupIds(groupIds: List<String>): List<BookEntity>
+
+    @Query("SELECT * FROM books")
+    suspend fun getAll(): List<BookEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<BookEntity>)
 }
 
 @Dao
@@ -53,6 +59,9 @@ interface BookFileDao {
 
     @Query("DELETE FROM book_files WHERE bookId = :bookId")
     suspend fun deleteByBookId(bookId: String)
+
+    @Query("SELECT * FROM book_files")
+    suspend fun getAll(): List<BookFileEntity>
 }
 
 @Dao
@@ -71,6 +80,12 @@ interface ShelfGroupDao {
 
     @Query("SELECT * FROM shelf_groups WHERE id IN (:ids) AND isDeleted = 0")
     suspend fun getActiveByIds(ids: List<String>): List<ShelfGroupEntity>
+
+    @Query("SELECT * FROM shelf_groups")
+    suspend fun getAll(): List<ShelfGroupEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<ShelfGroupEntity>)
 }
 
 @Dao
@@ -113,6 +128,12 @@ interface ReadingProgressDao {
 
     @Query("SELECT * FROM reading_progress")
     fun observeAll(): Flow<List<ReadingProgressEntity>>
+
+    @Query("SELECT * FROM reading_progress")
+    suspend fun getAll(): List<ReadingProgressEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<ReadingProgressEntity>)
 }
 
 @Dao
@@ -134,6 +155,18 @@ interface BookmarkDao {
             "AND isDeleted = 0 AND charOffset >= :start AND charOffset < :end",
     )
     suspend fun getActiveInRange(bookKey: String, chapterIndex: Int, start: Int, end: Int): List<BookmarkEntity>
+
+    @Query("SELECT * FROM bookmarks")
+    suspend fun getAll(): List<BookmarkEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<BookmarkEntity>)
+
+    @Query("SELECT * FROM bookmarks WHERE isDeleted = 0")
+    fun observeAllActive(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE bookKey = :bookKey AND isDeleted = 0 ORDER BY chapterIndex, charOffset")
+    suspend fun getActiveByBookKey(bookKey: String): List<BookmarkEntity>
 }
 
 @Dao
@@ -155,6 +188,18 @@ interface HighlightNoteDao {
             "AND isDeleted = 0 AND startOffset < :end AND endOffset > :start ORDER BY startOffset",
     )
     suspend fun getActiveInRange(bookKey: String, chapterIndex: Int, start: Int, end: Int): List<HighlightNoteEntity>
+
+    @Query("SELECT * FROM highlight_notes")
+    suspend fun getAll(): List<HighlightNoteEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<HighlightNoteEntity>)
+
+    @Query("SELECT * FROM highlight_notes WHERE isDeleted = 0")
+    fun observeAllActive(): Flow<List<HighlightNoteEntity>>
+
+    @Query("SELECT * FROM highlight_notes WHERE bookKey = :bookKey AND isDeleted = 0 ORDER BY chapterIndex, startOffset")
+    suspend fun getActiveByBookKey(bookKey: String): List<HighlightNoteEntity>
 }
 
 @Dao
@@ -167,4 +212,28 @@ interface ReadingSessionDao {
 
     @Query("SELECT * FROM reading_sessions WHERE id = :id")
     suspend fun getById(id: String): ReadingSessionEntity?
+
+    @Query("SELECT * FROM reading_sessions")
+    suspend fun getAll(): List<ReadingSessionEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<ReadingSessionEntity>)
+
+    @Query("SELECT * FROM reading_sessions WHERE bookKey = :bookKey AND dateEpochDay = :epochDay AND deviceId = :deviceId")
+    suspend fun getByKey(bookKey: String, epochDay: Long, deviceId: String): ReadingSessionEntity?
+
+    /** One row per day, all devices and books summed. */
+    @Query("SELECT dateEpochDay, SUM(durationSeconds) AS seconds FROM reading_sessions GROUP BY dateEpochDay")
+    fun observeDayTotals(): Flow<List<DayTotal>>
+
+    /** One row per book, all devices summed, longest first. */
+    @Query(
+        "SELECT bookKey, SUM(durationSeconds) AS seconds, MAX(dateEpochDay) AS lastEpochDay " +
+            "FROM reading_sessions GROUP BY bookKey ORDER BY seconds DESC LIMIT :limit",
+    )
+    fun observeBookTotals(limit: Int): Flow<List<BookTotal>>
 }
+
+data class DayTotal(val dateEpochDay: Long, val seconds: Long)
+
+data class BookTotal(val bookKey: String, val seconds: Long, val lastEpochDay: Long)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -15,6 +16,7 @@ import com.yuejing.reader.core.data.FontRepository
 import com.yuejing.reader.core.data.ReaderBook
 import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.data.ReaderRepository
+import com.yuejing.reader.core.data.ReadingStatsRepository
 import com.yuejing.reader.core.datastore.ReaderSettingsDataSource
 import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.Chapter
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.math.max
@@ -99,10 +102,14 @@ internal class ReaderViewModel @Inject constructor(
     private val fontRepository: FontRepository,
     private val annotationRepository: AnnotationRepository,
     private val bookSearchRepository: BookSearchRepository,
+    private val readingStatsRepository: ReadingStatsRepository,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
-    private val bookId: String = savedStateHandle.toRoute<ReaderRoute>().bookId
+    private val route: ReaderRoute = savedStateHandle.toRoute<ReaderRoute>()
+    private val bookId: String = route.bookId
+    private val initialChapterIndex: Int? = route.chapterIndex
+    private val initialCharOffset: Int? = route.charOffset
     val fontManager = ReaderFontManager(appContext)
 
     private val _uiState = MutableStateFlow(ReaderUiState())
@@ -132,6 +139,14 @@ internal class ReaderViewModel @Inject constructor(
     private var tempSearchHighlight: TempSearchHighlight? = null
     private var tempHighlightJob: Job? = null
     private var searchJob: Job? = null
+
+    // 阅读时长计时（单调时钟 SystemClock.elapsedRealtime）
+    private var isResumed = false
+    private var lastInteractionElapsedMs = 0L
+    private var lastTickElapsedMs = 0L
+    private var pendingRemainderMs = 0L
+    private val pendingSecondsByDay = LinkedHashMap<Long, Long>()
+    private var readingTimerJob: Job? = null
 
     private val imageCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -248,8 +263,13 @@ internal class ReaderViewModel @Inject constructor(
             try {
                 val loaded = readerRepository.openBook(bookId)
                 readerBook = loaded
+                val targetCh = initialChapterIndex
+                val targetOffset = initialCharOffset
                 val progress = loaded.progress
-                if (progress != null && loaded.chapters.isNotEmpty()) {
+                if (targetCh != null && targetOffset != null && loaded.chapters.isNotEmpty()) {
+                    currentChapterIndex = targetCh.coerceIn(0, loaded.chapters.lastIndex)
+                    anchorRawOffset = targetOffset.coerceAtLeast(0)
+                } else if (progress != null && loaded.chapters.isNotEmpty()) {
                     currentChapterIndex = progress.chapterIndex.coerceIn(0, loaded.chapters.lastIndex)
                     anchorRawOffset = progress.charOffset.coerceAtLeast(0)
                 } else {
@@ -300,7 +320,75 @@ internal class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun onReaderResumed() {
+        val now = SystemClock.elapsedRealtime()
+        isResumed = true
+        lastInteractionElapsedMs = now
+        lastTickElapsedMs = now
+        readingTimerJob?.cancel()
+        readingTimerJob = viewModelScope.launch {
+            while (isResumed) {
+                delay(1_000L)
+                tickReadingTimer(flushIfThresholdReached = true)
+            }
+        }
+    }
+
+    fun onUserInteraction() {
+        val now = SystemClock.elapsedRealtime()
+        if (isResumed && now - lastInteractionElapsedMs > IDLE_TIMEOUT_MS) {
+            // 从超时暂停恢复时重置上次 tick 起点，避免把空闲期计入
+            lastTickElapsedMs = now
+        }
+        lastInteractionElapsedMs = now
+    }
+
+    fun onReaderStopped() {
+        if (isResumed) {
+            tickReadingTimer(flushIfThresholdReached = false)
+            isResumed = false
+        }
+        readingTimerJob?.cancel()
+        readingTimerJob = null
+        flushReadingTimeNow()
+    }
+
+    private fun tickReadingTimer(flushIfThresholdReached: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val deltaMs = (now - lastTickElapsedMs).coerceAtLeast(0L)
+        lastTickElapsedMs = now
+        if (now - lastInteractionElapsedMs > IDLE_TIMEOUT_MS) {
+            return
+        }
+        val totalMs = pendingRemainderMs + deltaMs
+        val wholeSeconds = totalMs / 1_000L
+        pendingRemainderMs = totalMs % 1_000L
+        if (wholeSeconds > 0L) {
+            val todayEpochDay = LocalDate.now().toEpochDay()
+            pendingSecondsByDay[todayEpochDay] = (pendingSecondsByDay[todayEpochDay] ?: 0L) + wholeSeconds
+        }
+        if (flushIfThresholdReached && pendingSecondsByDay.values.sum() >= FLUSH_INTERVAL_SECONDS) {
+            flushReadingTimeNow()
+        }
+    }
+
+    private fun flushReadingTimeNow() {
+        if (pendingSecondsByDay.isEmpty()) return
+        val batch = pendingSecondsByDay.entries.map { it.key to it.value }
+        pendingSecondsByDay.clear()
+        viewModelScope.launch(NonCancellable) {
+            for ((epochDay, seconds) in batch) {
+                if (seconds > 0L) {
+                    runCatching {
+                        readingStatsRepository.addReadingTime(bookId, seconds, epochDay)
+                    }
+                }
+            }
+        }
+    }
+
     fun toggleMenu() {
+        onUserInteraction()
         _uiState.update { state ->
             if (state.activePanel != ReaderPanel.NONE) {
                 state.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false)
@@ -507,6 +595,7 @@ internal class ReaderViewModel @Inject constructor(
         scrollViewportEndOffset = viewportEndOffset
         scrollProgressPercent = progressPercent
         scrollFinished = finished
+        onUserInteraction()
         updateBookmarkFlag()
         if (chapterChanged) {
             _uiState.update { it.copy(currentChapterIndex = chapterIndex) }
@@ -878,6 +967,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun turnNext() {
+        onUserInteraction()
         clearSelection()
         val book = readerBook ?: return
         val currLayout = chapterLayouts[currentChapterIndex] ?: return
@@ -896,6 +986,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun turnPrev() {
+        onUserInteraction()
         clearSelection()
         val currLayout = chapterLayouts[currentChapterIndex] ?: return
         if (currentPageIndex > 0) {
@@ -1429,5 +1520,7 @@ internal class ReaderViewModel @Inject constructor(
         const val SEARCH_DEBOUNCE_MS = 300L
         const val SEARCH_RESULT_LIMIT = 500
         const val TEMP_HIGHLIGHT_DURATION_MS = 2000L
+        const val IDLE_TIMEOUT_MS = 3L * 60L * 1_000L
+        const val FLUSH_INTERVAL_SECONDS = 30L
     }
 }

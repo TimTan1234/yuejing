@@ -1,6 +1,83 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="mine_title">我的</string>
-    <string name="mine_empty_title">阅读记录与偏好设置</string>
-    <string name="mine_empty_subtitle">阅读时长统计、划线笔记与同步配置将在此呈现</string>
+    <string name="mine_back">返回</string>
+
+    <!-- 顶部统计概览 -->
+    <string name="mine_today_reading">今日阅读</string>
+    <string name="mine_total_reading">累计阅读</string>
+    <string name="mine_streak_days">连续阅读</string>
+    <string name="mine_streak_days_value">%1$d 天</string>
+    <string name="mine_last_7_days">近 7 天</string>
+    <string name="mine_duration_hours_minutes">%1$d 小时 %2$d 分</string>
+    <string name="mine_duration_minutes">%1$d 分钟</string>
+
+    <!-- 星期标签 -->
+    <string name="mine_weekday_mon">一</string>
+    <string name="mine_weekday_tue">二</string>
+    <string name="mine_weekday_wed">三</string>
+    <string name="mine_weekday_thu">四</string>
+    <string name="mine_weekday_fri">五</string>
+    <string name="mine_weekday_sat">六</string>
+    <string name="mine_weekday_sun">日</string>
+
+    <!-- 入口列表 -->
+    <string name="mine_entry_stats">阅读统计</string>
+    <string name="mine_entry_notes">笔记</string>
+    <string name="mine_entry_backup">备份与恢复</string>
+    <string name="mine_entry_about">关于</string>
+
+    <!-- 阅读统计详情 -->
+    <string name="mine_stats_title">阅读统计</string>
+    <string name="mine_stats_last_30_days">近 30 天</string>
+    <string name="mine_stats_top_books">阅读时长排行</string>
+    <string name="mine_stats_top_books_empty">暂无阅读记录</string>
+    <string name="mine_stats_last_read">最近阅读 %1$s</string>
+
+    <!-- 笔记汇总与单本书笔记 -->
+    <string name="mine_notes_title">笔记</string>
+    <string name="mine_notes_empty">暂无划线与书签</string>
+    <string name="mine_notes_summary_counts">%1$d 条划线 · %2$d 个书签</string>
+    <string name="mine_notes_export_all">导出全部</string>
+    <string name="mine_notes_export">导出</string>
+    <string name="mine_notes_export_save_md">保存为 Markdown 文件</string>
+    <string name="mine_notes_export_share">分享</string>
+    <string name="mine_notes_share_title">分享笔记</string>
+    <string name="mine_notes_exported">导出成功</string>
+    <string name="mine_notes_export_failed">导出失败</string>
+    <string name="mine_notes_default_all_filename">阅境笔记-全部-%1$s.md</string>
+    <string name="mine_notes_default_book_filename">阅境笔记-%1$s-%2$s.md</string>
+    <string name="mine_notes_bookmarks_section">书签</string>
+    <string name="mine_notes_uncategorized_chapter">第 %1$d 章</string>
+
+    <!-- 备份与恢复 -->
+    <string name="mine_backup_title">备份与恢复</string>
+    <string name="mine_backup_include_books">包含书籍文件</string>
+    <string name="mine_backup_include_books_desc">将已导入的 TXT / EPUB 原文件一并打包</string>
+    <string name="mine_backup_include_fonts">包含导入的字体</string>
+    <string name="mine_backup_include_fonts_desc">打包用户导入的自定义字体文件</string>
+    <string name="mine_backup_estimated_size">预计备份大小：%1$s</string>
+    <string name="mine_backup_now">立即备份</string>
+    <string name="mine_backup_restore">从备份恢复</string>
+    <string name="mine_backup_default_filename">阅境备份-%1$s.zip</string>
+    <string name="mine_backup_in_progress">正在处理，请稍候…</string>
+    <string name="mine_backup_success">备份已保存</string>
+    <string name="mine_backup_failed">备份失败</string>
+    <string name="mine_restore_confirm_title">确认恢复备份</string>
+    <string name="mine_restore_confirm_info">备份时间：%1$s\n版本：%2$s\n包含书籍文件：%3$s\n包含导入字体：%4$s</string>
+    <string name="mine_restore_yes">是</string>
+    <string name="mine_restore_no">否</string>
+    <string name="mine_restore_include_settings">同时恢复排版设置</string>
+    <string name="mine_restore_confirm_button">开始恢复</string>
+    <string name="mine_restore_cancel">取消</string>
+    <string name="mine_restore_summary">恢复 %1$d 本书、%2$d 条划线、%3$d 个书签</string>
+    <string name="mine_restore_summary_with_missing">恢复 %1$d 本书、%2$d 条划线、%3$d 个书签；%4$d 本书缺少文件（重新导入后笔记会自动关联）</string>
+    <string name="mine_restore_failed">恢复失败</string>
+
+    <!-- 关于 -->
+    <string name="mine_about_title">关于</string>
+    <string name="mine_about_app_name">阅境</string>
+    <string name="mine_about_version">版本 %1$s</string>
+    <string name="mine_about_license_title">开源字体许可说明</string>
+    <string name="mine_about_license_body">本应用内置以下字体用于正文排版：\n\n1. 思源黑体（Source Han Sans SC VF）：依据 SIL Open Font License 1.1 开源协议使用与分发。\n\n2. 汉仪中黑（HanYiZhongHeiJian）：仅供本应用个人阅读使用。\n\n本应用为纯净本地阅读器，无广告、无联网追踪，所有阅读记录与笔记均存储于本机或由您自主备份。</string>
 </resources>

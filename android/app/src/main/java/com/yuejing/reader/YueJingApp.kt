@@ -99,7 +99,13 @@ fun YueJingApp() {
                 BookshelfScreen(onOpenBook = { navController.navigate(ReaderRoute(it)) })
             }
             composable<LibraryRoute> { LibraryScreen() }
-            composable<MineRoute> { MineScreen() }
+            composable<MineRoute> {
+                MineScreen(
+                    onOpenNote = { bookId, chapterIndex, charOffset ->
+                        navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
+                    },
+                )
+            }
             composable<ReaderRoute> { ReaderScreen(onBack = { navController.popBackStack() }) }
         }
     }
