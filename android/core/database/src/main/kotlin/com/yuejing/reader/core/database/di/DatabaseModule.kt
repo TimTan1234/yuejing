@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.yuejing.reader.core.database.BookDao
 import com.yuejing.reader.core.database.BookFileDao
+import com.yuejing.reader.core.database.BookSourceDao
 import com.yuejing.reader.core.database.BookmarkDao
 import com.yuejing.reader.core.database.ChapterDao
 import com.yuejing.reader.core.database.HighlightNoteDao
@@ -11,6 +12,7 @@ import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.ReadingSessionDao
 import com.yuejing.reader.core.database.RemoteLibraryDao
 import com.yuejing.reader.core.database.ShelfGroupDao
+import com.yuejing.reader.core.database.SourceSubscriptionDao
 import com.yuejing.reader.core.database.YueJingDatabase
 import dagger.Module
 import dagger.Provides
@@ -62,4 +64,12 @@ object DatabaseModule {
     @Provides
     fun provideRemoteLibraryDao(database: YueJingDatabase): RemoteLibraryDao =
         database.remoteLibraryDao()
+
+    @Provides
+    fun provideBookSourceDao(database: YueJingDatabase): BookSourceDao =
+        database.bookSourceDao()
+
+    @Provides
+    fun provideSourceSubscriptionDao(database: YueJingDatabase): SourceSubscriptionDao =
+        database.sourceSubscriptionDao()
 }

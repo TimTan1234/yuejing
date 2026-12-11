@@ -37,6 +37,9 @@ internal sealed interface LibraryPage {
     data class EditRemote(val libraryId: String?) : LibraryPage
     data class BrowseWebDav(val libraryId: String) : LibraryPage
     data class BrowseOpds(val libraryId: String) : LibraryPage
+    data object BookSources : LibraryPage
+    data object SourceSubscriptions : LibraryPage
+    data class DebugSource(val sourceId: String, val sourceName: String) : LibraryPage
 }
 
 internal data class CertificatePrompt(
@@ -224,9 +227,39 @@ internal class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun openBookSources() {
+        cancelRemoteJobs()
+        _uiState.update { it.copy(currentPage = LibraryPage.BookSources) }
+    }
+
+    fun openSourceSubscriptions() {
+        _uiState.update { it.copy(currentPage = LibraryPage.SourceSubscriptions) }
+    }
+
+    fun openDebugSource(sourceId: String, sourceName: String) {
+        _uiState.update {
+            it.copy(currentPage = LibraryPage.DebugSource(sourceId, sourceName))
+        }
+    }
+
     fun navigateBack(): Boolean {
         return when (val page = _uiState.value.currentPage) {
             LibraryPage.Home -> false
+
+            LibraryPage.BookSources -> {
+                _uiState.update { it.copy(currentPage = LibraryPage.Home) }
+                true
+            }
+
+            LibraryPage.SourceSubscriptions -> {
+                _uiState.update { it.copy(currentPage = LibraryPage.BookSources) }
+                true
+            }
+
+            is LibraryPage.DebugSource -> {
+                _uiState.update { it.copy(currentPage = LibraryPage.BookSources) }
+                true
+            }
 
             is LibraryPage.EditRemote -> {
                 _uiState.update { it.copy(currentPage = LibraryPage.Home) }

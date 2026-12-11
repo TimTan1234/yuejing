@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -71,16 +73,33 @@ private val SUPPORTED_IMPORT_MIME_TYPES = arrayOf(
     "application/octet-stream",
 )
 
+private val SOURCE_IMPORT_MIME_TYPES = arrayOf(
+    "application/json",
+    "text/plain",
+    "*/*",
+)
+
 @Composable
-fun LibraryScreen(modifier: Modifier = Modifier) {
+fun LibraryScreen(modifier: Modifier = Modifier, onReadBook: (String) -> Unit = {}) {
     val viewModel: LibraryViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val sourceViewModel: BookSourceViewModel = hiltViewModel()
+    val sourceUiState by sourceViewModel.uiState.collectAsStateWithLifecycle()
+    val clipboardManager = LocalClipboardManager.current
 
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.importBooks(uris)
+        }
+    }
+
+    val sourceFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            sourceViewModel.importFromUri(uri)
         }
     }
 
@@ -95,8 +114,18 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    val pendingSourceSnackbar = sourceUiState.pendingSnackbar
+    val sourceSnackbarText = pendingSourceSnackbar?.let { sourceSnackbarMessage(it) }
+    LaunchedEffect(pendingSourceSnackbar) {
+        if (pendingSourceSnackbar != null && sourceSnackbarText != null) {
+            snackbarHostState.showSnackbar(sourceSnackbarText)
+            sourceViewModel.onSnackbarShown()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            sourceViewModel.stopDebug()
             if (uiState.currentPage is LibraryPage.BrowseWebDav ||
                 uiState.currentPage is LibraryPage.BrowseOpds
             ) {
@@ -105,19 +134,29 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    var toolsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = toolsOpen && uiState.currentPage == LibraryPage.Home) { toolsOpen = false }
     BackHandler(enabled = uiState.currentPage != LibraryPage.Home) {
+        if (uiState.currentPage is LibraryPage.DebugSource) {
+            sourceViewModel.stopDebug()
+        }
         viewModel.navigateBack()
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         when (uiState.currentPage) {
-            LibraryPage.Home -> LibraryScreenContent(
+            LibraryPage.Home -> if (!toolsOpen) {
+                DiscoveryScreen(onLibrary = { toolsOpen = true }, onRead = onReadBook)
+            } else LibraryScreenContent(
                 uiState = uiState,
+                enabledSourceCount = sourceUiState.enabledCount,
+                totalSourceCount = sourceUiState.totalCount,
                 onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
                 onAddRemoteClick = viewModel::openAddRemote,
                 onOpenRemoteClick = viewModel::openRemoteLibrary,
                 onEditRemoteClick = viewModel::openEditRemote,
                 onDeleteRemoteConfirm = viewModel::deleteRemoteLibrary,
+                onOpenBookSourcesClick = viewModel::openBookSources,
             )
 
             is LibraryPage.EditRemote -> RemoteLibraryFormPage(
@@ -157,6 +196,52 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
                 onDismissCertPrompt = viewModel::dismissOpdsCertPrompt,
                 onTrustCertAndRetry = viewModel::trustOpdsCertAndRetry,
             )
+
+            LibraryPage.BookSources -> BookSourcesPage(
+                state = sourceUiState,
+                onBack = { viewModel.navigateBack() },
+                onOpenSearch = sourceViewModel::openSearch,
+                onSearchQueryChange = sourceViewModel::updateSearchQuery,
+                onCloseSearch = sourceViewModel::closeSearch,
+                onSelectFilter = sourceViewModel::selectFilter,
+                onImportFromFile = { sourceFileLauncher.launch(SOURCE_IMPORT_MIME_TYPES) },
+                onImportFromClipboard = {
+                    val text = clipboardManager.getText()?.text
+                    sourceViewModel.importFromClipboardText(text)
+                },
+                onImportFromUrl = sourceViewModel::importFromUrl,
+                onOpenSubscriptions = viewModel::openSourceSubscriptions,
+                onOpenDebug = { item ->
+                    sourceViewModel.prepareDebug(item.id, item.name)
+                    viewModel.openDebugSource(item.id, item.name)
+                },
+                onToggleEnabled = sourceViewModel::setSourceEnabled,
+                onLongPressItem = sourceViewModel::enterSelectionMode,
+                onToggleSelection = sourceViewModel::toggleSelection,
+                onToggleSelectAll = sourceViewModel::toggleSelectAllFiltered,
+                onExitSelection = sourceViewModel::exitSelectionMode,
+                onBatchEnable = { sourceViewModel.batchSetEnabled(true) },
+                onBatchDisable = { sourceViewModel.batchSetEnabled(false) },
+                onBatchDelete = sourceViewModel::batchDeleteSelected,
+            )
+
+            LibraryPage.SourceSubscriptions -> SourceSubscriptionsPage(
+                subscriptions = sourceUiState.subscriptions,
+                refreshingIds = sourceUiState.refreshingSubscriptionIds,
+                isAdding = sourceUiState.isAddingSubscription,
+                onBack = { viewModel.navigateBack() },
+                onAddSubscription = sourceViewModel::addSubscription,
+                onRefreshSubscription = sourceViewModel::refreshSubscription,
+                onDeleteSubscription = sourceViewModel::deleteSubscription,
+            )
+
+            is LibraryPage.DebugSource -> SourceDebugPage(
+                state = sourceUiState.debugState,
+                onBack = { viewModel.navigateBack() },
+                onKeywordChange = sourceViewModel::updateDebugKeyword,
+                onStart = sourceViewModel::startDebug,
+                onStop = sourceViewModel::stopDebug,
+            )
         }
 
         SnackbarHost(
@@ -164,6 +249,36 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+}
+
+@Composable
+private fun sourceSnackbarMessage(msg: SourceSnackbarMessage): String = when (msg) {
+    is SourceSnackbarMessage.ImportSummary -> {
+        val r = msg.result
+        if (r.invalid > 0) {
+            stringResource(R.string.library_source_import_result_with_invalid, r.added, r.updated, r.invalid)
+        } else {
+            stringResource(R.string.library_source_import_result, r.added, r.updated)
+        }
+    }
+
+    is SourceSnackbarMessage.SubscriptionSummary -> {
+        val r = msg.result
+        if (r.invalid > 0) {
+            stringResource(R.string.library_sub_result_with_invalid, r.added, r.updated, r.removed, r.invalid)
+        } else {
+            stringResource(R.string.library_sub_result, r.added, r.updated, r.removed)
+        }
+    }
+
+    is SourceSnackbarMessage.ImportFailed ->
+        stringResource(R.string.library_source_import_failed, msg.reason)
+
+    is SourceSnackbarMessage.SubscriptionFailed ->
+        stringResource(R.string.library_sub_failed, msg.reason)
+
+    SourceSnackbarMessage.ClipboardEmpty ->
+        stringResource(R.string.library_source_clipboard_empty)
 }
 
 @Composable
@@ -192,11 +307,14 @@ private fun snackbarMessage(result: ImportResult): String {
 @Composable
 internal fun LibraryScreenContent(
     uiState: LibraryUiState,
+    enabledSourceCount: Int = 0,
+    totalSourceCount: Int = 0,
     onImportClick: () -> Unit,
     onAddRemoteClick: () -> Unit = {},
     onOpenRemoteClick: (RemoteLibrary) -> Unit = {},
     onEditRemoteClick: (RemoteLibrary) -> Unit = {},
     onDeleteRemoteConfirm: (String) -> Unit = {},
+    onOpenBookSourcesClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var pendingDeleteLibrary by remember { mutableStateOf<RemoteLibrary?>(null) }
@@ -371,6 +489,56 @@ internal fun LibraryScreenContent(
                         onEdit = { onEditRemoteClick(library) },
                         onDelete = { pendingDeleteLibrary = library },
                     )
+                }
+            }
+
+            // 书源区
+            item(key = "source_header") {
+                Text(
+                    text = stringResource(R.string.library_source_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                )
+            }
+
+            item(key = "source_manage_entry") {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenBookSourcesClick),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.library_source_manage),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.library_source_count_summary,
+                                enabledSourceCount,
+                                totalSourceCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }

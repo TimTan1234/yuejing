@@ -98,7 +98,7 @@ fun YueJingApp() {
             composable<BookshelfRoute> {
                 BookshelfScreen(onOpenBook = { navController.navigate(ReaderRoute(it)) })
             }
-            composable<LibraryRoute> { LibraryScreen() }
+            composable<LibraryRoute> { LibraryScreen(onReadBook = { navController.navigate(ReaderRoute(it)) }) }
             composable<MineRoute> {
                 MineScreen(
                     onOpenNote = { bookId, chapterIndex, charOffset ->

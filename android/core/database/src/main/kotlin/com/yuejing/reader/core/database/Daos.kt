@@ -252,3 +252,57 @@ interface RemoteLibraryDao {
     @Query("DELETE FROM remote_libraries WHERE id = :id")
     suspend fun deleteById(id: String)
 }
+
+@Dao
+interface BookSourceDao {
+    @Query("SELECT * FROM book_sources WHERE isDeleted = 0 ORDER BY weight DESC, name")
+    fun observeActive(): Flow<List<BookSourceEntity>>
+
+    /** Includes soft-deleted rows so import can match and undelete them. */
+    @Query("SELECT * FROM book_sources")
+    suspend fun getAllIncludingDeleted(): List<BookSourceEntity>
+
+    @Query("SELECT * FROM book_sources WHERE id = :id AND isDeleted = 0")
+    suspend fun getById(id: String): BookSourceEntity?
+
+    @Query("SELECT id FROM book_sources WHERE subscriptionId = :subscriptionId AND isDeleted = 0")
+    suspend fun activeIdsBySubscription(subscriptionId: String): List<String>
+
+    @Query("SELECT subscriptionId, COUNT(*) AS count FROM book_sources WHERE isDeleted = 0 AND subscriptionId IS NOT NULL GROUP BY subscriptionId")
+    fun observeCountsBySubscription(): Flow<List<SubscriptionSourceCount>>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<BookSourceEntity>)
+
+    @Query("UPDATE book_sources SET enabled = :enabled, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun setEnabled(ids: List<String>, enabled: Boolean, now: Long)
+
+    @Query("UPDATE book_sources SET isDeleted = 1, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun softDelete(ids: List<String>, now: Long)
+
+    @Query("UPDATE book_sources SET subscriptionId = NULL WHERE subscriptionId = :subscriptionId")
+    suspend fun detachSubscription(subscriptionId: String)
+
+    @Query("UPDATE book_sources SET isDeleted = 1, updatedAt = :now WHERE subscriptionId = :subscriptionId AND isDeleted = 0")
+    suspend fun softDeleteBySubscription(subscriptionId: String, now: Long)
+}
+
+data class SubscriptionSourceCount(val subscriptionId: String, val count: Int)
+
+@Dao
+interface SourceSubscriptionDao {
+    @Query("SELECT * FROM source_subscriptions WHERE isDeleted = 0 ORDER BY name")
+    fun observeActive(): Flow<List<SourceSubscriptionEntity>>
+
+    @Query("SELECT * FROM source_subscriptions WHERE isDeleted = 0")
+    suspend fun getAllActive(): List<SourceSubscriptionEntity>
+
+    @Query("SELECT * FROM source_subscriptions WHERE id = :id AND isDeleted = 0")
+    suspend fun getById(id: String): SourceSubscriptionEntity?
+
+    @Upsert
+    suspend fun upsert(entity: SourceSubscriptionEntity)
+
+    @Query("UPDATE source_subscriptions SET isDeleted = 1, updatedAt = :now WHERE id = :id")
+    suspend fun softDelete(id: String, now: Long)
+}

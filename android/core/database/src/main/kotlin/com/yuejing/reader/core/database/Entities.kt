@@ -166,3 +166,31 @@ data class RemoteLibraryEntity(
     val lastSyncAt: Long?,
     val createdAt: Long,
 )
+
+@Entity(tableName = "book_sources", indices = [Index(value = ["url"], unique = true)])
+data class BookSourceEntity(
+    @PrimaryKey
+    val id: String,
+    val name: String,
+    val url: String,
+    val group: String?,
+    val enabled: Boolean,
+    val rawLegadoJson: String,
+    val weight: Int,
+    val subscriptionId: String?,
+    val updatedAt: Long,
+    val isDeleted: Boolean,
+    val supported: Boolean,
+    val hasJs: Boolean,
+)
+
+@Entity(tableName = "source_subscriptions")
+data class SourceSubscriptionEntity(
+    @PrimaryKey
+    val id: String,
+    val name: String,
+    val url: String,
+    val lastFetchedAt: Long?,
+    val updatedAt: Long,
+    val isDeleted: Boolean,
+)

@@ -11,6 +11,7 @@ android {
     compileSdk = 35
     defaultConfig {
         minSdk = 26
+        resValue("string", "catalog_endpoint", providers.gradleProperty("catalogUrl").orElse("").get())
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -26,6 +27,7 @@ dependencies {
     api(project(":core:model"))
     api(project(":core:reader-engine"))
     api(project(":core:remote"))
+    api(project(":core:source"))
     implementation(project(":core:database"))
     implementation(project(":core:datastore"))
     implementation(project(":core:parser"))

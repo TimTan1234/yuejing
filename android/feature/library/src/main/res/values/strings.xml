@@ -69,4 +69,112 @@
     <string name="library_opds_search_action">搜索</string>
     <string name="library_opds_no_supported_format">无 EPUB/TXT</string>
     <string name="library_opds_loading_more">正在加载更多…</string>
+
+    <!-- 书库首页：书源入口 -->
+    <string name="library_source_section_title">书源</string>
+    <string name="library_source_manage">书源管理</string>
+    <string name="library_source_count_summary">已启用 %1$d / 共 %2$d</string>
+
+    <!-- 书源管理页 -->
+    <string name="library_source_title">书源</string>
+    <string name="library_source_search_action">搜索书源</string>
+    <string name="library_source_search_placeholder">搜索名称或网址</string>
+    <string name="library_source_import">导入</string>
+    <string name="library_source_import_file">从文件导入</string>
+    <string name="library_source_import_clipboard">从剪贴板导入</string>
+    <string name="library_source_import_url">从网址导入</string>
+    <string name="library_source_subscriptions">订阅</string>
+    <string name="library_source_filter_all">全部</string>
+    <string name="library_source_filter_enabled">已启用</string>
+    <string name="library_source_filter_disabled">未启用</string>
+    <string name="library_source_badge_unsupported">不支持</string>
+    <string name="library_source_badge_js">JS</string>
+    <string name="library_source_empty">暂无书源，点击右上角导入或添加订阅</string>
+    <string name="library_source_empty_filtered">没有符合条件的书源</string>
+    <string name="library_source_importing">正在导入书源…</string>
+    <string name="library_source_clipboard_empty">剪贴板为空</string>
+    <string name="library_source_import_url_title">从网址导入书源</string>
+    <string name="library_source_import_url_hint">https://example.com/sources.json</string>
+    <string name="library_source_import_url_empty">请输入书源网址</string>
+    <string name="library_source_import_result">新增 %1$d 个，更新 %2$d 个</string>
+    <string name="library_source_import_result_with_invalid">新增 %1$d 个，更新 %2$d 个，跳过 %3$d 个无效条目</string>
+    <string name="library_source_import_failed">导入失败：%1$s</string>
+
+    <!-- 书源批量管理 -->
+    <string name="library_source_selected_count">已选 %1$d 项</string>
+    <string name="library_source_batch_enable">启用</string>
+    <string name="library_source_batch_disable">停用</string>
+    <string name="library_source_batch_delete">删除</string>
+    <string name="library_source_batch_select_all">全选</string>
+    <string name="library_source_batch_unselect_all">取消全选</string>
+    <string name="library_source_delete_confirm_title">删除书源</string>
+    <string name="library_source_delete_confirm_message">确定删除选中的 %1$d 个书源吗？</string>
+
+    <!-- 书源订阅页 -->
+    <string name="library_sub_title">书源订阅</string>
+    <string name="library_sub_add">添加</string>
+    <string name="library_sub_empty">暂无订阅，点击右上角添加书源订阅网址</string>
+    <string name="library_sub_last_fetched">上次刷新：%1$s</string>
+    <string name="library_sub_never_fetched">尚未刷新</string>
+    <string name="library_sub_source_count">%1$d 个书源</string>
+    <string name="library_sub_refresh">刷新</string>
+    <string name="library_sub_delete">删除</string>
+    <string name="library_sub_add_title">添加订阅</string>
+    <string name="library_sub_name_label">名称</string>
+    <string name="library_sub_name_hint">例如：常用书源</string>
+    <string name="library_sub_url_label">订阅地址</string>
+    <string name="library_sub_url_hint">https://example.com/sources.json</string>
+    <string name="library_sub_input_required">请填写名称和订阅地址</string>
+    <string name="library_sub_delete_title">删除订阅</string>
+    <string name="library_sub_delete_message">确定删除订阅「%1$s」吗？</string>
+    <string name="library_sub_delete_with_sources">同时删除该订阅下的书源</string>
+    <string name="library_sub_result">新增 %1$d 个，更新 %2$d 个，移除 %3$d 个</string>
+    <string name="library_sub_result_with_invalid">新增 %1$d 个，更新 %2$d 个，移除 %3$d 个，跳过 %4$d 个无效条目</string>
+    <string name="library_sub_failed">操作失败：%1$s</string>
+
+    <!-- 书源调试页 -->
+    <string name="library_debug_keyword_label">测试关键字</string>
+    <string name="library_debug_default_keyword">斗罗大陆</string>
+    <string name="library_debug_start">开始</string>
+    <string name="library_debug_stop">停止</string>
+    <string name="library_debug_empty_hint">点击「开始」依次测试搜索、详情、目录与正文规则</string>
+    <string name="library_debug_searched_title">搜索结果（共 %1$d 条）</string>
+    <string name="library_debug_searched_empty">无搜索结果</string>
+    <string name="library_debug_detail_title">书籍详情</string>
+    <string name="library_debug_toc_title">目录（共 %1$d 章）</string>
+    <string name="library_debug_toc_volume_tag">卷</string>
+    <string name="library_debug_content_title">正文预览：%1$s</string>
+    <string name="library_debug_content_expand">展开全部</string>
+    <string name="library_debug_content_collapse">收起</string>
+    <string name="library_debug_failed_title">调试失败：%1$s</string>
+    <string name="library_debug_finished">调试完成</string>
+    <string name="library_debug_author_unknown">未知作者</string>
+
+    <!-- 精选书城 -->
+    <string name="discovery_search_placeholder">搜索书名、作者</string>
+    <string name="discovery_library_entry">书库</string>
+    <string name="discovery_channel_new">新书</string>
+    <string name="discovery_channel_male">男生</string>
+    <string name="discovery_channel_female">女生</string>
+    <string name="discovery_channel_finished">完本</string>
+    <string name="discovery_search_results">搜索结果</string>
+    <string name="discovery_board_date">榜单日期 · %1$s</string>
+    <string name="discovery_back_to_featured">返回精选</string>
+    <string name="discovery_empty_search">没有找到匹配的书</string>
+    <string name="discovery_hero_rank">%1$s · 第 %2$d 名</string>
+    <string name="discovery_action_category">分类</string>
+    <string name="discovery_action_yuepiao">月票榜</string>
+    <string name="discovery_action_hotsales">畅销榜</string>
+    <string name="discovery_action_newbook">新书榜</string>
+    <string name="discovery_badge_category">类</string>
+    <string name="discovery_badge_yuepiao">票</string>
+    <string name="discovery_badge_hotsales">榜</string>
+    <string name="discovery_badge_newbook">新</string>
+    <string name="discovery_empty_channel">本期榜单暂无此类作品</string>
+    <string name="discovery_more">更多 ›</string>
+    <string name="discovery_close">关闭</string>
+    <string name="discovery_continue_reading">继续阅读</string>
+    <string name="discovery_view_source">查看原站</string>
+    <string name="discovery_open_url_failed">无法打开作品页</string>
+    <string name="discovery_meta_separator"> · </string>
 </resources>
