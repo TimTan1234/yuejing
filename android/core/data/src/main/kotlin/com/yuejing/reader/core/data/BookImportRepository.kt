@@ -57,31 +57,53 @@ class BookImportRepository @Inject constructor(
                 if (reusedTitle == null) imported++ else reusedTitles += reusedTitle
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: ParseException) {
-                failures += ImportFailure(name, e.message ?: FAILED)
             } catch (e: Exception) {
-                Log.w(TAG, "Import failed: $name", e)
-                failures += ImportFailure(name, FAILED)
+                failures += classifyFailure(name, e)
             }
         }
         ImportResult(imported, reusedTitles.size, failures, reusedTitles)
     }
 
+    /** Maps an import exception to a [ImportFailure]; [ParseException] messages are user-facing. */
+    internal fun classifyFailure(name: String, e: Exception): ImportFailure =
+        if (e is ParseException) {
+            ImportFailure(name, e.message ?: FAILED)
+        } else {
+            Log.w(TAG, "Import failed: $name", e)
+            ImportFailure(name, FAILED)
+        }
+
     /** Returns null when a new book was created, or the existing title when a record was reused. */
     private suspend fun importOne(uri: Uri, name: String): String? {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        if (ext != "txt" && ext != "epub") throw ParseException("仅支持 txt 和 epub 文件")
-
+        checkSupportedName(name)
         val tmpDir = File(booksDir, "tmp").apply { mkdirs() }
         val tmp = File(tmpDir, "${UUID.randomUUID()}.tmp")
-        var finalFile: File? = null
-        var coverFile: File? = null
-        var committed = false
         try {
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw ParseException("无法读取文件")
             input.use { src -> tmp.outputStream().use { src.copyTo(it) } }
+            return importLocalFile(tmp, name)
+        } finally {
+            tmp.delete()
+        }
+    }
 
+    private fun checkSupportedName(name: String) {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext != "txt" && ext != "epub") throw ParseException("仅支持 txt 和 epub 文件")
+    }
+
+    /**
+     * Imports the already-downloaded [tmp] file (always deleted on return). Returns null when a new
+     * book was created, or the existing title when a record was reused.
+     */
+    internal suspend fun importLocalFile(tmp: File, name: String): String? {
+        checkSupportedName(name)
+        val ext = name.substringAfterLast('.', "").lowercase()
+        var finalFile: File? = null
+        var coverFile: File? = null
+        var committed = false
+        try {
             val key = BookKey.compute(tmp)
             val existing = bookDao.getByBookKey(key)
             val now = System.currentTimeMillis()

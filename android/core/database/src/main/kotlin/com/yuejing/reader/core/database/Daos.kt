@@ -237,3 +237,18 @@ interface ReadingSessionDao {
 data class DayTotal(val dateEpochDay: Long, val seconds: Long)
 
 data class BookTotal(val bookKey: String, val seconds: Long, val lastEpochDay: Long)
+
+@Dao
+interface RemoteLibraryDao {
+    @Query("SELECT * FROM remote_libraries ORDER BY createdAt")
+    fun observeAll(): Flow<List<RemoteLibraryEntity>>
+
+    @Query("SELECT * FROM remote_libraries WHERE id = :id")
+    suspend fun getById(id: String): RemoteLibraryEntity?
+
+    @Upsert
+    suspend fun upsert(entity: RemoteLibraryEntity)
+
+    @Query("DELETE FROM remote_libraries WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

@@ -15,10 +15,11 @@ import androidx.room.TypeConverters
         BookmarkEntity::class,
         HighlightNoteEntity::class,
         ReadingSessionEntity::class,
+        RemoteLibraryEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @TypeConverters(DatabaseConverters::class)
 abstract class YueJingDatabase : RoomDatabase() {
@@ -30,4 +31,5 @@ abstract class YueJingDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun highlightNoteDao(): HighlightNoteDao
     abstract fun readingSessionDao(): ReadingSessionDao
+    abstract fun remoteLibraryDao(): RemoteLibraryDao
 }

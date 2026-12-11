@@ -9,6 +9,7 @@ import com.yuejing.reader.core.database.ChapterDao
 import com.yuejing.reader.core.database.HighlightNoteDao
 import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.ReadingSessionDao
+import com.yuejing.reader.core.database.RemoteLibraryDao
 import com.yuejing.reader.core.database.ShelfGroupDao
 import com.yuejing.reader.core.database.YueJingDatabase
 import dagger.Module
@@ -57,4 +58,8 @@ object DatabaseModule {
     @Provides
     fun provideReadingSessionDao(database: YueJingDatabase): ReadingSessionDao =
         database.readingSessionDao()
+
+    @Provides
+    fun provideRemoteLibraryDao(database: YueJingDatabase): RemoteLibraryDao =
+        database.remoteLibraryDao()
 }

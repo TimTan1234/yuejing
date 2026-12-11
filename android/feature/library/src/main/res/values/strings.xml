@@ -9,4 +9,64 @@
     <string name="library_snackbar_single_reused">《%1$s》已在书架</string>
     <string name="library_snackbar_reused_titles">已在书架：%1$s</string>
     <string name="library_snackbar_more_titles">%1$s 等 %2$d 本</string>
+
+    <!-- 远程书库列表 -->
+    <string name="library_remote_section_title">远程书库</string>
+    <string name="library_remote_add">添加</string>
+    <string name="library_remote_empty_hint">连接自托管 WebDAV 或 OPDS 书库，直接浏览并下载书籍到书架</string>
+    <string name="library_remote_protocol_webdav">WebDAV</string>
+    <string name="library_remote_protocol_opds">OPDS</string>
+    <string name="library_remote_edit">编辑</string>
+    <string name="library_remote_delete">删除</string>
+    <string name="library_remote_delete_title">删除远程书库</string>
+    <string name="library_remote_delete_message">确定删除「%1$s」吗？不会影响已下载到书架的书籍。</string>
+    <string name="library_remote_cancel">取消</string>
+    <string name="library_remote_confirm">确定</string>
+    <string name="library_back">返回</string>
+
+    <!-- 添加/编辑书库表单 -->
+    <string name="library_form_add_title">添加远程书库</string>
+    <string name="library_form_edit_title">编辑远程书库</string>
+    <string name="library_form_protocol">协议</string>
+    <string name="library_form_url">地址</string>
+    <string name="library_form_url_hint_webdav">https://192.168.1.10:5006/books/</string>
+    <string name="library_form_url_hint_opds">https://host/opds</string>
+    <string name="library_form_url_https_only">仅支持 https 地址</string>
+    <string name="library_form_name">名称（选填）</string>
+    <string name="library_form_name_hint">留空时使用主机名</string>
+    <string name="library_form_username">用户名</string>
+    <string name="library_form_password">密码</string>
+    <string name="library_form_password_keep_hint">留空则不修改</string>
+    <string name="library_form_password_clear_tip">清空用户名可清除已保存的密码</string>
+    <string name="library_form_show_password">显示密码</string>
+    <string name="library_form_hide_password">隐藏密码</string>
+    <string name="library_form_test_and_save">测试并保存</string>
+    <string name="library_form_testing">正在测试连接…</string>
+
+    <!-- 证书弹窗 -->
+    <string name="library_cert_untrusted_title">信任服务器证书</string>
+    <string name="library_cert_changed_title">服务器证书已变更</string>
+    <string name="library_cert_changed_warning">服务器证书与之前信任的不一致，可能有人在冒充该服务器。仅在你确认 NAS 更换过证书时继续。</string>
+    <string name="library_cert_sha256">SHA-256 指纹</string>
+    <string name="library_cert_subject">签发对象</string>
+    <string name="library_cert_issuer">签发者</string>
+    <string name="library_cert_validity">有效期</string>
+    <string name="library_cert_trust_continue">信任并继续</string>
+    <string name="library_cert_trust_anyway">仍然信任</string>
+
+    <!-- 浏览与下载通用 -->
+    <string name="library_browse_loading">正在加载…</string>
+    <string name="library_browse_retry">重试</string>
+    <string name="library_browse_empty_dir">当前目录为空</string>
+    <string name="library_browse_empty_feed">当前列表为空</string>
+    <string name="library_browse_download">下载</string>
+    <string name="library_browse_imported">已导入</string>
+    <string name="library_browse_on_shelf">已在书架</string>
+    <string name="library_browse_download_failed">下载失败，点击重试</string>
+    <string name="library_webdav_import_folder">导入本文件夹（%1$d 本）</string>
+    <string name="library_webdav_downloading_batch">正在下载 %1$d/%2$d：%3$s</string>
+    <string name="library_opds_search_placeholder">搜索书库</string>
+    <string name="library_opds_search_action">搜索</string>
+    <string name="library_opds_no_supported_format">无 EPUB/TXT</string>
+    <string name="library_opds_loading_more">正在加载更多…</string>
 </resources>

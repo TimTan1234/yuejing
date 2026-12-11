@@ -1,9 +1,12 @@
 package com.yuejing.reader.feature.library
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,26 +19,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -44,6 +61,8 @@ import com.yuejing.reader.core.data.ImportFailure
 import com.yuejing.reader.core.data.ImportResult
 import com.yuejing.reader.core.designsystem.theme.YueJingTheme
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
+import com.yuejing.reader.core.model.RemoteLibrary
+import com.yuejing.reader.core.model.RemoteProtocol
 
 private val SUPPORTED_IMPORT_MIME_TYPES = arrayOf(
     "text/plain",
@@ -76,11 +95,70 @@ fun LibraryScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    Box(modifier = modifier) {
-        LibraryScreenContent(
-            uiState = uiState,
-            onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
-        )
+    DisposableEffect(Unit) {
+        onDispose {
+            if (uiState.currentPage is LibraryPage.BrowseWebDav ||
+                uiState.currentPage is LibraryPage.BrowseOpds
+            ) {
+                viewModel.leaveBrowsePage()
+            }
+        }
+    }
+
+    BackHandler(enabled = uiState.currentPage != LibraryPage.Home) {
+        viewModel.navigateBack()
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        when (uiState.currentPage) {
+            LibraryPage.Home -> LibraryScreenContent(
+                uiState = uiState,
+                onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
+                onAddRemoteClick = viewModel::openAddRemote,
+                onOpenRemoteClick = viewModel::openRemoteLibrary,
+                onEditRemoteClick = viewModel::openEditRemote,
+                onDeleteRemoteConfirm = viewModel::deleteRemoteLibrary,
+            )
+
+            is LibraryPage.EditRemote -> RemoteLibraryFormPage(
+                state = uiState.formState,
+                onBack = { viewModel.navigateBack() },
+                onProtocolChange = viewModel::updateFormProtocol,
+                onUrlChange = viewModel::updateFormUrl,
+                onNameChange = viewModel::updateFormName,
+                onUsernameChange = viewModel::updateFormUsername,
+                onPasswordChange = viewModel::updateFormPassword,
+                onTestAndSave = { viewModel.testAndSaveRemote() },
+                onDismissCertPrompt = viewModel::dismissFormCertPrompt,
+                onTrustCertAndRetry = viewModel::trustFormCertificateAndRetry,
+            )
+
+            is LibraryPage.BrowseWebDav -> WebDavBrowsePage(
+                state = uiState.webDavState,
+                onBack = { viewModel.navigateBack() },
+                onEnterDirectory = viewModel::enterWebDavDirectory,
+                onDownloadBook = viewModel::downloadWebDavBook,
+                onImportFolder = viewModel::importCurrentWebDavFolder,
+                onRetry = viewModel::retryWebDav,
+                onDismissCertPrompt = viewModel::dismissWebDavCertPrompt,
+                onTrustCertAndRetry = viewModel::trustWebDavCertAndRetry,
+            )
+
+            is LibraryPage.BrowseOpds -> OpdsBrowsePage(
+                state = uiState.opdsState,
+                httpClientProvider = viewModel::getOpdsHttpClient,
+                onBack = { viewModel.navigateBack() },
+                onOpenNavigation = viewModel::openOpdsNavigation,
+                onSearchInputChange = viewModel::updateOpdsSearchInput,
+                onSubmitSearch = viewModel::submitOpdsSearch,
+                onLoadMore = viewModel::loadNextOpdsPage,
+                onDownloadBook = viewModel::downloadOpdsBook,
+                onRetry = viewModel::retryOpds,
+                onDismissCertPrompt = viewModel::dismissOpdsCertPrompt,
+                onTrustCertAndRetry = viewModel::trustOpdsCertAndRetry,
+            )
+        }
+
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -115,8 +193,14 @@ private fun snackbarMessage(result: ImportResult): String {
 internal fun LibraryScreenContent(
     uiState: LibraryUiState,
     onImportClick: () -> Unit,
+    onAddRemoteClick: () -> Unit = {},
+    onOpenRemoteClick: (RemoteLibrary) -> Unit = {},
+    onEditRemoteClick: (RemoteLibrary) -> Unit = {},
+    onDeleteRemoteConfirm: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var pendingDeleteLibrary by remember { mutableStateOf<RemoteLibrary?>(null) }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -145,6 +229,7 @@ internal fun LibraryScreenContent(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // 本地导入区（保持不变）
             item(key = "import_action") {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -223,6 +308,191 @@ internal fun LibraryScreenContent(
                         ImportFailureRow(failure = failure)
                     }
                 }
+            }
+
+            // 远程书库区
+            item(key = "remote_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, start = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.library_remote_section_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    TextButton(onClick = onAddRemoteClick) {
+                        Text(
+                            text = stringResource(R.string.library_remote_add),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            if (uiState.remoteLibraries.isEmpty()) {
+                item(key = "remote_empty") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.library_remote_empty_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = onAddRemoteClick,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(text = stringResource(R.string.library_remote_add))
+                            }
+                        }
+                    }
+                }
+            } else {
+                items(
+                    items = uiState.remoteLibraries,
+                    key = { "remote-${it.id}" },
+                ) { library ->
+                    RemoteLibraryRow(
+                        library = library,
+                        onClick = { onOpenRemoteClick(library) },
+                        onEdit = { onEditRemoteClick(library) },
+                        onDelete = { pendingDeleteLibrary = library },
+                    )
+                }
+            }
+        }
+    }
+
+    pendingDeleteLibrary?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLibrary = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(stringResource(R.string.library_remote_delete_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.library_remote_delete_message, target.name),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteRemoteConfirm(target.id)
+                        pendingDeleteLibrary = null
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.library_remote_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLibrary = null }) {
+                    Text(
+                        text = stringResource(R.string.library_remote_cancel),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun RemoteLibraryRow(
+    library: RemoteLibrary,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val host = remember(library.baseUrl) { LibraryViewModel.extractHost(library.baseUrl) }
+    val protocolLabel = stringResource(
+        if (library.protocol == RemoteProtocol.WEBDAV) {
+            R.string.library_remote_protocol_webdav
+        } else {
+            R.string.library_remote_protocol_opds
+        },
+    )
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = library.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = protocolLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+                Text(
+                    text = host,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onEdit) {
+                Icon(
+                    imageVector = Icons.Default.Edit,
+                    contentDescription = stringResource(R.string.library_remote_edit),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = stringResource(R.string.library_remote_delete),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

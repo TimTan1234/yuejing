@@ -2,6 +2,7 @@ package com.yuejing.reader.core.database
 
 import androidx.room.TypeConverter
 import com.yuejing.reader.core.model.ReadStatus
+import com.yuejing.reader.core.model.RemoteProtocol
 import com.yuejing.reader.core.model.SourceType
 
 class DatabaseConverters {
@@ -16,4 +17,10 @@ class DatabaseConverters {
 
     @TypeConverter
     fun stringToReadStatus(value: String): ReadStatus = ReadStatus.valueOf(value)
+
+    @TypeConverter
+    fun remoteProtocolToString(value: RemoteProtocol): String = value.name
+
+    @TypeConverter
+    fun stringToRemoteProtocol(value: String): RemoteProtocol = RemoteProtocol.valueOf(value)
 }

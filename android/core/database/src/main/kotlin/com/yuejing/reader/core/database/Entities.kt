@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.yuejing.reader.core.model.ReadStatus
+import com.yuejing.reader.core.model.RemoteProtocol
 import com.yuejing.reader.core.model.SourceType
 
 @Entity(
@@ -150,4 +151,18 @@ data class ReadingSessionEntity(
     val durationSeconds: Long,
     val deviceId: String,
     val updatedAt: Long,
+)
+
+@Entity(tableName = "remote_libraries")
+data class RemoteLibraryEntity(
+    @PrimaryKey
+    val id: String,
+    val name: String,
+    val protocol: RemoteProtocol,
+    val baseUrl: String,
+    val username: String?,
+    val encryptedPassword: String?,
+    val trustedCertSha256: String?,
+    val lastSyncAt: Long?,
+    val createdAt: Long,
 )

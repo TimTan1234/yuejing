@@ -25,6 +25,7 @@ kotlin {
 dependencies {
     api(project(":core:model"))
     api(project(":core:reader-engine"))
+    api(project(":core:remote"))
     implementation(project(":core:database"))
     implementation(project(":core:datastore"))
     implementation(project(":core:parser"))
