@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.model.TapAction
@@ -445,6 +446,7 @@ internal fun ReaderSettingsBottomSheet(
     onDismissFontError: () -> Unit,
     onStepFontSize: (Float) -> Unit,
     onSelectTheme: (ReaderColorPreset) -> Unit,
+    onSelectPageTurnMode: (PageTurnMode) -> Unit,
     onOpenMoreSettings: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -764,7 +766,7 @@ internal fun ReaderSettingsBottomSheet(
                     }
                 }
 
-                // 5. 翻页：覆盖（可用）、上下滚动 & 仿真（置灰「即将支持」）
+                // 5. 翻页：覆盖、上下滚动、仿真 全部启用
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -781,26 +783,23 @@ internal fun ReaderSettingsBottomSheet(
                     ) {
                         PageTurnOptionChip(
                             label = stringResource(R.string.reader_settings_page_turn_cover),
-                            subtitle = null,
-                            selected = true,
-                            enabled = true,
+                            selected = settings.pageTurnMode == PageTurnMode.COVER,
                             colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.COVER) },
                             modifier = Modifier.weight(1f),
                         )
                         PageTurnOptionChip(
                             label = stringResource(R.string.reader_settings_page_turn_scroll),
-                            subtitle = stringResource(R.string.reader_settings_coming_soon),
-                            selected = false,
-                            enabled = false,
+                            selected = settings.pageTurnMode == PageTurnMode.SCROLL,
                             colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.SCROLL) },
                             modifier = Modifier.weight(1f),
                         )
                         PageTurnOptionChip(
                             label = stringResource(R.string.reader_settings_page_turn_curl),
-                            subtitle = stringResource(R.string.reader_settings_coming_soon),
-                            selected = false,
-                            enabled = false,
+                            selected = settings.pageTurnMode == PageTurnMode.CURL,
                             colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.CURL) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1019,43 +1018,31 @@ private fun StepButton(
 @Composable
 private fun PageTurnOptionChip(
     label: String,
-    subtitle: String?,
     selected: Boolean,
-    enabled: Boolean,
     colors: ReaderPanelColors,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(8.dp)
-    Column(
+    Box(
         modifier = modifier
             .clip(shape)
-            .background(colors.surfaceElevated.copy(alpha = if (enabled) 1f else 0.5f))
+            .background(if (selected) colors.accent.copy(alpha = 0.14f) else colors.surfaceElevated)
             .border(
                 width = if (selected) 1.5.dp else 0.5.dp,
                 color = if (selected) colors.accent else colors.divider,
                 shape = shape,
             )
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = when {
-                selected -> colors.accent
-                enabled -> colors.text
-                else -> colors.secondaryText.copy(alpha = 0.5f)
-            },
+            color = if (selected) colors.accent else colors.text,
             maxLines = 1,
         )
-        if (subtitle != null) {
-            Text(
-                text = subtitle,
-                fontSize = 9.sp,
-                color = colors.secondaryText.copy(alpha = 0.55f),
-                maxLines = 1,
-            )
-        }
     }
 }
 

@@ -15,6 +15,7 @@ import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.data.ReaderRepository
 import com.yuejing.reader.core.datastore.ReaderSettingsDataSource
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.model.TapAction
@@ -60,6 +61,7 @@ internal data class ReaderUiState(
     val currentChapterIndex: Int = 0,
     val settings: ReaderSettings = ReaderSettings(),
     val pageTriple: ReaderPageTriple? = null,
+    val scrollSnapshot: ReaderScrollSnapshot? = null,
     val isMenuVisible: Boolean = false,
     val activePanel: ReaderPanel = ReaderPanel.NONE,
     val fonts: List<ReaderFont> = emptyList(),
@@ -95,6 +97,9 @@ internal class ReaderViewModel @Inject constructor(
     private var currentChapterIndex = 0
     private var currentPageIndex = 0
     private var anchorRawOffset: Int? = null
+    private var scrollProgressPercent = 0f
+    private var scrollFinished = false
+    private var scrollJumpToken = 0L
 
     private val chapterLayouts = LinkedHashMap<Int, ChapterLayout>()
     private val loadingChapters = ConcurrentHashMap.newKeySet<Int>()
@@ -155,7 +160,7 @@ internal class ReaderViewModel @Inject constructor(
                     if (needsRelayout) {
                         relayoutFromCurrentPosition()
                     } else {
-                        emitPageTriple()
+                        emitDisplayState(jumpScrollToAnchor = false)
                     }
                 }
             }
@@ -172,7 +177,8 @@ internal class ReaderViewModel @Inject constructor(
             old.justify != new.justify ||
             old.punctuationCompression != new.punctuationCompression ||
             old.fontWeight != new.fontWeight ||
-            old.fontId != new.fontId
+            old.fontId != new.fontId ||
+            (old.pageTurnMode == PageTurnMode.SCROLL) != (new.pageTurnMode == PageTurnMode.SCROLL)
     }
 
     fun retry() {
@@ -233,7 +239,7 @@ internal class ReaderViewModel @Inject constructor(
         if (sizeChanged || lastLayoutKey == null) {
             relayoutFromCurrentPosition()
         } else if (cutoutChanged) {
-            emitPageTriple()
+            emitDisplayState(jumpScrollToAnchor = false)
         }
     }
 
@@ -401,6 +407,57 @@ internal class ReaderViewModel @Inject constructor(
         }
     }
 
+    fun selectPageTurnMode(mode: PageTurnMode) {
+        updateSettingsImmediate { it.copy(pageTurnMode = mode) }
+    }
+
+    fun onScrollSettled(
+        chapterIndex: Int,
+        rawOffset: Int,
+        progressPercent: Float,
+        finished: Boolean,
+    ) {
+        val chapterChanged = chapterIndex != currentChapterIndex
+        currentChapterIndex = chapterIndex
+        anchorRawOffset = rawOffset
+        scrollProgressPercent = progressPercent
+        scrollFinished = finished
+        if (chapterChanged) {
+            _uiState.update { it.copy(currentChapterIndex = chapterIndex) }
+            pruneCacheAround(chapterIndex)
+            emitScrollSnapshot(jumpToAnchor = false)
+        }
+        scheduleSaveProgress()
+    }
+
+    fun onScrollNeedPrevChapter(firstLoadedChapterIndex: Int) {
+        val target = firstLoadedChapterIndex - 1
+        val book = readerBook ?: return
+        if (target !in book.chapters.indices || chapterLayouts.containsKey(target)) return
+        val key = lastLayoutKey ?: return
+        viewModelScope.launch {
+            getOrLayoutChapter(target, key)
+            if (lastLayoutKey == key) {
+                pruneCacheAround(currentChapterIndex)
+                emitScrollSnapshot(jumpToAnchor = false)
+            }
+        }
+    }
+
+    fun onScrollNeedNextChapter(lastLoadedChapterIndex: Int) {
+        val target = lastLoadedChapterIndex + 1
+        val book = readerBook ?: return
+        if (target !in book.chapters.indices || chapterLayouts.containsKey(target)) return
+        val key = lastLayoutKey ?: return
+        viewModelScope.launch {
+            getOrLayoutChapter(target, key)
+            if (lastLayoutKey == key) {
+                pruneCacheAround(currentChapterIndex)
+                emitScrollSnapshot(jumpToAnchor = false)
+            }
+        }
+    }
+
     fun selectTapZoneMode(mode: TapZoneMode) {
         updateSettingsImmediate { it.copy(tapZoneMode = mode) }
     }
@@ -539,7 +596,7 @@ internal class ReaderViewModel @Inject constructor(
                         currentChapterIndex = currentChapterIndex,
                     )
                 }
-                emitPageTriple()
+                emitDisplayState(jumpScrollToAnchor = true)
                 scheduleSaveProgress()
                 preloadAdjacentChapters(currentChapterIndex, key)
             }
@@ -553,7 +610,7 @@ internal class ReaderViewModel @Inject constructor(
             currentPageIndex = if (jumpToLastPage) existing.pages.lastIndex else 0
             anchorRawOffset = existing.pages[currentPageIndex].rawStart
             pruneCacheAround(targetChapter)
-            emitPageTriple()
+            emitDisplayState(jumpScrollToAnchor = true)
             scheduleSaveProgress()
             viewModelScope.launch { preloadAdjacentChapters(targetChapter, key) }
             return
@@ -567,7 +624,7 @@ internal class ReaderViewModel @Inject constructor(
                 anchorRawOffset = layout.pages[currentPageIndex].rawStart
                 pruneCacheAround(targetChapter)
                 _uiState.update { it.copy(isLoading = false, errorMessage = null) }
-                emitPageTriple()
+                emitDisplayState(jumpScrollToAnchor = true)
                 scheduleSaveProgress()
                 preloadAdjacentChapters(targetChapter, key)
             }
@@ -584,7 +641,7 @@ internal class ReaderViewModel @Inject constructor(
             getOrLayoutChapter(idx, key)
             if (lastLayoutKey == key) {
                 pruneCacheAround(currentChapterIndex)
-                emitPageTriple()
+                emitDisplayState(jumpScrollToAnchor = false)
             }
         }
     }
@@ -641,6 +698,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     private fun volumeCoverFor(book: ReaderBook, chapterIndex: Int): VolumeCover? {
+        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL) return null
         val vol = book.chapters[chapterIndex].volumeTitle?.takeIf { it.isNotBlank() } ?: return null
         val prevVol = if (chapterIndex > 0) {
             book.chapters[chapterIndex - 1].volumeTitle?.takeIf { it.isNotBlank() }
@@ -671,7 +729,11 @@ internal class ReaderViewModel @Inject constructor(
 
         return TypesetSpec(
             contentWidth = geometry.contentWidthPx,
-            contentHeight = geometry.contentHeightPx,
+            contentHeight = if (settings.pageTurnMode == PageTurnMode.SCROLL) {
+                Float.MAX_VALUE
+            } else {
+                geometry.contentHeightPx
+            },
             bodyFontPx = bodyFontPx,
             lineHeightPx = lineHeightPx,
             paragraphSpacingPx = bodyFontPx * settings.paragraphSpacingEm,
@@ -683,6 +745,80 @@ internal class ReaderViewModel @Inject constructor(
             titleGapAfterPx = lineHeightPx,
             punctuationCompression = settings.punctuationCompression,
         )
+    }
+
+    private fun emitDisplayState(jumpScrollToAnchor: Boolean) {
+        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL) {
+            emitScrollSnapshot(jumpToAnchor = jumpScrollToAnchor)
+        } else {
+            emitPageTriple()
+        }
+    }
+
+    private fun emitScrollSnapshot(jumpToAnchor: Boolean) {
+        val book = readerBook ?: return
+        val sortedEntries = chapterLayouts.entries
+            .sortedBy { it.key }
+        if (sortedEntries.isEmpty()) return
+
+        val dm = appContext.resources.displayMetrics
+        val bodyFontPx = currentSettings.fontSizeSp * dm.scaledDensity
+        val bodyLineHeightPx = bodyFontPx * currentSettings.lineHeightMultiplier
+        val chapterGapPx = bodyLineHeightPx * 2f
+
+        val scrollChapters = sortedEntries.mapNotNull { (idx, layout) ->
+            val content = layout.pages.firstOrNull { it is Page.Content } as? Page.Content
+                ?: return@mapNotNull null
+            val maxLineBottom = content.lines.maxOfOrNull { it.top + it.height } ?: 0f
+            val maxImageBottom = content.images.maxOfOrNull { it.top + it.height } ?: 0f
+            val heightPx = max(maxLineBottom, maxImageBottom).coerceAtLeast(bodyLineHeightPx)
+            val pageImages = if (content.images.isNotEmpty()) {
+                for (img in content.images) {
+                    if (imageCache.get(img.zipPath) == null && loadingImages.add(img.zipPath)) {
+                        decodeImageAsync(img)
+                    }
+                }
+                buildMap {
+                    for (img in content.images) {
+                        imageCache.get(img.zipPath)?.let { put(img.zipPath, it) }
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            ScrollChapterItem(
+                chapterIndex = idx,
+                title = book.chapters.getOrNull(idx)?.title ?: book.book.title,
+                content = content,
+                contentHeightPx = heightPx,
+                images = pageImages,
+            )
+        }
+        if (scrollChapters.isEmpty()) return
+
+        val jumpTarget = if (jumpToAnchor) {
+            ScrollJumpTarget(
+                token = ++scrollJumpToken,
+                chapterIndex = currentChapterIndex,
+                rawOffset = anchorRawOffset ?: 0,
+            )
+        } else {
+            _uiState.value.scrollSnapshot?.targetJump
+        }
+
+        _uiState.update {
+            it.copy(
+                scrollSnapshot = ReaderScrollSnapshot(
+                    chapters = scrollChapters,
+                    totalChapters = book.chapters.size,
+                    settings = currentSettings,
+                    chapterGapPx = chapterGapPx,
+                    bodyLineHeightPx = bodyLineHeightPx,
+                    targetJump = jumpTarget,
+                    imagesVersion = imagesVersion,
+                ),
+            )
+        }
     }
 
     private fun emitPageTriple() {
@@ -781,7 +917,7 @@ internal class ReaderViewModel @Inject constructor(
                 imageCache.put(img.zipPath, bitmap)
                 withContext(Dispatchers.Main) {
                     imagesVersion++
-                    emitPageTriple()
+                    emitDisplayState(jumpScrollToAnchor = false)
                 }
             } finally {
                 loadingImages.remove(img.zipPath)
@@ -809,6 +945,14 @@ internal class ReaderViewModel @Inject constructor(
 
     private fun buildProgressSnapshot(): ProgressSnapshot? {
         val book = readerBook ?: return null
+        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL) {
+            return ProgressSnapshot(
+                chapterIndex = currentChapterIndex,
+                charOffset = anchorRawOffset ?: 0,
+                progressPercent = scrollProgressPercent,
+                finished = scrollFinished,
+            )
+        }
         val layout = chapterLayouts[currentChapterIndex] ?: return null
         val page = layout.pages.getOrNull(currentPageIndex) ?: return null
         val hasCover = layout.pages.firstOrNull() is Page.Cover

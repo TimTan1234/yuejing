@@ -62,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.PageTurnMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +80,7 @@ fun ReaderScreen(
 
     val focusRequester = remember { FocusRequester() }
     var canvasViewRef by remember { mutableStateOf<ReaderCanvasView?>(null) }
+    var scrollViewRef by remember { mutableStateOf<ReaderScrollView?>(null) }
 
     ImmersiveSystemBarsEffect(showSystemBars = uiState.isAnyOverlayOpen)
 
@@ -121,10 +123,18 @@ fun ReaderScreen(
                     KeyEvent.ACTION_DOWN -> {
                         if (native.repeatCount == 0) {
                             val turnNext = if (settings.volumeKeyReversed) isVolUp else isVolDown
-                            if (turnNext) {
-                                canvasViewRef?.animateNext()
+                            if (settings.pageTurnMode == PageTurnMode.SCROLL) {
+                                if (turnNext) {
+                                    scrollViewRef?.animateScrollNext()
+                                } else {
+                                    scrollViewRef?.animateScrollPrev()
+                                }
                             } else {
-                                canvasViewRef?.animatePrev()
+                                if (turnNext) {
+                                    canvasViewRef?.animateNext()
+                                } else {
+                                    canvasViewRef?.animatePrev()
+                                }
                             }
                         }
                         true
@@ -135,28 +145,59 @@ fun ReaderScreen(
                 }
             },
     ) {
-        AndroidView(
-            factory = { ctx ->
-                ReaderCanvasView(ctx, viewModel.fontManager, brandName).apply {
-                    onViewportChanged = viewModel::onViewportChanged
-                    onTurnNext = viewModel::turnNext
-                    onTurnPrev = viewModel::turnPrev
-                    onToggleMenu = viewModel::toggleMenu
-                    canvasViewRef = this
-                }
-            },
-            update = { view ->
-                canvasViewRef = view
-                view.onViewportChanged = viewModel::onViewportChanged
-                view.onTurnNext = viewModel::turnNext
-                view.onTurnPrev = viewModel::turnPrev
-                view.onToggleMenu = viewModel::toggleMenu
-                uiState.pageTriple?.let(view::updatePages)
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        val hasRenderedContent = if (uiState.settings.pageTurnMode == PageTurnMode.SCROLL) {
+            uiState.scrollSnapshot != null
+        } else {
+            uiState.pageTriple != null
+        }
 
-        if (uiState.isLoading && uiState.pageTriple == null) {
+        if (uiState.settings.pageTurnMode == PageTurnMode.SCROLL) {
+            AndroidView(
+                factory = { ctx ->
+                    ReaderScrollView(ctx, viewModel.fontManager, brandName).apply {
+                        onViewportChanged = viewModel::onViewportChanged
+                        onToggleMenu = viewModel::toggleMenu
+                        onNeedPreloadPrev = viewModel::onScrollNeedPrevChapter
+                        onNeedPreloadNext = viewModel::onScrollNeedNextChapter
+                        onScrollSettled = viewModel::onScrollSettled
+                        scrollViewRef = this
+                    }
+                },
+                update = { view ->
+                    scrollViewRef = view
+                    view.onViewportChanged = viewModel::onViewportChanged
+                    view.onToggleMenu = viewModel::toggleMenu
+                    view.onNeedPreloadPrev = viewModel::onScrollNeedPrevChapter
+                    view.onNeedPreloadNext = viewModel::onScrollNeedNextChapter
+                    view.onScrollSettled = viewModel::onScrollSettled
+                    uiState.scrollSnapshot?.let(view::updateSnapshot)
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    ReaderCanvasView(ctx, viewModel.fontManager, brandName).apply {
+                        onViewportChanged = viewModel::onViewportChanged
+                        onTurnNext = viewModel::turnNext
+                        onTurnPrev = viewModel::turnPrev
+                        onToggleMenu = viewModel::toggleMenu
+                        canvasViewRef = this
+                    }
+                },
+                update = { view ->
+                    canvasViewRef = view
+                    view.onViewportChanged = viewModel::onViewportChanged
+                    view.onTurnNext = viewModel::turnNext
+                    view.onTurnPrev = viewModel::turnPrev
+                    view.onToggleMenu = viewModel::toggleMenu
+                    uiState.pageTriple?.let(view::updatePages)
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (uiState.isLoading && !hasRenderedContent) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
@@ -178,7 +219,7 @@ fun ReaderScreen(
         }
 
         val errorMessage = uiState.errorMessage
-        if (errorMessage != null && uiState.pageTriple == null) {
+        if (errorMessage != null && !hasRenderedContent) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -295,6 +336,7 @@ fun ReaderScreen(
             onDismissFontError = viewModel::clearFontImportError,
             onStepFontSize = viewModel::stepFontSize,
             onSelectTheme = viewModel::selectColorPreset,
+            onSelectPageTurnMode = viewModel::selectPageTurnMode,
             onOpenMoreSettings = { viewModel.openPanel(ReaderPanel.MORE_SETTINGS) },
         )
     }

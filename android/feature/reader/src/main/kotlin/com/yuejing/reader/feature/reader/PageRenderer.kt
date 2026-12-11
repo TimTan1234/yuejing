@@ -10,6 +10,7 @@ import android.text.TextUtils
 import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.readerengine.Line
 import com.yuejing.reader.core.readerengine.Page
+import com.yuejing.reader.core.readerengine.PlacedImage
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -100,6 +101,58 @@ internal class PageRenderer(
         style = Paint.Style.STROKE
     }
 
+    // 复用 TextPaint，确保滚动模式 onDraw 中零对象分配
+    private var cachedPaintKey: PaintCacheKey? = null
+    private var cachedBodyPaint: TextPaint? = null
+    private var cachedTitlePaint: TextPaint? = null
+    private var cachedHeaderPaint: TextPaint? = null
+    private var cachedFooterPaint: TextPaint? = null
+    private val bodyFm = Paint.FontMetrics()
+    private val titleFm = Paint.FontMetrics()
+    private val headerFm = Paint.FontMetrics()
+    private val footerFm = Paint.FontMetrics()
+
+    private var cachedHeaderSource: String? = null
+    private var cachedHeaderWidth: Float = -1f
+    private var cachedHeaderEllipsized: CharSequence = ""
+
+    private fun ensurePaints(settings: ReaderSettings, geometry: PageGeometry) {
+        val key = PaintCacheKey(
+            fontId = settings.fontId,
+            fontWeight = settings.fontWeight,
+            fontSizeSp = settings.fontSizeSp,
+            scaledDensity = geometry.scaledDensity,
+            colorPreset = settings.colorPreset,
+        )
+        if (key == cachedPaintKey && cachedBodyPaint != null) return
+
+        val preset = settings.colorPreset
+        val bodyFontPx = settings.fontSizeSp * geometry.scaledDensity
+        val titleFontPx = bodyFontPx * 1.4f
+        val bodyTypeface = fontManager.getTypeface(settings.fontId, settings.fontWeight)
+        val titleTypeface = fontManager.getTitleTypeface(settings.fontId)
+
+        cachedBodyPaint = fontManager.createTextPaint(bodyTypeface, bodyFontPx, preset.bodyArgb).also {
+            it.getFontMetrics(bodyFm)
+        }
+        cachedTitlePaint = fontManager.createTextPaint(titleTypeface, titleFontPx, preset.bodyArgb).also {
+            it.getFontMetrics(titleFm)
+        }
+        cachedHeaderPaint = fontManager.createTextPaint(
+            bodyTypeface,
+            12.5f * geometry.scaledDensity,
+            preset.headerArgb,
+        ).also { it.getFontMetrics(headerFm) }
+        cachedFooterPaint = fontManager.createTextPaint(
+            bodyTypeface,
+            11f * geometry.scaledDensity,
+            preset.footerArgb,
+        ).also { it.getFontMetrics(footerFm) }
+
+        cachedPaintKey = key
+        cachedHeaderSource = null
+    }
+
     fun render(
         canvas: Canvas,
         data: PageRenderData,
@@ -115,46 +168,102 @@ internal class PageRenderer(
         when (val page = data.page) {
             is Page.Cover -> drawVolumeCover(canvas, page, settings, geometry)
             is Page.Content -> {
+                ensurePaints(settings, geometry)
                 // 2. 文字
-                drawContentLines(canvas, page.lines, settings, geometry)
+                drawContentLines(canvas, page.lines, 0f, geometry, clipToViewport = false)
                 // 3. 插图
-                drawContentImages(canvas, page, data.images, settings, geometry)
+                drawContentImages(canvas, page.images, data.images, 0f, settings, geometry, clipToViewport = false)
                 // 4. 页眉页脚
-                drawHeader(canvas, data.chapterTitle, settings, geometry)
-                drawFooter(canvas, data, settings, geometry, timeText, batteryRatio)
+                drawHeader(canvas, data.chapterTitle, geometry)
+                drawFooter(
+                    canvas = canvas,
+                    pageInChapter = data.pageInChapter,
+                    totalPagesInChapter = data.totalPagesInChapter,
+                    progressPercent = data.progressPercent,
+                    showPageNumber = true,
+                    settings = settings,
+                    geometry = geometry,
+                    timeText = timeText,
+                    batteryRatio = batteryRatio,
+                )
             }
         }
+    }
+
+    /**
+     * 滚动模式专用：按纵向偏移 [offsetYPx] 只绘制视口 [0, contentHeightPx] 内可见的行与插图。
+     * 调用方需先对 canvas 裁剪到 [contentTopPx, contentTopPx + contentHeightPx]。
+     */
+    fun drawScrollChapterViewport(
+        canvas: Canvas,
+        lines: List<Line>,
+        images: List<PlacedImage>,
+        imageBitmaps: Map<String, Bitmap>,
+        offsetYPx: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+    ) {
+        ensurePaints(settings, geometry)
+        drawContentLines(canvas, lines, offsetYPx, geometry, clipToViewport = true)
+        drawContentImages(canvas, images, imageBitmaps, offsetYPx, settings, geometry, clipToViewport = true)
+    }
+
+    /**
+     * 滚动模式专用：绘制固定页眉（当前视口顶部章节名）与固定页脚（左仅百分比，右时间+电量）。
+     */
+    fun drawScrollChrome(
+        canvas: Canvas,
+        chapterTitle: String,
+        progressPercent: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+        timeText: String,
+        batteryRatio: Float,
+    ) {
+        ensurePaints(settings, geometry)
+        drawHeader(canvas, chapterTitle, geometry)
+        drawFooter(
+            canvas = canvas,
+            pageInChapter = 0,
+            totalPagesInChapter = 0,
+            progressPercent = progressPercent,
+            showPageNumber = false,
+            settings = settings,
+            geometry = geometry,
+            timeText = timeText,
+            batteryRatio = batteryRatio,
+        )
     }
 
     private fun drawContentLines(
         canvas: Canvas,
         lines: List<Line>,
-        settings: ReaderSettings,
+        offsetYPx: Float,
         geometry: PageGeometry,
+        clipToViewport: Boolean,
     ) {
         if (lines.isEmpty()) return
-        val preset = settings.colorPreset
-        val bodyFontPx = settings.fontSizeSp * geometry.scaledDensity
-        val titleFontPx = bodyFontPx * 1.4f
+        val bodyPaint = cachedBodyPaint ?: return
+        val titlePaint = cachedTitlePaint ?: return
 
-        val bodyPaint = fontManager.createTextPaint(
-            typeface = fontManager.getTypeface(settings.fontId, settings.fontWeight),
-            textSizePx = bodyFontPx,
-            colorArgb = preset.bodyArgb,
-        )
-        val titlePaint = fontManager.createTextPaint(
-            typeface = fontManager.getTitleTypeface(settings.fontId),
-            textSizePx = titleFontPx,
-            colorArgb = preset.bodyArgb,
-        )
+        val startIndex = if (clipToViewport) {
+            findFirstVisibleLineIndex(lines, offsetYPx)
+        } else {
+            0
+        }
 
-        val bodyFm = bodyPaint.fontMetrics
-        val titleFm = titlePaint.fontMetrics
+        val viewportHeight = geometry.contentHeightPx
+        for (i in startIndex until lines.size) {
+            val line = lines[i]
+            val lineTopInViewport = line.top + offsetYPx
+            if (clipToViewport) {
+                if (lineTopInViewport > viewportHeight) break
+                if (lineTopInViewport + line.height < 0f) continue
+            }
 
-        for (line in lines) {
             val paint = if (line.isTitle) titlePaint else bodyPaint
             val fm = if (line.isTitle) titleFm else bodyFm
-            val baseline = geometry.contentTopPx + line.top +
+            val baseline = geometry.contentTopPx + lineTopInViewport +
                 (line.height - (fm.descent - fm.ascent)) / 2f - fm.ascent
 
             val len = line.end - line.start
@@ -182,23 +291,48 @@ internal class PageRenderer(
         }
     }
 
+    private fun findFirstVisibleLineIndex(lines: List<Line>, offsetYPx: Float): Int {
+        var lo = 0
+        var hi = lines.size - 1
+        var ans = lines.size
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val line = lines[mid]
+            if (line.top + line.height + offsetYPx >= 0f) {
+                ans = mid
+                hi = mid - 1
+            } else {
+                lo = mid + 1
+            }
+        }
+        return ans
+    }
+
     private fun drawContentImages(
         canvas: Canvas,
-        page: Page.Content,
-        images: Map<String, Bitmap>,
+        images: List<PlacedImage>,
+        bitmaps: Map<String, Bitmap>,
+        offsetYPx: Float,
         settings: ReaderSettings,
         geometry: PageGeometry,
+        clipToViewport: Boolean,
     ) {
-        if (page.images.isEmpty()) return
+        if (images.isEmpty()) return
         val preset = settings.colorPreset
         placeholderPaint.color = lerpColor(preset.backgroundArgb, preset.bodyArgb, 0.08f)
         val corner = 4f * geometry.density
+        val viewportHeight = geometry.contentHeightPx
 
-        for (img in page.images) {
+        for (i in images.indices) {
+            val img = images[i]
+            val topInViewport = img.top + offsetYPx
+            if (clipToViewport && (topInViewport > viewportHeight || topInViewport + img.height < 0f)) {
+                continue
+            }
             val left = geometry.leftMarginPx + img.left
-            val top = geometry.contentTopPx + img.top
+            val top = geometry.contentTopPx + topInViewport
             imageRect.set(left, top, left + img.width, top + img.height)
-            val bitmap = images[img.zipPath]
+            val bitmap = bitmaps[img.zipPath]
             if (bitmap != null && !bitmap.isRecycled) {
                 canvas.drawBitmap(bitmap, null, imageRect, imagePaint)
             } else {
@@ -210,53 +344,59 @@ internal class PageRenderer(
     private fun drawHeader(
         canvas: Canvas,
         chapterTitle: String,
-        settings: ReaderSettings,
         geometry: PageGeometry,
     ) {
-        val headerPaint = fontManager.createTextPaint(
-            typeface = fontManager.getTypeface(settings.fontId, settings.fontWeight),
-            textSizePx = 12.5f * geometry.scaledDensity,
-            colorArgb = settings.colorPreset.headerArgb,
-        )
-        val fm = headerPaint.fontMetrics
-        val baseline = geometry.headerTopPx - fm.ascent
-        val rawText = "‹ $chapterTitle"
-        val ellipsized = TextUtils.ellipsize(
-            rawText,
+        val headerPaint = cachedHeaderPaint ?: return
+        val baseline = geometry.headerTopPx - headerFm.ascent
+        if (cachedHeaderSource != chapterTitle || cachedHeaderWidth != geometry.contentWidthPx) {
+            cachedHeaderSource = chapterTitle
+            cachedHeaderWidth = geometry.contentWidthPx
+            cachedHeaderEllipsized = TextUtils.ellipsize(
+                "‹ $chapterTitle",
+                headerPaint,
+                geometry.contentWidthPx,
+                TextUtils.TruncateAt.END,
+            )
+        }
+        canvas.drawText(
+            cachedHeaderEllipsized,
+            0,
+            cachedHeaderEllipsized.length,
+            geometry.leftMarginPx,
+            baseline,
             headerPaint,
-            geometry.contentWidthPx,
-            TextUtils.TruncateAt.END,
         )
-        canvas.drawText(ellipsized, 0, ellipsized.length, geometry.leftMarginPx, baseline, headerPaint)
     }
 
     private fun drawFooter(
         canvas: Canvas,
-        data: PageRenderData,
+        pageInChapter: Int,
+        totalPagesInChapter: Int,
+        progressPercent: Float,
+        showPageNumber: Boolean,
         settings: ReaderSettings,
         geometry: PageGeometry,
         timeText: String,
         batteryRatio: Float,
     ) {
-        val footerPaint = fontManager.createTextPaint(
-            typeface = fontManager.getTypeface(settings.fontId, settings.fontWeight),
-            textSizePx = 11f * geometry.scaledDensity,
-            colorArgb = settings.colorPreset.footerArgb,
-        )
-        val fm = footerPaint.fontMetrics
-        val baseline = geometry.footerTopPx - fm.ascent
+        val footerPaint = cachedFooterPaint ?: return
+        val baseline = geometry.footerTopPx - footerFm.ascent
+        val percentLabel = String.format(Locale.US, "%.1f%%", progressPercent.coerceIn(0f, 100f))
 
-        // 左侧：页/总页 + 2.5em + 百分比%
-        val pageLabel = "${data.pageInChapter}/${data.totalPagesInChapter}"
-        canvas.drawText(pageLabel, geometry.leftMarginPx, baseline, footerPaint)
-        val pageLabelWidth = footerPaint.measureText(pageLabel)
-        val gap = footerPaint.textSize * 2.5f
-        val percentLabel = String.format(Locale.US, "%.1f%%", data.progressPercent.coerceIn(0f, 100f))
-        canvas.drawText(percentLabel, geometry.leftMarginPx + pageLabelWidth + gap, baseline, footerPaint)
+        // 左侧：翻页模式显示「页/总页 + 2.5em + 百分比%」；滚动模式仅显示「百分比%」
+        if (showPageNumber) {
+            val pageLabel = "$pageInChapter/$totalPagesInChapter"
+            canvas.drawText(pageLabel, geometry.leftMarginPx, baseline, footerPaint)
+            val pageLabelWidth = footerPaint.measureText(pageLabel)
+            val gap = footerPaint.textSize * 2.5f
+            canvas.drawText(percentLabel, geometry.leftMarginPx + pageLabelWidth + gap, baseline, footerPaint)
+        } else {
+            canvas.drawText(percentLabel, geometry.leftMarginPx, baseline, footerPaint)
+        }
 
         // 右侧：HH:mm + 电池图标，右边缘对齐 w - leftMargin
         val rightEdge = geometry.widthPx - geometry.leftMarginPx
-        val textVisualHeight = fm.descent - fm.ascent
+        val textVisualHeight = footerFm.descent - footerFm.ascent
         val batteryHeight = textVisualHeight * 0.72f
         val batteryWidth = batteryHeight * 1.95f
         val tipWidth = max(1.5f * geometry.density, batteryHeight * 0.14f)
@@ -396,6 +536,14 @@ internal class PageRenderer(
         val rightLineStart = centerX + brandTextWidth / 2f + lineGap
         canvas.drawLine(rightLineStart, lineY, rightLineStart + lineLength, lineY, ruleLinePaint)
     }
+
+    private data class PaintCacheKey(
+        val fontId: String,
+        val fontWeight: Int,
+        val fontSizeSp: Float,
+        val scaledDensity: Float,
+        val colorPreset: com.yuejing.reader.core.model.ReaderColorPreset,
+    )
 
     companion object {
         fun lerpColor(fromArgb: Int, toArgb: Int, t: Float): Int {
