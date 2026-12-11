@@ -11,21 +11,27 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.BatteryManager
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
+import android.widget.Magnifier
 import android.widget.OverScroller
+import com.yuejing.reader.core.model.HighlightNote
 import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.model.TapAction
 import com.yuejing.reader.core.model.tapActionAt
 import com.yuejing.reader.core.readerengine.Page
+import com.yuejing.reader.core.readerengine.caretOf
+import com.yuejing.reader.core.readerengine.hitTest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -35,6 +41,7 @@ internal data class ScrollChapterItem(
     val content: Page.Content,
     val contentHeightPx: Float,
     val images: Map<String, Bitmap>,
+    val annotations: ChapterAnnotationData = ChapterAnnotationData(),
 )
 
 internal data class ScrollJumpTarget(
@@ -51,6 +58,8 @@ internal data class ReaderScrollSnapshot(
     val bodyLineHeightPx: Float,
     val targetJump: ScrollJumpTarget?,
     val imagesVersion: Int,
+    val annotationsVersion: Int = 0,
+    val selection: ActiveSelection? = null,
 )
 
 internal class ReaderScrollView(
@@ -63,7 +72,12 @@ internal class ReaderScrollView(
     var onToggleMenu: (() -> Unit)? = null
     var onNeedPreloadPrev: ((firstLoadedChapterIndex: Int) -> Unit)? = null
     var onNeedPreloadNext: ((lastLoadedChapterIndex: Int) -> Unit)? = null
-    var onScrollSettled: ((chapterIndex: Int, anchorRawOffset: Int, progressPercent: Float, finished: Boolean) -> Unit)? = null
+    var onScrollSettled: ((chapterIndex: Int, anchorRawOffset: Int, viewportEndOffset: Int, progressPercent: Float, finished: Boolean) -> Unit)? = null
+    var onLongPressSelect: ((chapterIndex: Int, rawOffset: Int) -> Unit)? = null
+    var onSelectionDragUpdate: ((chapterIndex: Int, startOffset: Int, endOffset: Int) -> Unit)? = null
+    var onClearSelection: (() -> Unit)? = null
+    var onHighlightClick: ((HighlightNote) -> Unit)? = null
+    var onSelectionBoundsChanged: ((SelectionAnchorBounds?) -> Unit)? = null
 
     private val renderer = PageRenderer(fontManager, brandName)
     private val viewConfig = ViewConfiguration.get(context)
@@ -94,6 +108,16 @@ internal class ReaderScrollView(
     private var velocityTracker: VelocityTracker? = null
     private var smoothAnimator: ValueAnimator? = null
     private var isFlinging = false
+
+    private enum class SelectionHandle { NONE, START, END }
+    private var longPressTriggered = false
+    private var draggingHandle = SelectionHandle.NONE
+    private var magnifier: Magnifier? = null
+    private val handleHitRadiusPx = 28f * density
+    private val magnifierOffsetYPx = (48f * density).toInt()
+    private val longPressRunnable = Runnable {
+        triggerLongPressSelection()
+    }
 
     private val systemStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -187,6 +211,7 @@ internal class ReaderScrollView(
             scrollOffsetY = scrollOffsetY.coerceIn(0f, maxScrollY())
         }
 
+        notifySelectionBounds(newSnapshot)
         invalidate()
     }
 
@@ -260,6 +285,8 @@ internal class ReaderScrollView(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        removeCallbacks(longPressRunnable)
+        dismissMagnifier()
         unregisterSystemReceiver()
         stopMotion()
         velocityTracker?.recycle()
@@ -317,27 +344,47 @@ internal class ReaderScrollView(
         // 1. 背景
         canvas.drawColor(snap.settings.colorPreset.backgroundArgb)
 
-        // 2. 视口内裁剪绘制可见章节与行
+        // 2. 视口内裁剪绘制可见章节、划线、选区、临时高亮、文字、插图、角标与书签丝带
         canvas.save()
         canvas.clipRect(0f, geom.contentTopPx, geom.widthPx.toFloat(), geom.contentTopPx + geom.contentHeightPx)
         val viewportBottom = scrollOffsetY + geom.contentHeightPx
+        val selection = snap.selection
         for (i in snap.chapters.indices) {
             val ch = snap.chapters[i]
             val chTop = chapterTops[i]
             val chBottom = chTop + ch.contentHeightPx
             if (chBottom < scrollOffsetY) continue
             if (chTop > viewportBottom) break
+            val chSel = if (selection?.chapterIndex == ch.chapterIndex) selection else null
             renderer.drawScrollChapterViewport(
                 canvas = canvas,
-                lines = ch.content.lines,
-                images = ch.content.images,
+                content = ch.content,
                 imageBitmaps = ch.images,
+                annotations = ch.annotations,
+                selection = chSel,
                 offsetYPx = chTop - scrollOffsetY,
                 settings = snap.settings,
                 geometry = geom,
             )
         }
         canvas.restore()
+
+        // 在裁剪外叠加绘制选区水滴手柄（避免手柄在视口底边被裁切）
+        if (selection != null) {
+            val selIdx = snap.chapters.indexOfFirst { it.chapterIndex == selection.chapterIndex }
+            if (selIdx in snap.chapters.indices) {
+                val ch = snap.chapters[selIdx]
+                renderer.drawSelectionOverlay(
+                    canvas = canvas,
+                    content = ch.content,
+                    selection = selection,
+                    offsetYPx = chapterTops[selIdx] - scrollOffsetY,
+                    settings = snap.settings,
+                    geometry = geom,
+                    drawBackground = false,
+                )
+            }
+        }
 
         // 3. 固定页眉（视口顶部所在章节名）与固定页脚（左仅全书百分比，右时间+电量）
         val topIdx = findTopChapterListIndex(snap, chapterTops, scrollOffsetY)
@@ -359,20 +406,52 @@ internal class ReaderScrollView(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(longPressRunnable)
+                longPressTriggered = false
+                draggingHandle = SelectionHandle.NONE
                 stopMotion()
                 downX = event.x
                 downY = event.y
                 lastY = event.y
                 isDragging = false
+
+                // 选区存在时优先检测水滴手柄
+                val hitHandle = hitTestSelectionHandle(event.x, event.y)
+                if (hitHandle != SelectionHandle.NONE) {
+                    draggingHandle = hitHandle
+                    showMagnifierAt(event.x, event.y)
+                    return true
+                }
+
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+
+                if (snapshot?.selection == null) {
+                    postDelayed(longPressRunnable, LONG_PRESS_TIMEOUT_MS)
+                }
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
-                velocityTracker?.addMovement(event)
+                if (draggingHandle != SelectionHandle.NONE) {
+                    updateSelectionFromDrag(event.x, event.y)
+                    showMagnifierAt(event.x, event.y)
+                    return true
+                }
+                if (longPressTriggered) {
+                    return true
+                }
                 val dx = event.x - downX
                 val dyTotal = event.y - downY
+                if (abs(dyTotal) > touchSlop || abs(dx) > touchSlop) {
+                    removeCallbacks(longPressRunnable)
+                }
+                // 选择状态下禁止滚动
+                if (snapshot?.selection != null) {
+                    return true
+                }
+
+                velocityTracker?.addMovement(event)
                 if (!isDragging) {
                     if (abs(dyTotal) > touchSlop || abs(dx) > touchSlop) {
                         isDragging = true
@@ -389,6 +468,26 @@ internal class ReaderScrollView(
             }
 
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPressRunnable)
+                if (draggingHandle != SelectionHandle.NONE) {
+                    draggingHandle = SelectionHandle.NONE
+                    dismissMagnifier()
+                    snapshot?.let(::notifySelectionBounds)
+                    return true
+                }
+                if (longPressTriggered) {
+                    longPressTriggered = false
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    return true
+                }
+                if (snapshot?.selection != null) {
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    onClearSelection?.invoke()
+                    return true
+                }
+
                 velocityTracker?.addMovement(event)
                 velocityTracker?.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
                 val vy = velocityTracker?.yVelocity ?: 0f
@@ -421,6 +520,10 @@ internal class ReaderScrollView(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                longPressTriggered = false
+                draggingHandle = SelectionHandle.NONE
+                dismissMagnifier()
                 velocityTracker?.recycle()
                 velocityTracker = null
                 isDragging = false
@@ -434,11 +537,169 @@ internal class ReaderScrollView(
     private fun handleTap(x: Float, y: Float) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val settings = snapshot?.settings ?: return
+        val snap = snapshot ?: return
+
+        // 优先检测是否点击了已有划线
+        val hit = hitTestChapterOffset(x, y)
+        if (hit != null) {
+            val (chapterIdx, rawOffset) = hit
+            val ch = snap.chapters.firstOrNull { it.chapterIndex == chapterIdx }
+            val matched = ch?.annotations?.highlights?.firstOrNull {
+                rawOffset in it.startOffset until it.endOffset
+            }
+            if (matched != null) {
+                onHighlightClick?.invoke(matched)
+                return
+            }
+        }
+
+        val settings = snap.settings
         when (settings.tapActionAt((x / w).coerceIn(0f, 1f), (y / h).coerceIn(0f, 1f))) {
             TapAction.PREV -> animateScrollPrev()
             TapAction.NEXT -> animateScrollNext()
             TapAction.MENU -> onToggleMenu?.invoke()
+        }
+    }
+
+    private fun hitTestChapterOffset(viewX: Float, viewY: Float): Pair<Int, Int>? {
+        val snap = snapshot ?: return null
+        val geom = cachedGeometry ?: return null
+        val contentX = viewX - geom.leftMarginPx
+        val docY = (viewY - geom.contentTopPx) + scrollOffsetY
+        for (i in snap.chapters.indices) {
+            val ch = snap.chapters[i]
+            val chTop = chapterTops[i]
+            val chBottom = chTop + ch.contentHeightPx
+            if (docY in chTop..chBottom) {
+                val offset = ch.content.hitTest(contentX, docY - chTop)
+                if (offset != null) {
+                    return ch.chapterIndex to offset
+                }
+            }
+        }
+        return null
+    }
+
+    private fun triggerLongPressSelection() {
+        val hit = hitTestChapterOffset(downX, downY) ?: return
+        longPressTriggered = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onLongPressSelect?.invoke(hit.first, hit.second)
+    }
+
+    private fun hitTestSelectionHandle(x: Float, y: Float): SelectionHandle {
+        val snap = snapshot ?: return SelectionHandle.NONE
+        val sel = snap.selection ?: return SelectionHandle.NONE
+        val geom = cachedGeometry ?: return SelectionHandle.NONE
+        val idx = snap.chapters.indexOfFirst { it.chapterIndex == sel.chapterIndex }
+        if (idx !in snap.chapters.indices) return SelectionHandle.NONE
+
+        val content = snap.chapters[idx].content
+        val offsetY = chapterTops[idx] - scrollOffsetY
+        val r = 8f * density
+        val startCaret = content.caretOf(sel.startOffset)
+        val endCaret = content.caretOf(sel.endOffset)
+
+        val distStart = if (startCaret != null) {
+            val cx = geom.leftMarginPx + startCaret.x - r
+            val cy = geom.contentTopPx + offsetY + startCaret.lineBottom + r
+            hypot(x - cx, y - cy)
+        } else {
+            Float.MAX_VALUE
+        }
+        val distEnd = if (endCaret != null) {
+            val cx = geom.leftMarginPx + endCaret.x + r
+            val cy = geom.contentTopPx + offsetY + endCaret.lineBottom + r
+            hypot(x - cx, y - cy)
+        } else {
+            Float.MAX_VALUE
+        }
+
+        return when {
+            distStart <= handleHitRadiusPx && distStart <= distEnd -> SelectionHandle.START
+            distEnd <= handleHitRadiusPx -> SelectionHandle.END
+            else -> SelectionHandle.NONE
+        }
+    }
+
+    private fun updateSelectionFromDrag(x: Float, y: Float) {
+        val snap = snapshot ?: return
+        val sel = snap.selection ?: return
+        val geom = cachedGeometry ?: return
+        val idx = snap.chapters.indexOfFirst { it.chapterIndex == sel.chapterIndex }
+        if (idx !in snap.chapters.indices) return
+
+        val ch = snap.chapters[idx]
+        val contentX = (x - geom.leftMarginPx).coerceIn(0f, geom.contentWidthPx)
+        val localY = (y - geom.contentTopPx) + scrollOffsetY - chapterTops[idx]
+        val hitOffset = ch.content.hitTest(contentX, localY) ?: return
+
+        var newStart = sel.startOffset
+        var newEnd = sel.endOffset
+        if (draggingHandle == SelectionHandle.START) {
+            if (hitOffset < newEnd) {
+                newStart = hitOffset
+            } else if (hitOffset >= newEnd) {
+                newStart = newEnd
+                newEnd = hitOffset + 1
+                draggingHandle = SelectionHandle.END
+            }
+        } else if (draggingHandle == SelectionHandle.END) {
+            val candidateEnd = hitOffset + 1
+            if (candidateEnd > newStart) {
+                newEnd = candidateEnd
+            } else {
+                newEnd = newStart
+                newStart = hitOffset
+                draggingHandle = SelectionHandle.START
+            }
+        }
+        if (newStart < newEnd && (newStart != sel.startOffset || newEnd != sel.endOffset)) {
+            onSelectionDragUpdate?.invoke(sel.chapterIndex, newStart, newEnd)
+        }
+    }
+
+    private fun notifySelectionBounds(snap: ReaderScrollSnapshot) {
+        val sel = snap.selection
+        val geom = cachedGeometry
+        if (sel == null || geom == null) {
+            onSelectionBoundsChanged?.invoke(null)
+            return
+        }
+        val idx = snap.chapters.indexOfFirst { it.chapterIndex == sel.chapterIndex }
+        if (idx !in snap.chapters.indices) {
+            onSelectionBoundsChanged?.invoke(null)
+            return
+        }
+        val ch = snap.chapters[idx]
+        val bounds = renderer.computeSelectionBounds(
+            content = ch.content,
+            startOffset = sel.startOffset,
+            endOffset = sel.endOffset,
+            offsetYPx = chapterTops[idx] - scrollOffsetY,
+            geometry = geom,
+        )
+        onSelectionBoundsChanged?.invoke(bounds)
+    }
+
+    private fun showMagnifierAt(x: Float, y: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (magnifier == null) {
+            magnifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Magnifier.Builder(this)
+                    .setDefaultSourceToMagnifierOffset(0, -magnifierOffsetYPx)
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                Magnifier(this)
+            }
+        }
+        magnifier?.show(x, y)
+    }
+
+    private fun dismissMagnifier() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            magnifier?.dismiss()
         }
     }
 
@@ -536,11 +797,19 @@ internal class ReaderScrollView(
 
         val topListIdx = snap.chapters.indexOfFirst { it.chapterIndex == foundChapterIndex }
             .coerceIn(0, snap.chapters.lastIndex)
+        val topCh = snap.chapters[topListIdx]
+        val viewportBottomInCh = scrollOffsetY + geom.contentHeightPx - chapterTops[topListIdx]
+        val lastVisibleLine = topCh.content.lines.lastOrNull { it.top < viewportBottomInCh }
+        val viewportEndOffset = if (lastVisibleLine != null) {
+            lastVisibleLine.rawStart + (lastVisibleLine.end - lastVisibleLine.start)
+        } else {
+            Int.MAX_VALUE
+        }
         val progressPercent = computeProgressPercent(snap, topListIdx, scrollOffsetY)
         val finished = snap.chapters.last().chapterIndex == snap.totalChapters - 1 &&
             scrollOffsetY + geom.contentHeightPx >= totalDocHeight - 2f
 
-        onScrollSettled?.invoke(foundChapterIndex, foundRawOffset, progressPercent, finished)
+        onScrollSettled?.invoke(foundChapterIndex, foundRawOffset, viewportEndOffset, progressPercent, finished)
     }
 
     private fun findTopChapterListIndex(
@@ -625,5 +894,6 @@ internal class ReaderScrollView(
 
     private companion object {
         const val SCROLL_STEP_ANIMATION_MS = 250L
+        const val LONG_PRESS_TIMEOUT_MS = 400L
     }
 }

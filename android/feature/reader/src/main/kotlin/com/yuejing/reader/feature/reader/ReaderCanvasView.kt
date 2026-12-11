@@ -14,16 +14,22 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.os.BatteryManager
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.animation.DecelerateInterpolator
+import android.widget.Magnifier
+import com.yuejing.reader.core.model.HighlightNote
 import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.model.TapAction
 import com.yuejing.reader.core.model.tapActionAt
+import com.yuejing.reader.core.readerengine.Page
+import com.yuejing.reader.core.readerengine.caretOf
+import com.yuejing.reader.core.readerengine.hitTest
 import com.yuejing.reader.feature.reader.curl.CurlCorner
 import com.yuejing.reader.feature.reader.curl.CurlGeometry
 import com.yuejing.reader.feature.reader.curl.CurlRenderer
@@ -31,6 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.hypot
 
 internal data class ReaderPageTriple(
     val prev: PageRenderData?,
@@ -38,6 +45,8 @@ internal data class ReaderPageTriple(
     val next: PageRenderData?,
     val settings: ReaderSettings,
     val imagesVersion: Int,
+    val annotationsVersion: Int = 0,
+    val selection: ActiveSelection? = null,
 )
 
 internal class ReaderCanvasView(
@@ -50,6 +59,11 @@ internal class ReaderCanvasView(
     var onTurnNext: (() -> Unit)? = null
     var onTurnPrev: (() -> Unit)? = null
     var onToggleMenu: (() -> Unit)? = null
+    var onLongPressSelect: ((chapterIndex: Int, rawOffset: Int) -> Unit)? = null
+    var onSelectionDragUpdate: ((chapterIndex: Int, startOffset: Int, endOffset: Int) -> Unit)? = null
+    var onClearSelection: (() -> Unit)? = null
+    var onHighlightClick: ((HighlightNote) -> Unit)? = null
+    var onSelectionBoundsChanged: ((SelectionAnchorBounds?) -> Unit)? = null
 
     private val renderer = PageRenderer(fontManager, brandName)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -83,6 +97,7 @@ internal class ReaderCanvasView(
 
     // 覆盖翻页手势与动画状态
     private enum class DragDirection { NONE, NEXT, PREV }
+    private enum class SelectionHandle { NONE, START, END }
 
     private var dragDirection = DragDirection.NONE
     private var dragOffsetX = 0f
@@ -94,6 +109,16 @@ internal class ReaderCanvasView(
     private var isDragging = false
     private var velocityTracker: VelocityTracker? = null
     private var pageAnimator: ValueAnimator? = null
+
+    // 长按选字与水滴手柄状态
+    private var longPressTriggered = false
+    private var draggingHandle = SelectionHandle.NONE
+    private var magnifier: Magnifier? = null
+    private val handleHitRadiusPx = 28f * density
+    private val magnifierOffsetYPx = (48f * density).toInt()
+    private val longPressRunnable = Runnable {
+        triggerLongPressSelection()
+    }
 
     private val isCurlMode: Boolean
         get() = pageTriple?.settings?.pageTurnMode == PageTurnMode.CURL
@@ -145,6 +170,7 @@ internal class ReaderCanvasView(
         if (width > 0 && height > 0) {
             ensureBitmaps(width, height)
             rerenderAllDirtySlots()
+            notifySelectionBounds(triple)
             invalidate()
         }
     }
@@ -158,6 +184,8 @@ internal class ReaderCanvasView(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        removeCallbacks(longPressRunnable)
+        dismissMagnifier()
         unregisterSystemReceiver()
         pageAnimator?.cancel()
         pageAnimator = null
@@ -261,6 +289,22 @@ internal class ReaderCanvasView(
 
             DragDirection.NONE -> {
                 canvas.drawBitmap(curr, 0f, 0f, null)
+                // 选区与水滴手柄实时叠加绘制（拖动手柄不重绘离屏 Bitmap）
+                val selection = triple.selection
+                val currData = triple.curr
+                val currContent = currData?.page as? Page.Content
+                if (selection != null && currContent != null && currData.chapterIndex == selection.chapterIndex) {
+                    val geometry = currentGeometry(triple.settings)
+                    renderer.drawSelectionOverlay(
+                        canvas = canvas,
+                        content = currContent,
+                        selection = selection,
+                        offsetYPx = 0f,
+                        settings = triple.settings,
+                        geometry = geometry,
+                        drawBackground = true,
+                    )
+                }
             }
         }
     }
@@ -277,6 +321,10 @@ internal class ReaderCanvasView(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(longPressRunnable)
+                longPressTriggered = false
+                draggingHandle = SelectionHandle.NONE
+
                 // Finish (not cancel) a running turn so rapid taps never drop a page.
                 // end() on a finished animator replays onAnimationEnd, so guard with isRunning.
                 pageAnimator?.takeIf { it.isRunning }?.end()
@@ -286,15 +334,45 @@ internal class ReaderCanvasView(
                 downX = event.x
                 downY = event.y
                 isDragging = false
+
+                // 选区存在时优先检测是否命中水滴手柄
+                val hitHandle = hitTestSelectionHandle(event.x, event.y)
+                if (hitHandle != SelectionHandle.NONE) {
+                    draggingHandle = hitHandle
+                    showMagnifierAt(event.x, event.y)
+                    return true
+                }
+
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+
+                // 无选区时启动 400ms 长按计时器
+                if (pageTriple?.selection == null) {
+                    postDelayed(longPressRunnable, LONG_PRESS_TIMEOUT_MS)
+                }
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
-                velocityTracker?.addMovement(event)
+                if (draggingHandle != SelectionHandle.NONE) {
+                    updateSelectionFromDrag(event.x, event.y)
+                    showMagnifierAt(event.x, event.y)
+                    return true
+                }
+                if (longPressTriggered) {
+                    return true
+                }
                 val dx = event.x - downX
                 val dy = event.y - downY
+                if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                    removeCallbacks(longPressRunnable)
+                }
+                // 选择状态下（未拖手柄）禁止拖动翻页
+                if (pageTriple?.selection != null) {
+                    return true
+                }
+
+                velocityTracker?.addMovement(event)
                 if (!isDragging) {
                     if (abs(dx) > touchSlop && abs(dx) >= abs(dy)) {
                         isDragging = true
@@ -337,8 +415,9 @@ internal class ReaderCanvasView(
                     if (isCurlMode) {
                         when (dragDirection) {
                             DragDirection.NEXT -> {
+                                // The paper corner follows the finger's travel; a full turn ends at x = -w.
                                 curlTouchX = if (triple?.next != null) {
-                                    event.x.coerceIn(0f, w)
+                                    w + dragOffsetX
                                 } else {
                                     (w + dragOffsetX).coerceIn(w * 0.88f, w)
                                 }
@@ -351,7 +430,8 @@ internal class ReaderCanvasView(
 
                             DragDirection.PREV -> {
                                 // 上一页从左侧 (0) 反向卷回到右侧 (w)
-                                curlTouchX = dragOffsetX.coerceIn(0f, w)
+                                // Previous page starts fully turned (-w) and flattens at w.
+                                curlTouchX = -w + 2f * dragOffsetX.coerceIn(0f, w)
                                 curlTouchY = h / 2f
                             }
 
@@ -364,6 +444,27 @@ internal class ReaderCanvasView(
             }
 
             MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPressRunnable)
+                if (draggingHandle != SelectionHandle.NONE) {
+                    draggingHandle = SelectionHandle.NONE
+                    dismissMagnifier()
+                    pageTriple?.let(::notifySelectionBounds)
+                    return true
+                }
+                if (longPressTriggered) {
+                    longPressTriggered = false
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    return true
+                }
+                if (pageTriple?.selection != null) {
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    // 选区状态下点击空白只清除选区，不触发翻页
+                    onClearSelection?.invoke()
+                    return true
+                }
+
                 velocityTracker?.addMovement(event)
                 velocityTracker?.computeCurrentVelocity(1000)
                 val vx = velocityTracker?.xVelocity ?: 0f
@@ -380,6 +481,10 @@ internal class ReaderCanvasView(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                longPressTriggered = false
+                draggingHandle = SelectionHandle.NONE
+                dismissMagnifier()
                 velocityTracker?.recycle()
                 velocityTracker = null
                 isDragging = false
@@ -387,7 +492,7 @@ internal class ReaderCanvasView(
                     if (isCurlMode) {
                         val w = width.toFloat()
                         val h = height.toFloat()
-                        val resetX = if (dragDirection == DragDirection.PREV) 0f else w
+                        val resetX = if (dragDirection == DragDirection.PREV) -w else w
                         val resetY = targetCurlY(curlCorner, h)
                         animateCurlTo(resetX, resetY, turnAction = null)
                     } else {
@@ -417,7 +522,7 @@ internal class ReaderCanvasView(
                 curlCorner = CurlCorner.BOTTOM_RIGHT
                 curlTouchX = w * 0.96f
                 curlTouchY = h * 0.85f
-                animateCurlTo(0f, h * 0.92f) { commitTurnNext() }
+                animateCurlTo(-w, h * 0.92f) { commitTurnNext() }
             } else {
                 animateTo(-w) { commitTurnNext() }
             }
@@ -435,7 +540,7 @@ internal class ReaderCanvasView(
             dragOffsetX = 0f
             if (isCurlMode) {
                 curlCorner = CurlCorner.MIDDLE
-                curlTouchX = 0f
+                curlTouchX = -w
                 curlTouchY = h / 2f
                 animateCurlTo(w, h / 2f) { commitTurnPrev() }
             } else {
@@ -448,13 +553,157 @@ internal class ReaderCanvasView(
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        val settings = pageTriple?.settings ?: return
+        val triple = pageTriple ?: return
+
+        // 优先检测是否点击了已有划线
+        val currData = triple.curr
+        val currContent = currData?.page as? Page.Content
+        if (currContent != null && currData.highlights.isNotEmpty()) {
+            val geometry = currentGeometry(triple.settings)
+            val hitOffset = currContent.hitTest(x - geometry.leftMarginPx, y - geometry.contentTopPx)
+            if (hitOffset != null) {
+                val matched = currData.highlights.firstOrNull {
+                    hitOffset in it.startOffset until it.endOffset
+                }
+                if (matched != null) {
+                    onHighlightClick?.invoke(matched)
+                    return
+                }
+            }
+        }
+
+        val settings = triple.settings
         when (settings.tapActionAt((x / w).coerceIn(0f, 1f), (y / h).coerceIn(0f, 1f))) {
             TapAction.PREV -> animatePrev()
             TapAction.NEXT -> animateNext()
             TapAction.MENU -> onToggleMenu?.invoke()
         }
     }
+
+    private fun triggerLongPressSelection() {
+        val triple = pageTriple ?: return
+        val currData = triple.curr ?: return
+        val currContent = currData.page as? Page.Content ?: return
+        val geometry = currentGeometry(triple.settings)
+        val rawOffset = currContent.hitTest(downX - geometry.leftMarginPx, downY - geometry.contentTopPx) ?: return
+        longPressTriggered = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onLongPressSelect?.invoke(currData.chapterIndex, rawOffset)
+    }
+
+    private fun hitTestSelectionHandle(x: Float, y: Float): SelectionHandle {
+        val triple = pageTriple ?: return SelectionHandle.NONE
+        val sel = triple.selection ?: return SelectionHandle.NONE
+        val currData = triple.curr ?: return SelectionHandle.NONE
+        val currContent = currData.page as? Page.Content ?: return SelectionHandle.NONE
+        if (currData.chapterIndex != sel.chapterIndex) return SelectionHandle.NONE
+
+        val geometry = currentGeometry(triple.settings)
+        val r = 8f * density
+        val startCaret = currContent.caretOf(sel.startOffset)
+        val endCaret = currContent.caretOf(sel.endOffset)
+
+        val distStart = if (startCaret != null) {
+            val cx = geometry.leftMarginPx + startCaret.x - r
+            val cy = geometry.contentTopPx + startCaret.lineBottom + r
+            hypot(x - cx, y - cy)
+        } else {
+            Float.MAX_VALUE
+        }
+        val distEnd = if (endCaret != null) {
+            val cx = geometry.leftMarginPx + endCaret.x + r
+            val cy = geometry.contentTopPx + endCaret.lineBottom + r
+            hypot(x - cx, y - cy)
+        } else {
+            Float.MAX_VALUE
+        }
+
+        return when {
+            distStart <= handleHitRadiusPx && distStart <= distEnd -> SelectionHandle.START
+            distEnd <= handleHitRadiusPx -> SelectionHandle.END
+            else -> SelectionHandle.NONE
+        }
+    }
+
+    private fun updateSelectionFromDrag(x: Float, y: Float) {
+        val triple = pageTriple ?: return
+        val sel = triple.selection ?: return
+        val currData = triple.curr ?: return
+        val currContent = currData.page as? Page.Content ?: return
+        if (currData.chapterIndex != sel.chapterIndex) return
+
+        val geometry = currentGeometry(triple.settings)
+        val cx = (x - geometry.leftMarginPx).coerceIn(0f, geometry.contentWidthPx)
+        val cy = (y - geometry.contentTopPx).coerceIn(0f, geometry.contentHeightPx)
+        val hitOffset = currContent.hitTest(cx, cy) ?: return
+
+        var newStart = sel.startOffset
+        var newEnd = sel.endOffset
+        if (draggingHandle == SelectionHandle.START) {
+            if (hitOffset < newEnd) {
+                newStart = hitOffset
+            } else if (hitOffset >= newEnd) {
+                newStart = newEnd
+                newEnd = hitOffset + 1
+                draggingHandle = SelectionHandle.END
+            }
+        } else if (draggingHandle == SelectionHandle.END) {
+            val candidateEnd = hitOffset + 1
+            if (candidateEnd > newStart) {
+                newEnd = candidateEnd
+            } else {
+                newEnd = newStart
+                newStart = hitOffset
+                draggingHandle = SelectionHandle.START
+            }
+        }
+        if (newStart < newEnd && (newStart != sel.startOffset || newEnd != sel.endOffset)) {
+            onSelectionDragUpdate?.invoke(sel.chapterIndex, newStart, newEnd)
+        }
+    }
+
+    private fun notifySelectionBounds(triple: ReaderPageTriple) {
+        val sel = triple.selection
+        val currData = triple.curr
+        val currContent = currData?.page as? Page.Content
+        if (sel == null || currContent == null || currData.chapterIndex != sel.chapterIndex || width <= 0 || height <= 0) {
+            onSelectionBoundsChanged?.invoke(null)
+            return
+        }
+        val geometry = currentGeometry(triple.settings)
+        val bounds = renderer.computeSelectionBounds(currContent, sel.startOffset, sel.endOffset, 0f, geometry)
+        onSelectionBoundsChanged?.invoke(bounds)
+    }
+
+    private fun showMagnifierAt(x: Float, y: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (magnifier == null) {
+            magnifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Magnifier.Builder(this)
+                    .setDefaultSourceToMagnifierOffset(0, -magnifierOffsetYPx)
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                Magnifier(this)
+            }
+        }
+        magnifier?.show(x, y)
+    }
+
+    private fun dismissMagnifier() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            magnifier?.dismiss()
+        }
+    }
+
+    private fun currentGeometry(settings: ReaderSettings): PageGeometry = PageGeometry.compute(
+        widthPx = width,
+        heightPx = height,
+        cutoutTopPx = cutoutTopPx,
+        density = density,
+        scaledDensity = scaledDensity,
+        horizontalMarginDp = settings.horizontalMarginDp,
+    )
 
     private fun finishDrag(velocityX: Float) {
         val w = width.toFloat()
@@ -467,7 +716,7 @@ internal class ReaderCanvasView(
                 if (isCurlMode) {
                     val ty = targetCurlY(curlCorner, h)
                     if (canTurn) {
-                        animateCurlTo(0f, ty) { commitTurnNext() }
+                        animateCurlTo(-w, ty) { commitTurnNext() }
                     } else {
                         animateCurlTo(w, ty, turnAction = null)
                     }
@@ -487,7 +736,7 @@ internal class ReaderCanvasView(
                     if (canTurn) {
                         animateCurlTo(w, h / 2f) { commitTurnPrev() }
                     } else {
-                        animateCurlTo(0f, h / 2f, turnAction = null)
+                        animateCurlTo(-w, h / 2f, turnAction = null)
                     }
                 } else {
                     if (canTurn) {
@@ -687,6 +936,7 @@ internal class ReaderCanvasView(
             settings = triple.settings,
             geometry = geometry,
             imagesVersion = triple.imagesVersion,
+            annotationsVersion = triple.annotationsVersion,
             batteryBucket = batteryBucket,
         )
         currSlotKey = renderSlotIfDirty(
@@ -696,6 +946,7 @@ internal class ReaderCanvasView(
             settings = triple.settings,
             geometry = geometry,
             imagesVersion = triple.imagesVersion,
+            annotationsVersion = triple.annotationsVersion,
             batteryBucket = batteryBucket,
         )
         nextSlotKey = renderSlotIfDirty(
@@ -705,6 +956,7 @@ internal class ReaderCanvasView(
             settings = triple.settings,
             geometry = geometry,
             imagesVersion = triple.imagesVersion,
+            annotationsVersion = triple.annotationsVersion,
             batteryBucket = batteryBucket,
         )
     }
@@ -716,6 +968,7 @@ internal class ReaderCanvasView(
         settings: ReaderSettings,
         geometry: PageGeometry,
         imagesVersion: Int,
+        annotationsVersion: Int,
         batteryBucket: Int,
     ): SlotRenderKey? {
         if (canvas == null || data == null) return null
@@ -728,6 +981,9 @@ internal class ReaderCanvasView(
             heightPx = geometry.heightPx,
             cutoutTopPx = geometry.cutoutTopPx,
             imagesVersion = imagesVersion,
+            annotationsVersion = annotationsVersion,
+            hasBookmark = data.hasBookmark,
+            tempHighlight = data.tempHighlight,
             timeText = timeText,
             batteryBucket = batteryBucket,
         )
@@ -775,6 +1031,9 @@ internal class ReaderCanvasView(
         val heightPx: Int,
         val cutoutTopPx: Int,
         val imagesVersion: Int,
+        val annotationsVersion: Int,
+        val hasBookmark: Boolean,
+        val tempHighlight: TempSearchHighlight?,
         val timeText: String,
         val batteryBucket: Int,
     )
@@ -782,5 +1041,6 @@ internal class ReaderCanvasView(
     private companion object {
         const val ANIMATION_DURATION_MS = 250L
         const val CURL_ANIMATION_DURATION_MS = 300L
+        const val LONG_PRESS_TIMEOUT_MS = 400L
     }
 }

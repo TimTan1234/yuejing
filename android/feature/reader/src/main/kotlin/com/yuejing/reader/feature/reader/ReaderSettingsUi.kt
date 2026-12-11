@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -181,6 +182,57 @@ private object ReaderMenuIcons {
         }.build()
     }
 
+    val BookmarkFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "BookmarkFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(17f, 3f)
+                horizontalLineTo(7f)
+                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+                verticalLineTo(21f)
+                lineTo(12f, 18f)
+                lineTo(19f, 21f)
+                verticalLineTo(5f)
+                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+                close()
+            }
+        }.build()
+    }
+
+    val BookmarkBorder: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "BookmarkBorder",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(17f, 3f)
+                horizontalLineTo(7f)
+                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
+                verticalLineTo(21f)
+                lineTo(12f, 18f)
+                lineTo(19f, 21f)
+                verticalLineTo(5f)
+                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
+                close()
+                moveTo(17f, 18f)
+                lineTo(12f, 15.82f)
+                lineTo(7f, 18f)
+                verticalLineTo(5f)
+                horizontalLineTo(17f)
+                verticalLineTo(18f)
+                close()
+            }
+        }.build()
+    }
+
     val PageTurn: ImageVector by lazy {
         ImageVector.Builder(
             name = "PageTurn",
@@ -209,8 +261,11 @@ private object ReaderMenuIcons {
 @Composable
 internal fun ReaderTopMenuBar(
     bookTitle: String,
+    isBookmarked: Boolean,
     colors: ReaderPanelColors,
     onBack: () -> Unit,
+    onSearch: () -> Unit,
+    onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -238,10 +293,26 @@ internal fun ReaderTopMenuBar(
                     color = colors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 16.dp),
+                    modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = onSearch) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = stringResource(R.string.reader_action_search),
+                        tint = colors.text,
+                    )
+                }
+                IconButton(onClick = onToggleBookmark) {
+                    Icon(
+                        imageVector = if (isBookmarked) {
+                            ReaderMenuIcons.BookmarkFilled
+                        } else {
+                            ReaderMenuIcons.BookmarkBorder
+                        },
+                        contentDescription = stringResource(R.string.reader_action_bookmark),
+                        tint = if (isBookmarked) colors.accent else colors.text,
+                    )
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
         }

@@ -4,13 +4,18 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
+import com.yuejing.reader.core.model.HighlightNote
+import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.readerengine.Line
 import com.yuejing.reader.core.readerengine.Page
 import com.yuejing.reader.core.readerengine.PlacedImage
+import com.yuejing.reader.core.readerengine.caretOf
+import com.yuejing.reader.core.readerengine.selectionRects
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -71,6 +76,9 @@ internal data class PageRenderData(
     val totalPagesInChapter: Int,
     val progressPercent: Float,
     val images: Map<String, Bitmap>,
+    val highlights: List<HighlightNote> = emptyList(),
+    val hasBookmark: Boolean = false,
+    val tempHighlight: TempSearchHighlight? = null,
 )
 
 internal class PageRenderer(
@@ -100,6 +108,18 @@ internal class PageRenderer(
     private val ruleLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
     }
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val highlightRectF = RectF()
+    private val ribbonPath = Path()
+    private val handlePath = Path()
 
     // 复用 TextPaint，确保滚动模式 onDraw 中零对象分配
     private var cachedPaintKey: PaintCacheKey? = null
@@ -169,11 +189,24 @@ internal class PageRenderer(
             is Page.Cover -> drawVolumeCover(canvas, page, settings, geometry)
             is Page.Content -> {
                 ensurePaints(settings, geometry)
-                // 2. 文字
+                // 2. 划线背景
+                drawHighlightsBackground(canvas, page, data.highlights, 0f, settings, geometry)
+                // 3. 临时搜索高亮（主色 0.40）
+                data.tempHighlight?.let { temp ->
+                    drawTempHighlight(canvas, page, temp, 0f, settings, geometry)
+                }
+                // 4. 文字
                 drawContentLines(canvas, page.lines, 0f, geometry, clipToViewport = false)
-                // 3. 插图
+                // 5. 插图
                 drawContentImages(canvas, page.images, data.images, 0f, settings, geometry, clipToViewport = false)
-                // 4. 页眉页脚
+                // 6. 想法角标
+                drawNoteBadges(canvas, page, data.highlights, 0f, geometry)
+                // 7. 书签丝带（页面右上角）
+                if (data.hasBookmark) {
+                    val rightEdge = geometry.widthPx - geometry.leftMarginPx
+                    drawBookmarkRibbon(canvas, rightEdge, geometry.headerTopPx, geometry.density, accentArgb(settings))
+                }
+                // 8. 页眉页脚
                 drawHeader(canvas, data.chapterTitle, geometry)
                 drawFooter(
                     canvas = canvas,
@@ -191,21 +224,292 @@ internal class PageRenderer(
     }
 
     /**
-     * 滚动模式专用：按纵向偏移 [offsetYPx] 只绘制视口 [0, contentHeightPx] 内可见的行与插图。
+     * 滚动模式专用：按纵向偏移 [offsetYPx] 只绘制视口 [0, contentHeightPx] 内可见的行、插图、划线、选区、临时高亮与书签丝带。
      * 调用方需先对 canvas 裁剪到 [contentTopPx, contentTopPx + contentHeightPx]。
      */
     fun drawScrollChapterViewport(
         canvas: Canvas,
-        lines: List<Line>,
-        images: List<PlacedImage>,
+        content: Page.Content,
         imageBitmaps: Map<String, Bitmap>,
+        annotations: ChapterAnnotationData,
+        selection: ActiveSelection?,
         offsetYPx: Float,
         settings: ReaderSettings,
         geometry: PageGeometry,
     ) {
         ensurePaints(settings, geometry)
-        drawContentLines(canvas, lines, offsetYPx, geometry, clipToViewport = true)
-        drawContentImages(canvas, images, imageBitmaps, offsetYPx, settings, geometry, clipToViewport = true)
+        // 1. 划线背景
+        drawHighlightsBackground(canvas, content, annotations.highlights, offsetYPx, settings, geometry)
+        // 2. 选区背景
+        if (selection != null) {
+            drawSelectionBackground(canvas, content, selection.startOffset, selection.endOffset, offsetYPx, settings, geometry)
+        }
+        // 3. 临时搜索高亮
+        annotations.tempHighlight?.let { temp ->
+            drawTempHighlight(canvas, content, temp, offsetYPx, settings, geometry)
+        }
+        // 4. 文字与插图
+        drawContentLines(canvas, content.lines, offsetYPx, geometry, clipToViewport = true)
+        drawContentImages(canvas, content.images, imageBitmaps, offsetYPx, settings, geometry, clipToViewport = true)
+        // 5. 想法角标
+        drawNoteBadges(canvas, content, annotations.highlights, offsetYPx, geometry)
+        // 6. 滚动模式书签丝带（画在书签所在行右侧）
+        if (annotations.bookmarkOffsets.isNotEmpty()) {
+            val accent = accentArgb(settings)
+            val rightEdge = geometry.widthPx - 4f * geometry.density
+            val viewportH = geometry.contentHeightPx
+            for (offset in annotations.bookmarkOffsets) {
+                val caret = content.caretOf(offset) ?: continue
+                val topInViewport = caret.lineTop + offsetYPx
+                if (topInViewport + 20f * geometry.density < 0f || topInViewport > viewportH) continue
+                drawBookmarkRibbon(canvas, rightEdge, geometry.contentTopPx + topInViewport, geometry.density, accent)
+            }
+        }
+    }
+
+    /**
+     * 翻页模式叠加绘制选区与水滴手柄（实时跟手，不重绘离屏 Bitmap）。
+     */
+    fun drawSelectionOverlay(
+        canvas: Canvas,
+        content: Page.Content,
+        selection: ActiveSelection,
+        offsetYPx: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+        drawBackground: Boolean,
+    ) {
+        ensurePaints(settings, geometry)
+        if (drawBackground) {
+            drawSelectionBackground(canvas, content, selection.startOffset, selection.endOffset, offsetYPx, settings, geometry)
+        }
+        drawSelectionHandles(canvas, content, selection.startOffset, selection.endOffset, offsetYPx, settings, geometry)
+    }
+
+    fun computeSelectionBounds(
+        content: Page.Content,
+        startOffset: Int,
+        endOffset: Int,
+        offsetYPx: Float,
+        geometry: PageGeometry,
+    ): SelectionAnchorBounds? {
+        val rects = content.selectionRects(startOffset, endOffset)
+        if (rects.isEmpty()) return null
+        var minL = Float.MAX_VALUE
+        var minT = Float.MAX_VALUE
+        var maxR = -Float.MAX_VALUE
+        var maxB = -Float.MAX_VALUE
+        for (r in rects) {
+            val l = geometry.leftMarginPx + r.left
+            val t = geometry.contentTopPx + offsetYPx + r.top
+            val right = geometry.leftMarginPx + r.right
+            val b = geometry.contentTopPx + offsetYPx + r.bottom
+            if (l < minL) minL = l
+            if (t < minT) minT = t
+            if (right > maxR) maxR = right
+            if (b > maxB) maxB = b
+        }
+        return SelectionAnchorBounds(minL, minT, maxR, maxB)
+    }
+
+    private fun accentArgb(settings: ReaderSettings): Int {
+        val isDark = settings.colorPreset == ReaderColorPreset.CHARCOAL_DARK ||
+            settings.colorPreset == ReaderColorPreset.AMOLED_BLACK
+        return if (isDark) 0xFFE05248.toInt() else 0xFFD43C33.toInt()
+    }
+
+    private fun drawHighlightsBackground(
+        canvas: Canvas,
+        content: Page.Content,
+        highlights: List<HighlightNote>,
+        offsetYPx: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+    ) {
+        if (highlights.isEmpty()) return
+        val isDark = settings.colorPreset == ReaderColorPreset.CHARCOAL_DARK ||
+            settings.colorPreset == ReaderColorPreset.AMOLED_BLACK
+        val alpha = if (isDark) 0.28f else 0.35f
+        val corner = 2f * geometry.density
+        val textVisualHeight = bodyFm.descent - bodyFm.ascent
+
+        for (i in highlights.indices) {
+            val h = highlights[i]
+            val rects = content.selectionRects(h.startOffset, h.endOffset)
+            if (rects.isEmpty()) continue
+            highlightPaint.color = HighlightColors.withAlpha(HighlightColors.parseArgb(h.colorHex), alpha)
+            for (j in rects.indices) {
+                val r = rects[j]
+                val lineCenterY = geometry.contentTopPx + offsetYPx + (r.top + r.bottom) / 2f
+                val top = lineCenterY - textVisualHeight / 2f
+                val bottom = lineCenterY + textVisualHeight / 2f
+                highlightRectF.set(
+                    geometry.leftMarginPx + r.left,
+                    top,
+                    geometry.leftMarginPx + r.right,
+                    bottom,
+                )
+                canvas.drawRoundRect(highlightRectF, corner, corner, highlightPaint)
+            }
+        }
+    }
+
+    private fun drawSelectionBackground(
+        canvas: Canvas,
+        content: Page.Content,
+        startOffset: Int,
+        endOffset: Int,
+        offsetYPx: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+    ) {
+        val rects = content.selectionRects(startOffset, endOffset)
+        if (rects.isEmpty()) return
+        val corner = 2f * geometry.density
+        val textVisualHeight = bodyFm.descent - bodyFm.ascent
+        highlightPaint.color = HighlightColors.withAlpha(accentArgb(settings), 0.30f)
+        for (i in rects.indices) {
+            val r = rects[i]
+            val lineCenterY = geometry.contentTopPx + offsetYPx + (r.top + r.bottom) / 2f
+            highlightRectF.set(
+                geometry.leftMarginPx + r.left,
+                lineCenterY - textVisualHeight / 2f,
+                geometry.leftMarginPx + r.right,
+                lineCenterY + textVisualHeight / 2f,
+            )
+            canvas.drawRoundRect(highlightRectF, corner, corner, highlightPaint)
+        }
+    }
+
+    private fun drawTempHighlight(
+        canvas: Canvas,
+        content: Page.Content,
+        temp: TempSearchHighlight,
+        offsetYPx: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+    ) {
+        val rects = content.selectionRects(temp.startOffset, temp.endOffset)
+        if (rects.isEmpty()) return
+        val corner = 2f * geometry.density
+        val textVisualHeight = bodyFm.descent - bodyFm.ascent
+        highlightPaint.color = HighlightColors.withAlpha(accentArgb(settings), 0.40f)
+        for (i in rects.indices) {
+            val r = rects[i]
+            val lineCenterY = geometry.contentTopPx + offsetYPx + (r.top + r.bottom) / 2f
+            highlightRectF.set(
+                geometry.leftMarginPx + r.left,
+                lineCenterY - textVisualHeight / 2f,
+                geometry.leftMarginPx + r.right,
+                lineCenterY + textVisualHeight / 2f,
+            )
+            canvas.drawRoundRect(highlightRectF, corner, corner, highlightPaint)
+        }
+    }
+
+    private fun drawNoteBadges(
+        canvas: Canvas,
+        content: Page.Content,
+        highlights: List<HighlightNote>,
+        offsetYPx: Float,
+        geometry: PageGeometry,
+    ) {
+        if (highlights.isEmpty()) return
+        val radius = 3f * geometry.density // 直径 6dp
+        val textVisualHeight = bodyFm.descent - bodyFm.ascent
+        for (i in highlights.indices) {
+            val h = highlights[i]
+            if (h.noteContent.isNullOrBlank()) continue
+            val rects = content.selectionRects(h.startOffset, h.endOffset)
+            val lastRect = rects.lastOrNull() ?: continue
+            val lineCenterY = geometry.contentTopPx + offsetYPx + (lastRect.top + lastRect.bottom) / 2f
+            val cx = geometry.leftMarginPx + lastRect.right + radius * 0.4f
+            val cy = lineCenterY - textVisualHeight / 2f
+            highlightPaint.color = HighlightColors.parseArgb(h.colorHex)
+            canvas.drawCircle(cx, cy, radius, highlightPaint)
+        }
+    }
+
+    private fun drawBookmarkRibbon(
+        canvas: Canvas,
+        rightX: Float,
+        topY: Float,
+        density: Float,
+        colorArgb: Int,
+    ) {
+        val w = 12f * density
+        val h = 20f * density
+        val notchDepth = 5f * density
+        val leftX = rightX - w
+        val bottomY = topY + h
+        val midX = leftX + w / 2f
+
+        ribbonPath.reset()
+        ribbonPath.moveTo(leftX, topY)
+        ribbonPath.lineTo(rightX, topY)
+        ribbonPath.lineTo(rightX, bottomY)
+        ribbonPath.lineTo(midX, bottomY - notchDepth)
+        ribbonPath.lineTo(leftX, bottomY)
+        ribbonPath.close()
+
+        ribbonPaint.color = colorArgb
+        canvas.drawPath(ribbonPath, ribbonPaint)
+    }
+
+    private fun drawSelectionHandles(
+        canvas: Canvas,
+        content: Page.Content,
+        startOffset: Int,
+        endOffset: Int,
+        offsetYPx: Float,
+        settings: ReaderSettings,
+        geometry: PageGeometry,
+    ) {
+        val accent = accentArgb(settings)
+        handlePaint.color = accent
+        val r = 8f * geometry.density
+        val textVisualHeight = bodyFm.descent - bodyFm.ascent
+
+        val startCaret = content.caretOf(startOffset)
+        if (startCaret != null) {
+            val tipX = geometry.leftMarginPx + startCaret.x
+            val lineCenterY = geometry.contentTopPx + offsetYPx + (startCaret.lineTop + startCaret.lineBottom) / 2f
+            val tipY = lineCenterY + textVisualHeight / 2f
+            drawTeardropHandle(canvas, tipX, tipY, r, isLeft = true)
+        }
+
+        val endCaret = content.caretOf(endOffset)
+        if (endCaret != null) {
+            val tipX = geometry.leftMarginPx + endCaret.x
+            val lineCenterY = geometry.contentTopPx + offsetYPx + (endCaret.lineTop + endCaret.lineBottom) / 2f
+            val tipY = lineCenterY + textVisualHeight / 2f
+            drawTeardropHandle(canvas, tipX, tipY, r, isLeft = false)
+        }
+    }
+
+    private fun drawTeardropHandle(
+        canvas: Canvas,
+        tipX: Float,
+        tipY: Float,
+        radius: Float,
+        isLeft: Boolean,
+    ) {
+        val cx = if (isLeft) tipX - radius else tipX + radius
+        val cy = tipY + radius
+        canvas.drawCircle(cx, cy, radius, handlePaint)
+        handlePath.reset()
+        handlePath.moveTo(tipX, tipY)
+        if (isLeft) {
+            handlePath.lineTo(cx, tipY)
+            handlePath.lineTo(cx, cy)
+            handlePath.lineTo(tipX, cy)
+        } else {
+            handlePath.lineTo(cx, tipY)
+            handlePath.lineTo(cx, cy)
+            handlePath.lineTo(tipX, cy)
+        }
+        handlePath.close()
+        canvas.drawPath(handlePath, handlePaint)
     }
 
     /**

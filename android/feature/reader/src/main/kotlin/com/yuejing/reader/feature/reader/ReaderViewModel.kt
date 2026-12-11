@@ -9,12 +9,16 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.yuejing.reader.core.data.AnnotationRepository
+import com.yuejing.reader.core.data.BookSearchRepository
 import com.yuejing.reader.core.data.FontRepository
 import com.yuejing.reader.core.data.ReaderBook
 import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.data.ReaderRepository
 import com.yuejing.reader.core.datastore.ReaderSettingsDataSource
+import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.HighlightNote
 import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
@@ -23,10 +27,13 @@ import com.yuejing.reader.core.model.TapZoneMode
 import com.yuejing.reader.core.model.resetTypography
 import com.yuejing.reader.core.readerengine.ChapterLayout
 import com.yuejing.reader.core.readerengine.ChapterTypesetter
+import com.yuejing.reader.core.readerengine.ContentBlock
 import com.yuejing.reader.core.readerengine.Page
 import com.yuejing.reader.core.readerengine.PlacedImage
+import com.yuejing.reader.core.readerengine.SearchHit
 import com.yuejing.reader.core.readerengine.TypesetSpec
 import com.yuejing.reader.core.readerengine.VolumeCover
+import com.yuejing.reader.core.readerengine.shortPhraseRange
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -51,6 +58,7 @@ internal enum class ReaderPanel {
     SETTINGS,
     MORE_SETTINGS,
     TAP_ZONES,
+    SEARCH,
 }
 
 internal data class ReaderUiState(
@@ -68,9 +76,19 @@ internal data class ReaderUiState(
     val isCurrentFontVariable: Boolean = false,
     val viewportWidthDp: Float = 360f,
     val fontImportError: String? = null,
+    val bookmarks: List<Bookmark> = emptyList(),
+    val highlights: List<HighlightNote> = emptyList(),
+    val isCurrentPageBookmarked: Boolean = false,
+    val activeSelection: ActiveSelection? = null,
+    val editingHighlight: HighlightNote? = null,
+    val searchQuery: String = "",
+    val searchResults: List<SearchHit> = emptyList(),
+    val isSearchingBook: Boolean = false,
+    val searchLimitReached: Boolean = false,
+    val returnToSearchOnBack: Boolean = false,
 ) {
     val isAnyOverlayOpen: Boolean
-        get() = isMenuVisible || activePanel != ReaderPanel.NONE
+        get() = isMenuVisible || activePanel != ReaderPanel.NONE || editingHighlight != null
 }
 
 @HiltViewModel
@@ -79,6 +97,8 @@ internal class ReaderViewModel @Inject constructor(
     private val readerRepository: ReaderRepository,
     private val settingsDataSource: ReaderSettingsDataSource,
     private val fontRepository: FontRepository,
+    private val annotationRepository: AnnotationRepository,
+    private val bookSearchRepository: BookSearchRepository,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -97,12 +117,21 @@ internal class ReaderViewModel @Inject constructor(
     private var currentChapterIndex = 0
     private var currentPageIndex = 0
     private var anchorRawOffset: Int? = null
+    private var scrollViewportEndOffset: Int = Int.MAX_VALUE
     private var scrollProgressPercent = 0f
     private var scrollFinished = false
     private var scrollJumpToken = 0L
 
     private val chapterLayouts = LinkedHashMap<Int, ChapterLayout>()
+    private val chapterBlocks = LinkedHashMap<Int, List<ContentBlock>>()
     private val loadingChapters = ConcurrentHashMap.newKeySet<Int>()
+
+    private var bookmarksCache: List<Bookmark> = emptyList()
+    private var highlightsCache: List<HighlightNote> = emptyList()
+    private var annotationsVersion = 0
+    private var tempSearchHighlight: TempSearchHighlight? = null
+    private var tempHighlightJob: Job? = null
+    private var searchJob: Job? = null
 
     private val imageCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -120,7 +149,35 @@ internal class ReaderViewModel @Inject constructor(
     init {
         observeSettings()
         observeFonts()
+        observeAnnotations()
         openBook()
+    }
+
+    private fun observeAnnotations() {
+        viewModelScope.launch {
+            annotationRepository.observeBookmarks(bookId).collect { list ->
+                bookmarksCache = list
+                annotationsVersion++
+                _uiState.update { it.copy(bookmarks = list) }
+                emitDisplayState(jumpScrollToAnchor = false)
+            }
+        }
+        viewModelScope.launch {
+            annotationRepository.observeHighlights(bookId).collect { list ->
+                highlightsCache = list
+                annotationsVersion++
+                _uiState.update { state ->
+                    val updatedEditing = state.editingHighlight?.let { editing ->
+                        list.firstOrNull { it.id == editing.id }
+                    }
+                    state.copy(
+                        highlights = list,
+                        editingHighlight = updatedEditing,
+                    )
+                }
+                emitDisplayState(jumpScrollToAnchor = false)
+            }
+        }
     }
 
     private fun observeFonts() {
@@ -269,6 +326,14 @@ internal class ReaderViewModel @Inject constructor(
 
     fun navigateBackPanel(): Boolean {
         val state = _uiState.value
+        if (state.editingHighlight != null) {
+            _uiState.update { it.copy(editingHighlight = null) }
+            return true
+        }
+        if (state.activeSelection != null) {
+            clearSelection()
+            return true
+        }
         return when (state.activePanel) {
             ReaderPanel.TAP_ZONES -> {
                 _uiState.update { it.copy(activePanel = ReaderPanel.MORE_SETTINGS) }
@@ -278,6 +343,16 @@ internal class ReaderViewModel @Inject constructor(
                 _uiState.update { it.copy(activePanel = ReaderPanel.SETTINGS) }
                 true
             }
+            ReaderPanel.SEARCH -> {
+                _uiState.update {
+                    it.copy(
+                        activePanel = ReaderPanel.NONE,
+                        isMenuVisible = false,
+                        returnToSearchOnBack = false,
+                    )
+                }
+                true
+            }
             ReaderPanel.SETTINGS, ReaderPanel.TOC -> {
                 _uiState.update { it.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false) }
                 true
@@ -285,6 +360,14 @@ internal class ReaderViewModel @Inject constructor(
             ReaderPanel.NONE -> {
                 if (state.isMenuVisible) {
                     _uiState.update { it.copy(isMenuVisible = false) }
+                    true
+                } else if (state.returnToSearchOnBack) {
+                    _uiState.update {
+                        it.copy(
+                            activePanel = ReaderPanel.SEARCH,
+                            returnToSearchOnBack = false,
+                        )
+                    }
                     true
                 } else {
                     false
@@ -414,20 +497,342 @@ internal class ReaderViewModel @Inject constructor(
     fun onScrollSettled(
         chapterIndex: Int,
         rawOffset: Int,
+        viewportEndOffset: Int,
         progressPercent: Float,
         finished: Boolean,
     ) {
         val chapterChanged = chapterIndex != currentChapterIndex
         currentChapterIndex = chapterIndex
         anchorRawOffset = rawOffset
+        scrollViewportEndOffset = viewportEndOffset
         scrollProgressPercent = progressPercent
         scrollFinished = finished
+        updateBookmarkFlag()
         if (chapterChanged) {
             _uiState.update { it.copy(currentChapterIndex = chapterIndex) }
             pruneCacheAround(chapterIndex)
             emitScrollSnapshot(jumpToAnchor = false)
         }
         scheduleSaveProgress()
+    }
+
+    // ---- 选字、划线、想法 ----
+
+    fun startSelection(chapterIndex: Int, rawOffset: Int) {
+        val blocks = chapterBlocks[chapterIndex] ?: return
+        val range = shortPhraseRange(blocks, rawOffset) ?: return
+        val start = range.first
+        val end = range.last + 1
+        if (start >= end) return
+        val text = extractTextFromBlocks(blocks, start, end)
+        if (text.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                activeSelection = ActiveSelection(chapterIndex, start, end, text),
+                isMenuVisible = false,
+            )
+        }
+        emitDisplayState(jumpScrollToAnchor = false)
+    }
+
+    fun updateSelectionRange(chapterIndex: Int, startOffset: Int, endOffset: Int) {
+        if (startOffset >= endOffset) return
+        val blocks = chapterBlocks[chapterIndex] ?: return
+        val text = extractTextFromBlocks(blocks, startOffset, endOffset)
+        _uiState.update {
+            it.copy(
+                activeSelection = ActiveSelection(chapterIndex, startOffset, endOffset, text),
+            )
+        }
+        emitDisplayState(jumpScrollToAnchor = false)
+    }
+
+    fun clearSelection() {
+        if (_uiState.value.activeSelection == null) return
+        _uiState.update { it.copy(activeSelection = null) }
+        emitDisplayState(jumpScrollToAnchor = false)
+    }
+
+    fun createHighlightFromSelection(colorHex: String, openNoteEditor: Boolean) {
+        val sel = _uiState.value.activeSelection ?: return
+        clearSelection()
+        viewModelScope.launch {
+            val id = annotationRepository.addHighlight(
+                bookId = bookId,
+                chapterIndex = sel.chapterIndex,
+                start = sel.startOffset,
+                end = sel.endOffset,
+                selectedText = sel.selectedText,
+                colorHex = colorHex,
+                note = null,
+            )
+            if (openNoteEditor) {
+                val created = highlightsCache.firstOrNull { it.id == id }
+                    ?: HighlightNote(
+                        id = id,
+                        bookKey = readerBook?.book?.bookKey.orEmpty(),
+                        chapterIndex = sel.chapterIndex,
+                        startOffset = sel.startOffset,
+                        endOffset = sel.endOffset,
+                        globalStartOffset = null,
+                        globalEndOffset = null,
+                        chapterTitle = readerBook?.chapters?.getOrNull(sel.chapterIndex)?.title.orEmpty(),
+                        selectedText = sel.selectedText,
+                        noteContent = null,
+                        colorHex = colorHex,
+                        createdAt = System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis(),
+                        isDeleted = false,
+                    )
+                _uiState.update { it.copy(editingHighlight = created) }
+            }
+        }
+    }
+
+    fun openHighlightEditor(highlight: HighlightNote) {
+        _uiState.update {
+            it.copy(
+                editingHighlight = highlight,
+                activeSelection = null,
+                isMenuVisible = false,
+            )
+        }
+    }
+
+    fun closeHighlightEditor() {
+        _uiState.update { it.copy(editingHighlight = null) }
+    }
+
+    fun updateHighlightColor(id: String, colorHex: String) {
+        viewModelScope.launch {
+            annotationRepository.updateHighlight(id = id, colorHex = colorHex, note = null)
+        }
+    }
+
+    fun updateHighlightNote(id: String, note: String) {
+        viewModelScope.launch {
+            annotationRepository.updateHighlight(id = id, colorHex = null, note = note)
+        }
+    }
+
+    fun deleteHighlight(id: String) {
+        viewModelScope.launch {
+            annotationRepository.deleteHighlight(id)
+            _uiState.update { state ->
+                if (state.editingHighlight?.id == id) state.copy(editingHighlight = null) else state
+            }
+        }
+    }
+
+    // ---- 书签 ----
+
+    fun toggleCurrentBookmark() {
+        val book = readerBook ?: return
+        if (currentChapterIndex !in book.chapters.indices) return
+        val (pageStart, pageEnd) = currentPageOffsetRange()
+        val charOffset = anchorRawOffset ?: pageStart
+        viewModelScope.launch {
+            val excerpt = runCatching {
+                readerRepository.chapterText(bookId, currentChapterIndex, charOffset, charOffset + 40)
+            }.getOrDefault("")
+            annotationRepository.toggleBookmark(
+                bookId = bookId,
+                chapterIndex = currentChapterIndex,
+                charOffset = charOffset,
+                pageEndOffset = pageEnd,
+                excerpt = excerpt,
+            )
+        }
+    }
+
+    fun deleteBookmark(id: String) {
+        viewModelScope.launch {
+            annotationRepository.deleteBookmark(id)
+        }
+    }
+
+    // ---- 书内搜索与跳转 ----
+
+    fun openSearch(initialQuery: String? = null) {
+        clearSelection()
+        _uiState.update {
+            it.copy(
+                activePanel = ReaderPanel.SEARCH,
+                isMenuVisible = false,
+                returnToSearchOnBack = false,
+            )
+        }
+        if (!initialQuery.isNullOrBlank()) {
+            updateSearchQuery(initialQuery)
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update {
+            it.copy(
+                searchQuery = query,
+                searchLimitReached = false,
+            )
+        }
+        searchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    isSearchingBook = false,
+                    searchLimitReached = false,
+                )
+            }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            _uiState.update {
+                it.copy(
+                    searchResults = emptyList(),
+                    isSearchingBook = true,
+                    searchLimitReached = false,
+                )
+            }
+            val collected = mutableListOf<SearchHit>()
+            try {
+                bookSearchRepository.search(
+                    bookId = bookId,
+                    query = trimmed,
+                    startChapter = currentChapterIndex,
+                    limit = SEARCH_RESULT_LIMIT,
+                ).collect { batch ->
+                    if (batch.isNotEmpty()) {
+                        collected.addAll(batch)
+                        val reached = collected.size >= SEARCH_RESULT_LIMIT
+                        val snapshotList = if (reached) {
+                            collected.take(SEARCH_RESULT_LIMIT)
+                        } else {
+                            collected.toList()
+                        }
+                        _uiState.update {
+                            it.copy(
+                                searchResults = snapshotList,
+                                searchLimitReached = reached,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isSearchingBook = false) }
+            }
+        }
+    }
+
+    fun jumpToOffset(
+        chapterIndex: Int,
+        rawOffset: Int,
+        tempHighlightEnd: Int? = null,
+        fromSearch: Boolean = false,
+    ) {
+        val book = readerBook ?: return
+        if (chapterIndex !in book.chapters.indices) return
+
+        currentChapterIndex = chapterIndex
+        anchorRawOffset = rawOffset.coerceAtLeast(0)
+
+        tempHighlightJob?.cancel()
+        if (tempHighlightEnd != null && tempHighlightEnd > rawOffset) {
+            tempSearchHighlight = TempSearchHighlight(chapterIndex, rawOffset, tempHighlightEnd)
+            annotationsVersion++
+            tempHighlightJob = viewModelScope.launch {
+                delay(TEMP_HIGHLIGHT_DURATION_MS)
+                tempSearchHighlight = null
+                annotationsVersion++
+                emitDisplayState(jumpScrollToAnchor = false)
+            }
+        } else {
+            tempSearchHighlight = null
+        }
+
+        _uiState.update {
+            it.copy(
+                currentChapterIndex = chapterIndex,
+                isMenuVisible = false,
+                activePanel = ReaderPanel.NONE,
+                activeSelection = null,
+                editingHighlight = null,
+                returnToSearchOnBack = fromSearch,
+            )
+        }
+        ensureChapterAtOffsetAndPreload(chapterIndex, rawOffset.coerceAtLeast(0))
+    }
+
+    private fun ensureChapterAtOffsetAndPreload(targetChapter: Int, rawOffset: Int) {
+        val key = lastLayoutKey ?: LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings)
+        val existing = chapterLayouts[targetChapter]
+        if (existing != null) {
+            currentPageIndex = existing.pageIndexForOffset(rawOffset).coerceIn(0, existing.pages.lastIndex)
+            pruneCacheAround(targetChapter)
+            emitDisplayState(jumpScrollToAnchor = true)
+            scheduleSaveProgress()
+            viewModelScope.launch { preloadAdjacentChapters(targetChapter, key) }
+            return
+        }
+
+        layoutJob?.cancel()
+        layoutJob = viewModelScope.launch {
+            val layout = getOrLayoutChapter(targetChapter, key)
+            if (layout != null && currentChapterIndex == targetChapter) {
+                currentPageIndex = layout.pageIndexForOffset(rawOffset).coerceIn(0, layout.pages.lastIndex)
+                pruneCacheAround(targetChapter)
+                _uiState.update { it.copy(isLoading = false, errorMessage = null) }
+                emitDisplayState(jumpScrollToAnchor = true)
+                scheduleSaveProgress()
+                preloadAdjacentChapters(targetChapter, key)
+            }
+        }
+    }
+
+    private fun currentPageOffsetRange(): Pair<Int, Int> {
+        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL) {
+            val start = anchorRawOffset ?: 0
+            val end = if (scrollViewportEndOffset > start) scrollViewportEndOffset else Int.MAX_VALUE
+            return start to end
+        }
+        val layout = chapterLayouts[currentChapterIndex] ?: return 0 to Int.MAX_VALUE
+        val page = layout.pages.getOrNull(currentPageIndex) ?: return 0 to Int.MAX_VALUE
+        val nextPage = layout.pages.getOrNull(currentPageIndex + 1)
+        val start = page.rawStart
+        val end = nextPage?.rawStart?.takeIf { it > start } ?: Int.MAX_VALUE
+        return start to end
+    }
+
+    private fun updateBookmarkFlag() {
+        val (start, end) = currentPageOffsetRange()
+        val hasBookmark = bookmarksCache.any { b ->
+            b.chapterIndex == currentChapterIndex && b.charOffset in start until end
+        }
+        if (_uiState.value.isCurrentPageBookmarked != hasBookmark) {
+            _uiState.update { it.copy(isCurrentPageBookmarked = hasBookmark) }
+        }
+    }
+
+    private fun extractTextFromBlocks(blocks: List<ContentBlock>, start: Int, end: Int): String {
+        val sb = StringBuilder()
+        for (block in blocks) {
+            val text = when (block) {
+                is ContentBlock.Title -> block.text
+                is ContentBlock.Paragraph -> block.text
+                is ContentBlock.Image -> continue
+            }
+            val bStart = block.rawStart
+            val bEnd = bStart + text.length
+            if (bEnd <= start) continue
+            if (bStart >= end) break
+            val localStart = (start - bStart).coerceIn(0, text.length)
+            val localEnd = (end - bStart).coerceIn(localStart, text.length)
+            if (localStart < localEnd) {
+                sb.append(text, localStart, localEnd)
+            }
+        }
+        return sb.toString()
     }
 
     fun onScrollNeedPrevChapter(firstLoadedChapterIndex: Int) {
@@ -473,6 +878,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun turnNext() {
+        clearSelection()
         val book = readerBook ?: return
         val currLayout = chapterLayouts[currentChapterIndex] ?: return
         if (currentPageIndex + 1 < currLayout.pages.size) {
@@ -490,6 +896,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun turnPrev() {
+        clearSelection()
         val currLayout = chapterLayouts[currentChapterIndex] ?: return
         if (currentPageIndex > 0) {
             currentPageIndex--
@@ -668,6 +1075,7 @@ internal class ReaderViewModel @Inject constructor(
             }
             if (lastLayoutKey == key) {
                 chapterLayouts[chapterIndex] = layout
+                chapterBlocks[chapterIndex] = blocks
             }
             layout
         } catch (e: CancellationException) {
@@ -693,6 +1101,12 @@ internal class ReaderViewModel @Inject constructor(
         while (iter.hasNext()) {
             if (iter.next() !in keep) {
                 iter.remove()
+            }
+        }
+        val blocksIter = chapterBlocks.keys.iterator()
+        while (blocksIter.hasNext()) {
+            if (blocksIter.next() !in keep) {
+                blocksIter.remove()
             }
         }
     }
@@ -786,12 +1200,20 @@ internal class ReaderViewModel @Inject constructor(
             } else {
                 emptyMap()
             }
+            val chHighlights = highlightsCache.filter { it.chapterIndex == idx }
+            val chBookmarks = bookmarksCache.filter { it.chapterIndex == idx }.map { it.charOffset }
+            val chTemp = tempSearchHighlight?.takeIf { it.chapterIndex == idx }
             ScrollChapterItem(
                 chapterIndex = idx,
                 title = book.chapters.getOrNull(idx)?.title ?: book.book.title,
                 content = content,
                 contentHeightPx = heightPx,
                 images = pageImages,
+                annotations = ChapterAnnotationData(
+                    highlights = chHighlights,
+                    bookmarkOffsets = chBookmarks,
+                    tempHighlight = chTemp,
+                ),
             )
         }
         if (scrollChapters.isEmpty()) return
@@ -806,8 +1228,9 @@ internal class ReaderViewModel @Inject constructor(
             _uiState.value.scrollSnapshot?.targetJump
         }
 
-        _uiState.update {
-            it.copy(
+        updateBookmarkFlag()
+        _uiState.update { state ->
+            state.copy(
                 scrollSnapshot = ReaderScrollSnapshot(
                     chapters = scrollChapters,
                     totalChapters = book.chapters.size,
@@ -816,6 +1239,8 @@ internal class ReaderViewModel @Inject constructor(
                     bodyLineHeightPx = bodyLineHeightPx,
                     targetJump = jumpTarget,
                     imagesVersion = imagesVersion,
+                    annotationsVersion = annotationsVersion,
+                    selection = state.activeSelection,
                 ),
             )
         }
@@ -849,14 +1274,17 @@ internal class ReaderViewModel @Inject constructor(
         requestImagesFor(prevData)
         requestImagesFor(nextData)
 
-        _uiState.update {
-            it.copy(
+        updateBookmarkFlag()
+        _uiState.update { state ->
+            state.copy(
                 pageTriple = ReaderPageTriple(
                     prev = prevData,
                     curr = currData,
                     next = nextData,
                     settings = currentSettings,
                     imagesVersion = imagesVersion,
+                    annotationsVersion = annotationsVersion,
+                    selection = state.activeSelection,
                 ),
             )
         }
@@ -886,6 +1314,14 @@ internal class ReaderViewModel @Inject constructor(
             emptyMap()
         }
 
+        val chHighlights = highlightsCache.filter { it.chapterIndex == layout.chapterIndex }
+        val pageStart = page.rawStart
+        val pageEnd = layout.pages.getOrNull(pageIndex + 1)?.rawStart?.takeIf { it > pageStart } ?: Int.MAX_VALUE
+        val hasBookmark = page is Page.Content && bookmarksCache.any { b ->
+            b.chapterIndex == layout.chapterIndex && b.charOffset in pageStart until pageEnd
+        }
+        val chTemp = tempSearchHighlight?.takeIf { it.chapterIndex == layout.chapterIndex }
+
         return PageRenderData(
             chapterIndex = layout.chapterIndex,
             pageIndex = pageIndex,
@@ -895,6 +1331,9 @@ internal class ReaderViewModel @Inject constructor(
             totalPagesInChapter = contentPageCount,
             progressPercent = progressPercent,
             images = pageImages,
+            highlights = chHighlights,
+            hasBookmark = hasBookmark,
+            tempHighlight = chTemp,
         )
     }
 
@@ -987,5 +1426,8 @@ internal class ReaderViewModel @Inject constructor(
     private companion object {
         const val SAVE_DEBOUNCE_MS = 500L
         const val SLIDER_THROTTLE_MS = 150L
+        const val SEARCH_DEBOUNCE_MS = 300L
+        const val SEARCH_RESULT_LIMIT = 500
+        const val TEMP_HIGHLIGHT_DURATION_MS = 2000L
     }
 }
