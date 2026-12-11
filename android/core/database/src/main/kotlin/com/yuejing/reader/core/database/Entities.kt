@@ -219,4 +219,6 @@ data class OnlineBookEntity(
     val kind: String?,
     val lastChapter: String?,
     val tocUpdatedAt: Long,
+    @ColumnInfo(defaultValue = "0")
+    val newChapterCount: Int = 0,
 )

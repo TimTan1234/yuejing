@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,15 +39,19 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -88,7 +93,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.data.ReaderFont
+import com.yuejing.reader.core.model.CacheProgress
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.OnlineSearchHit
+import com.yuejing.reader.core.model.OnlineSearchState
 import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
@@ -267,7 +275,15 @@ internal fun ReaderTopMenuBar(
     onSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
+    isOnlineBook: Boolean = false,
+    cacheProgress: CacheProgress? = null,
+    onOpenChangeSource: () -> Unit = {},
+    onCacheNext50: () -> Unit = {},
+    onCacheAll: () -> Unit = {},
+    onCancelCaching: () -> Unit = {},
 ) {
+    var overflowExpanded by remember { mutableStateOf(false) }
+
     Surface(
         color = colors.background,
         modifier = modifier.fillMaxWidth(),
@@ -313,8 +329,253 @@ internal fun ReaderTopMenuBar(
                         tint = if (isBookmarked) colors.accent else colors.text,
                     )
                 }
+                if (isOnlineBook) {
+                    Box {
+                        IconButton(onClick = { overflowExpanded = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.reader_menu_more),
+                                tint = colors.text,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = overflowExpanded,
+                            onDismissRequest = { overflowExpanded = false },
+                            containerColor = colors.surfaceElevated,
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.reader_menu_change_source),
+                                        color = colors.text,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onOpenChangeSource()
+                                },
+                            )
+                            val running = cacheProgress?.running == true
+                            if (running && cacheProgress != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.reader_menu_caching_cancel,
+                                                cacheProgress.done,
+                                                cacheProgress.total,
+                                            ),
+                                            color = colors.accent,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onCancelCaching()
+                                    },
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.reader_menu_cache_next_50),
+                                            color = colors.text,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onCacheNext50()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.reader_menu_cache_all),
+                                            color = colors.text,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onCacheAll()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ChangeSourceBottomSheet(
+    searchState: OnlineSearchState,
+    currentSourceId: String?,
+    isChanging: Boolean,
+    errorMessage: String?,
+    colors: ReaderPanelColors,
+    onDismiss: () -> Unit,
+    onSelectHit: (OnlineSearchHit) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val hits = searchState.groups.firstOrNull()?.hits.orEmpty()
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.background,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.reader_change_source_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.text,
+            )
+
+            if (!searchState.finished) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (searchState.totalSources > 0) {
+                        val progress = (searchState.doneSources.toFloat() / searchState.totalSources)
+                            .coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            color = colors.accent,
+                            trackColor = colors.divider,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = colors.accent,
+                            trackColor = colors.divider,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.reader_change_source_progress,
+                            searchState.doneSources,
+                            searchState.totalSources,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.secondaryText,
+                    )
+                }
+            }
+
+            if (isChanging) {
+                LinearProgressIndicator(
+                    color = colors.accent,
+                    trackColor = colors.divider,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage.ifBlank { stringResource(R.string.reader_change_source_failed) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
+
+            when {
+                hits.isEmpty() && !searchState.finished -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reader_change_source_searching),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.secondaryText,
+                        )
+                    }
+                }
+
+                hits.isEmpty() && searchState.finished -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reader_change_source_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.secondaryText,
+                        )
+                    }
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        hits.forEach { hit ->
+                            val isCurrent = hit.sourceId == currentSourceId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isCurrent && !isChanging) {
+                                        onSelectHit(hit)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = hit.sourceName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (isCurrent) colors.secondaryText else colors.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!hit.lastChapter.isNullOrBlank()) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.reader_change_source_latest,
+                                                hit.lastChapter.orEmpty(),
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.secondaryText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (isCurrent) {
+                                    Text(
+                                        text = stringResource(R.string.reader_change_source_current),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.accent,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
+                        }
+                    }
+                }
+            }
         }
     }
 }

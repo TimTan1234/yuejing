@@ -35,6 +35,7 @@ class BookshelfRepository @Inject constructor(
     private val chapterDao: ChapterDao,
     private val shelfGroupDao: ShelfGroupDao,
     private val readingProgressDao: ReadingProgressDao,
+    private val onlineBookRepository: OnlineBookRepository,
 ) {
     fun observeBooks(): Flow<List<Book>> =
         bookDao.observeBookshelf().map { list -> list.map { it.asModel() } }
@@ -47,8 +48,9 @@ class BookshelfRepository @Inject constructor(
         shelfGroupDao.observeActive(),
         bookFileDao.observeAll(),
         readingProgressDao.observeAll(),
-        onlineBookDao.observeAll(),
-    ) { books, groups, files, progresses, onlineBooks ->
+        onlineBookDao.observeAll().combine(onlineBookRepository.cacheProgress) { online, caching -> online to caching },
+    ) { books, groups, files, progresses, (onlineBooks, caching) ->
+        val onlineById = onlineBooks.associateBy { it.bookId }
         val coverByBook = files.associate { it.bookId to it.coverPath } +
             onlineBooks.associate { it.bookId to it.coverPath }
         val progressByKey = progresses.associateBy { it.bookKey }
@@ -58,6 +60,8 @@ class BookshelfRepository @Inject constructor(
                 coverPath = coverByBook[entity.id],
                 progressPercent = progressByKey[entity.bookKey]?.progressPercent,
                 lastChapterTitle = progressByKey[entity.bookKey]?.chapterTitle,
+                newChapterCount = onlineById[entity.id]?.newChapterCount ?: 0,
+                cacheProgress = caching[entity.id]?.takeIf { it.running },
             )
         }
         val byGroup = books.filter { it.groupId != null }.groupBy { it.groupId }

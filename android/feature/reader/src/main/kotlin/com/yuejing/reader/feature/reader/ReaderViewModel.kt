@@ -13,18 +13,22 @@ import androidx.navigation.toRoute
 import com.yuejing.reader.core.data.AnnotationRepository
 import com.yuejing.reader.core.data.BookSearchRepository
 import com.yuejing.reader.core.data.FontRepository
+import com.yuejing.reader.core.data.OnlineBookRepository
 import com.yuejing.reader.core.data.ReaderBook
 import com.yuejing.reader.core.data.ReaderFont
 import com.yuejing.reader.core.data.ReaderRepository
 import com.yuejing.reader.core.data.ReadingStatsRepository
 import com.yuejing.reader.core.datastore.ReaderSettingsDataSource
-import com.yuejing.reader.core.model.SourceType
 import com.yuejing.reader.core.model.Bookmark
+import com.yuejing.reader.core.model.CacheProgress
 import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.HighlightNote
+import com.yuejing.reader.core.model.OnlineSearchHit
+import com.yuejing.reader.core.model.OnlineSearchState
 import com.yuejing.reader.core.model.PageTurnMode
 import com.yuejing.reader.core.model.ReaderColorPreset
 import com.yuejing.reader.core.model.ReaderSettings
+import com.yuejing.reader.core.model.SourceType
 import com.yuejing.reader.core.model.TapAction
 import com.yuejing.reader.core.model.TapZoneMode
 import com.yuejing.reader.core.model.resetTypography
@@ -43,6 +47,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,9 +97,28 @@ internal data class ReaderUiState(
     val searchLimitReached: Boolean = false,
     val searchCachedChaptersOnly: Boolean = false,
     val returnToSearchOnBack: Boolean = false,
+    val isOnlineBook: Boolean = false,
+    val cacheProgress: CacheProgress? = null,
+    val changeSourceSheetOpen: Boolean = false,
+    val changeSourceSearchState: OnlineSearchState = OnlineSearchState(
+        keyword = "",
+        groups = emptyList(),
+        doneSources = 0,
+        totalSources = 0,
+        failedSources = 0,
+        finished = true,
+    ),
+    val currentSourceId: String? = null,
+    val isChangingSource: Boolean = false,
+    val changeSourceError: String? = null,
 ) {
     val isAnyOverlayOpen: Boolean
-        get() = isMenuVisible || activePanel != ReaderPanel.NONE || editingHighlight != null
+        get() = isMenuVisible || activePanel != ReaderPanel.NONE || editingHighlight != null || changeSourceSheetOpen
+}
+
+internal sealed interface CacheToastEvent {
+    data object AlreadyRunning : CacheToastEvent
+    data class Finished(val progress: CacheProgress) : CacheToastEvent
 }
 
 @HiltViewModel
@@ -105,6 +130,7 @@ internal class ReaderViewModel @Inject constructor(
     private val annotationRepository: AnnotationRepository,
     private val bookSearchRepository: BookSearchRepository,
     private val readingStatsRepository: ReadingStatsRepository,
+    private val onlineBookRepository: OnlineBookRepository,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -158,16 +184,133 @@ internal class ReaderViewModel @Inject constructor(
 
     private var layoutJob: Job? = null
     private var saveProgressJob: Job? = null
+    private var findSourcesJob: Job? = null
     private var throttledSettingsJob: Job? = null
     private var pendingSettingsTransform: ((ReaderSettings) -> ReaderSettings)? = null
     private var lastSettingsWriteTimeMs = 0L
     private var lastLayoutKey: LayoutConfigKey? = null
+    private val _cacheToastEvents = Channel<CacheToastEvent>(Channel.BUFFERED)
+    val cacheToastEvents = _cacheToastEvents.receiveAsFlow()
 
     init {
         observeSettings()
         observeFonts()
         observeAnnotations()
+        observeCacheProgress()
         openBook()
+    }
+
+    private fun observeCacheProgress() {
+        viewModelScope.launch {
+            var wasRunning = false
+            onlineBookRepository.cacheProgress.collect { map ->
+                val progress = map[bookId]
+                _uiState.update { it.copy(cacheProgress = progress) }
+                val running = progress?.running == true
+                if (wasRunning && progress != null && !running) {
+                    _cacheToastEvents.send(CacheToastEvent.Finished(progress))
+                }
+                wasRunning = running
+            }
+        }
+    }
+
+    fun openChangeSource() {
+        findSourcesJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isMenuVisible = false,
+                changeSourceSheetOpen = true,
+                isChangingSource = false,
+                changeSourceError = null,
+                changeSourceSearchState = OnlineSearchState(
+                    keyword = it.bookTitle,
+                    groups = emptyList(),
+                    doneSources = 0,
+                    totalSources = 0,
+                    failedSources = 0,
+                    finished = false,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val currentId = runCatching { onlineBookRepository.currentSourceId(bookId) }.getOrNull()
+            _uiState.update { it.copy(currentSourceId = currentId) }
+        }
+        findSourcesJob = viewModelScope.launch {
+            onlineBookRepository.findSources(bookId).collect { state ->
+                _uiState.update { it.copy(changeSourceSearchState = state) }
+            }
+        }
+    }
+
+    fun dismissChangeSource() {
+        if (_uiState.value.isChangingSource) return
+        findSourcesJob?.cancel()
+        findSourcesJob = null
+        _uiState.update {
+            it.copy(
+                changeSourceSheetOpen = false,
+                changeSourceError = null,
+            )
+        }
+    }
+
+    fun selectChangeSource(hit: OnlineSearchHit) {
+        val state = _uiState.value
+        if (state.isChangingSource || hit.sourceId == state.currentSourceId) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isChangingSource = true, changeSourceError = null) }
+            try {
+                onlineBookRepository.changeSource(bookId, hit)
+                findSourcesJob?.cancel()
+                findSourcesJob = null
+                layoutJob?.cancel()
+                chapterLayouts.clear()
+                chapterBlocks.clear()
+                loadingChapters.clear()
+                readerBook = null
+                _uiState.update {
+                    it.copy(
+                        changeSourceSheetOpen = false,
+                        isChangingSource = false,
+                        changeSourceError = null,
+                        pageTriple = null,
+                        scrollSnapshot = null,
+                        isLoading = true,
+                    )
+                }
+                openBook()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isChangingSource = false,
+                        changeSourceError = e.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun cacheNext50Chapters() {
+        startBatchCaching(count = 50)
+    }
+
+    fun cacheAllChapters() {
+        startBatchCaching(count = null)
+    }
+
+    fun cancelCaching() {
+        onlineBookRepository.cancelCaching(bookId)
+    }
+
+    private fun startBatchCaching(count: Int?) {
+        val started = onlineBookRepository.startCaching(bookId, currentChapterIndex, count)
+        if (!started) {
+            _cacheToastEvents.trySend(CacheToastEvent.AlreadyRunning)
+        }
     }
 
     private fun observeAnnotations() {
@@ -288,6 +431,7 @@ internal class ReaderViewModel @Inject constructor(
                         bookTitle = loaded.book.title,
                         chapters = loaded.chapters,
                         currentChapterIndex = currentChapterIndex,
+                        isOnlineBook = loaded.book.sourceType == SourceType.BOOK_SOURCE,
                     )
                 }
                 if (viewportWidthPx > 0 && viewportHeightPx > 0) {

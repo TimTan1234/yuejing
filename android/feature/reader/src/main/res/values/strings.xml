@@ -113,4 +113,22 @@
     <string name="reader_search_searching">正在搜索…</string>
     <string name="reader_search_count">已找到 %1$d 条</string>
     <string name="reader_search_cached_only">仅搜索已缓存的章节</string>
+
+    <!-- 在线书：换源与批量缓存 -->
+    <string name="reader_menu_more">更多</string>
+    <string name="reader_menu_change_source">换源</string>
+    <string name="reader_menu_cache_next_50">缓存后面 50 章</string>
+    <string name="reader_menu_cache_all">缓存全部</string>
+    <string name="reader_menu_caching_cancel">缓存中 %1$d/%2$d（点此取消）</string>
+    <string name="reader_cache_already_running">正在缓存</string>
+    <string name="reader_cache_interrupted">缓存中断：%1$s</string>
+    <string name="reader_cache_finished">已缓存 %1$d 章</string>
+    <string name="reader_cache_finished_with_failed">已缓存 %1$d 章，%2$d 章失败</string>
+    <string name="reader_change_source_title">换源</string>
+    <string name="reader_change_source_progress">已搜索 %1$d/%2$d 个书源</string>
+    <string name="reader_change_source_searching">正在搜索书源…</string>
+    <string name="reader_change_source_empty">未找到可用书源</string>
+    <string name="reader_change_source_current">当前</string>
+    <string name="reader_change_source_latest">最新：%1$s</string>
+    <string name="reader_change_source_failed">换源失败</string>
 </resources>

@@ -11,6 +11,10 @@ sealed interface ShelfItem {
         val progressPercent: Float?,
         /** Chapter title saved with the reading progress; null when the book was never opened. */
         val lastChapterTitle: String? = null,
+        /** Chapters found by the last update check and not yet opened; online books only. */
+        val newChapterCount: Int = 0,
+        /** Non-null only while a batch cache job is running. */
+        val cacheProgress: CacheProgress? = null,
     ) : ShelfItem
 
     data class GroupItem(

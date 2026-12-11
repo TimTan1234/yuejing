@@ -51,6 +51,7 @@ class ReaderRepository @Inject constructor(
                 readingProgressDao.getByBookKey(entity.bookKey)?.asModel(),
             )
         }
+        if (book.sourceType == SourceType.BOOK_SOURCE) onlineBookRepository.clearNewChapters(bookId)
         return ReaderBook(book, chapters, if (book.sourceType == SourceType.BOOK_SOURCE) progress?.alignedTo(chapters) else progress)
     }
 

@@ -10,11 +10,13 @@ import com.yuejing.reader.core.database.ChapterEntity
 import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.OnlineBookEntity
 import com.yuejing.reader.core.database.YueJingDatabase
+import com.yuejing.reader.core.model.CacheProgress
 import com.yuejing.reader.core.model.OnlineSearchGroup
 import com.yuejing.reader.core.model.OnlineSearchHit
 import com.yuejing.reader.core.model.OnlineSearchState
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.model.UpdateSummary
 import com.yuejing.reader.core.source.BookDetail
 import com.yuejing.reader.core.source.BookSource
 import com.yuejing.reader.core.source.BookSourceJson
@@ -24,10 +26,24 @@ import com.yuejing.reader.core.source.TocChapter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
@@ -52,6 +68,10 @@ import javax.inject.Singleton
 
 private const val SEARCH_PARALLELISM = 16
 private const val SEARCH_TIMEOUT_MS = 15_000L
+private const val UPDATE_PARALLELISM = 4
+private const val BOOK_TIMEOUT_MS = 30_000L
+private const val UPDATE_INTERVAL_MS = 30 * 60_000L
+private const val MAX_CONSECUTIVE_FAILURES = 3
 
 /** Identity of an online book; independent of the book source. */
 fun onlineBookKey(name: String, author: String): String {
@@ -132,6 +152,7 @@ class OnlineBookRepository internal constructor(
     private val client: OkHttpClient,
     private val inTransaction: suspend (suspend () -> Unit) -> Unit,
     private val scope: CoroutineScope,
+    private val cacheGapMs: Long = 300,
 ) {
     @Inject
     constructor(
@@ -156,6 +177,14 @@ class OnlineBookRepository internal constructor(
     private val engine = SourceEngine(client)
     private val shelfLock = Mutex()
     private val chapterLocks = ConcurrentHashMap<String, Mutex>()
+    private val cacheJobs = ConcurrentHashMap<String, Job>()
+    private val progress = MutableStateFlow<Map<String, CacheProgress>>(emptyMap())
+    private val updateLock = Mutex()
+    private var updating: Deferred<UpdateSummary>? = null
+    private var lastCheckAt = 0L
+
+    /** Entry stays after a job finishes (running=false) until the next start for that book. */
+    val cacheProgress: StateFlow<Map<String, CacheProgress>> = progress
 
     fun search(keyword: String): Flow<OnlineSearchState> = channelFlow {
         val wanted = keyword.trim()
@@ -336,6 +365,212 @@ class OnlineBookRepository internal constructor(
                     break
                 }
             }
+        }
+    }
+
+    /** Search results narrowed to this book: zero or one group. */
+    fun findSources(bookId: String): Flow<OnlineSearchState> = flow {
+        val book = bookDao.getById(bookId)
+        if (book == null) {
+            emit(OnlineSearchState("", emptyList(), 0, 0, 0, true))
+        } else {
+            emitAll(search(book.title).map { state -> state.copy(groups = state.groups.filter { it.bookKey == book.bookKey }) })
+        }
+    }
+
+    suspend fun currentSourceId(bookId: String): String? = onlineBookDao.getByBookId(bookId)?.sourceId
+
+    /** Replaces the chapter list with the one from [hit]'s source and drops cached text. Throws [SourceException] with a Chinese message; on failure nothing changes. */
+    suspend fun changeSource(bookId: String, hit: OnlineSearchHit) {
+        val book = bookDao.getById(bookId) ?: throw SourceException("书籍不存在")
+        val online = onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在")
+        if (onlineBookKey(hit.name, cleanAuthor(hit.author)) != book.bookKey) throw SourceException("书名或作者不一致")
+        cacheJobs[bookId]?.cancelAndJoin()
+        val source = loadSource(hit.sourceId)
+        val (detail, toc) = fetchToc(source, hit.bookUrl)
+        val now = System.currentTimeMillis()
+        shelfLock.withLock {
+            inTransaction {
+                val chapters = buildOnlineChapters(bookId, toc) { false }
+                chapterDao.deleteByBookId(bookId)
+                chapterDao.insertAll(chapters)
+                onlineBookDao.upsert(
+                    online.copy(
+                        sourceId = hit.sourceId,
+                        sourceUrl = source.bookSourceUrl,
+                        bookUrl = detail.bookUrl,
+                        tocUrl = detail.tocUrl,
+                        lastChapter = detail.lastChapter ?: hit.lastChapter ?: chapters.last().title,
+                        tocUpdatedAt = now,
+                        newChapterCount = 0,
+                    ),
+                )
+                bookDao.update(book.copy(totalChapters = chapters.size, updatedAt = now))
+            }
+            deleteCaches(bookId) { true }
+        }
+    }
+
+    /** Caches [count] chapters (all when null) from [fromIndex], skipping cached ones. Returns false when this book already has a job. */
+    fun startCaching(bookId: String, fromIndex: Int, count: Int?): Boolean {
+        val job = scope.launch(start = CoroutineStart.LAZY) { runCaching(bookId, fromIndex, count) }
+        if (cacheJobs.putIfAbsent(bookId, job) != null) {
+            job.cancel()
+            return false
+        }
+        setProgress(bookId, CacheProgress(0, 0, 0, true, null))
+        job.invokeOnCompletion {
+            // Progress is finalised before the job is released so a new start cannot be overwritten.
+            progress.update { m -> m[bookId]?.let { m + (bookId to it.copy(running = false)) } ?: m }
+            cacheJobs.remove(bookId, job)
+        }
+        job.start()
+        return true
+    }
+
+    fun cancelCaching(bookId: String) {
+        cacheJobs[bookId]?.cancel()
+    }
+
+    private suspend fun runCaching(bookId: String, fromIndex: Int, count: Int?) {
+        val end = count?.let { fromIndex.toLong() + it } ?: Long.MAX_VALUE
+        val todo = chapterDao.getByBookId(bookId)
+            .filter { it.chapterIndex >= fromIndex && it.chapterIndex < end && !cacheFile(bookId, it.chapterIndex).exists() }
+            .map { it.chapterIndex }
+        var done = 0
+        var failed = 0
+        var streak = 0
+        var error: String? = null
+        setProgress(bookId, CacheProgress(0, todo.size, 0, true, null))
+        for ((n, index) in todo.withIndex()) {
+            try {
+                detached(null) { chapterText(bookId, index) }
+                done++
+                streak = 0
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed++
+                streak++
+                error = e.message
+                if (streak >= MAX_CONSECUTIVE_FAILURES) {
+                    setProgress(bookId, CacheProgress(done, todo.size, failed, true, error ?: "未知错误"))
+                    return
+                }
+            }
+            setProgress(bookId, CacheProgress(done, todo.size, failed, true, null))
+            if (n < todo.lastIndex) delay(cacheGapMs)
+        }
+    }
+
+    private fun setProgress(bookId: String, value: CacheProgress) = progress.update { it + (bookId to value) }
+
+    /** Checks every shelf online book for new chapters. force=false skips when the last check was under 30 minutes ago. Concurrent calls share one run. */
+    suspend fun checkUpdates(force: Boolean): UpdateSummary {
+        val run = updateLock.withLock {
+            updating?.takeIf { it.isActive } ?: run {
+                val now = System.currentTimeMillis()
+                if (!force && lastCheckAt != 0L && now - lastCheckAt < UPDATE_INTERVAL_MS) return UpdateSummary(0, 0, 0)
+                lastCheckAt = now
+                scope.async { runUpdates() }.also { updating = it }
+            }
+        }
+        return run.await()
+    }
+
+    private suspend fun runUpdates(): UpdateSummary {
+        val rows = onlineBookDao.observeAll().first().filter { bookDao.getById(it.bookId)?.isDeleted == false }
+        val gate = Semaphore(UPDATE_PARALLELISM)
+        // null = failed, otherwise the number of chapters added.
+        val results = coroutineScope {
+            rows.map { row ->
+                async {
+                    gate.withPermit {
+                        try {
+                            updateBook(row)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        return UpdateSummary(rows.size, results.count { (it ?: 0) > 0 }, results.count { it == null })
+    }
+
+    private suspend fun updateBook(row: OnlineBookEntity): Int {
+        val source = loadSource(row.sourceId)
+        val (detail, toc) = fetchToc(source, row.bookUrl)
+        return shelfLock.withLock {
+            var added = 0
+            var obsolete: ((Int) -> Boolean)? = null
+            inTransaction {
+                val book = bookDao.getById(row.bookId)?.takeIf { !it.isDeleted } ?: return@inTransaction
+                val current = onlineBookDao.getByBookId(row.bookId) ?: return@inTransaction
+                if (current.sourceId != row.sourceId) return@inTransaction // source was changed meanwhile
+                val old = chapterDao.getByBookId(row.bookId)
+                val fresh = buildOnlineChapters(row.bookId, toc) { false }
+                val now = System.currentTimeMillis()
+                val prefixKept = fresh.size >= old.size && old.indices.all { old[it].title == fresh[it].title }
+                val lastChapter = detail.lastChapter ?: fresh.last().title
+                if (prefixKept && fresh.size == old.size) return@inTransaction
+                if (prefixKept) {
+                    added = fresh.size - old.size
+                    chapterDao.insertAll(fresh.drop(old.size))
+                    onlineBookDao.upsert(
+                        current.copy(newChapterCount = current.newChapterCount + added, lastChapter = lastChapter, tocUpdatedAt = now),
+                    )
+                } else {
+                    val keep = old.filter { it.isCached || cacheFile(row.bookId, it.chapterIndex).exists() }
+                        .mapNotNullTo(HashSet()) { o -> o.chapterIndex.takeIf { fresh.getOrNull(it)?.title == o.title } }
+                    chapterDao.deleteByBookId(row.bookId)
+                    chapterDao.insertAll(fresh.map { it.copy(isCached = it.chapterIndex in keep) })
+                    onlineBookDao.upsert(current.copy(lastChapter = lastChapter, tocUpdatedAt = now))
+                    obsolete = { it !in keep }
+                }
+                bookDao.update(book.copy(totalChapters = fresh.size))
+            }
+            obsolete?.let { deleteCaches(row.bookId, it) }
+            added
+        }
+    }
+
+    suspend fun clearNewChapters(bookId: String) {
+        shelfLock.withLock {
+            val row = onlineBookDao.getByBookId(bookId) ?: return
+            if (row.newChapterCount != 0) onlineBookDao.upsert(row.copy(newChapterCount = 0))
+        }
+    }
+
+    private suspend fun fetchToc(source: BookSource, bookUrl: String): Pair<BookDetail, List<TocChapter>> {
+        val result = try {
+            detached(BOOK_TIMEOUT_MS) { blocking { engine.bookDetail(source, bookUrl).let { it to engine.toc(source, it) } } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SourceException) {
+            throw e
+        } catch (e: Exception) {
+            throw SourceException("网络连接失败", e)
+        } ?: throw SourceException("书源响应超时")
+        if (result.second.none { !it.isVolume }) throw SourceException("目录为空")
+        return result
+    }
+
+    /** Runs [block] detached with an optional timeout (null result = timed out). A blocked OkHttp read ignores interrupts, so waiting for it in place could hang. */
+    private suspend fun <T> detached(timeoutMs: Long?, block: suspend () -> T): T? {
+        val call = scope.async { block() }
+        try {
+            return if (timeoutMs == null) call.await() else withTimeoutOrNull(timeoutMs) { call.await() }
+        } finally {
+            call.cancel()
+        }
+    }
+
+    private fun deleteCaches(bookId: String, matches: (Int) -> Boolean) {
+        onlineDir(bookId).listFiles().orEmpty().forEach { f ->
+            if (f.name.endsWith(".txt") && f.name.removeSuffix(".txt").toIntOrNull()?.let(matches) == true) f.delete()
         }
     }
 

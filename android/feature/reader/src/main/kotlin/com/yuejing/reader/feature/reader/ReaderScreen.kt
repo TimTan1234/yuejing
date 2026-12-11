@@ -88,6 +88,28 @@ fun ReaderScreen(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.cacheToastEvents.collect { event ->
+            val message = when (event) {
+                CacheToastEvent.AlreadyRunning -> context.getString(R.string.reader_cache_already_running)
+                is CacheToastEvent.Finished -> {
+                    val p = event.progress
+                    val err = p.error
+                    when {
+                        !err.isNullOrBlank() -> context.getString(R.string.reader_cache_interrupted, err)
+                        p.failed > 0 -> context.getString(
+                            R.string.reader_cache_finished_with_failed,
+                            p.done,
+                            p.failed,
+                        )
+                        else -> context.getString(R.string.reader_cache_finished, p.done)
+                    }
+                }
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onReaderResumed()
     }
@@ -312,6 +334,12 @@ fun ReaderScreen(
                 onBack = onBack,
                 onSearch = { viewModel.openSearch() },
                 onToggleBookmark = viewModel::toggleCurrentBookmark,
+                isOnlineBook = uiState.isOnlineBook,
+                cacheProgress = uiState.cacheProgress,
+                onOpenChangeSource = viewModel::openChangeSource,
+                onCacheNext50 = viewModel::cacheNext50Chapters,
+                onCacheAll = viewModel::cacheAllChapters,
+                onCancelCaching = viewModel::cancelCaching,
             )
         }
 
@@ -448,6 +476,19 @@ fun ReaderScreen(
                 viewModel.jumpToOffset(h.chapterIndex, h.startOffset)
             },
             onDeleteHighlight = viewModel::deleteHighlight,
+        )
+    }
+
+    // 底部卡片：换源
+    if (uiState.changeSourceSheetOpen) {
+        ChangeSourceBottomSheet(
+            searchState = uiState.changeSourceSearchState,
+            currentSourceId = uiState.currentSourceId,
+            isChanging = uiState.isChangingSource,
+            errorMessage = uiState.changeSourceError,
+            colors = panelColors,
+            onDismiss = viewModel::dismissChangeSource,
+            onSelectHit = viewModel::selectChangeSource,
         )
     }
 

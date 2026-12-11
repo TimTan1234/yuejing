@@ -32,3 +32,8 @@ data class OnlineSearchState(
     val failedSources: Int,
     val finished: Boolean,
 )
+
+/** [total] counts chapters to fetch; [done] successes; [error] is set only when the job stopped after repeated failures. */
+data class CacheProgress(val done: Int, val total: Int, val failed: Int, val running: Boolean, val error: String?)
+
+data class UpdateSummary(val checked: Int, val updatedBooks: Int, val failed: Int)

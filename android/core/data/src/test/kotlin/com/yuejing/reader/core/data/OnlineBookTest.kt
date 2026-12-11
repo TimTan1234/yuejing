@@ -269,7 +269,7 @@ internal class FakeOnlineBookDao : OnlineBookDao {
     val rows = mutableMapOf<String, OnlineBookEntity>()
     override suspend fun upsert(entity: OnlineBookEntity) { rows[entity.bookId] = entity }
     override suspend fun getByBookId(bookId: String) = rows[bookId]
-    override fun observeAll(): Flow<List<OnlineBookEntity>> = TODO()
+    override fun observeAll(): Flow<List<OnlineBookEntity>> = MutableStateFlow(rows.values.toList())
     override suspend fun setCoverPath(bookId: String, coverPath: String?) {
         rows[bookId]?.let { rows[bookId] = it.copy(coverPath = coverPath) }
     }
