@@ -32,8 +32,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -597,8 +595,9 @@ private fun BookshelfBrandHeader(
         Box(
             modifier = Modifier.matchParentSize().background(
                 Brush.verticalGradient(
-                    0f to ink.copy(alpha = 0.16f),
-                    0.55f to ink.copy(alpha = 0.30f),
+                    0f to ink,
+                    0.18f to ink.copy(alpha = 0.1f),
+                    0.55f to ink.copy(alpha = 0.12f),
                     1f to ink,
                 ),
             ),
@@ -715,13 +714,13 @@ private fun RecentReadingSection(
 
     Surface(
         color = tokens.shelfRecentCardBackground,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            .padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 9.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BookCover(
@@ -767,20 +766,24 @@ private fun RecentReadingSection(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onContinueReading,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = tokens.shelfRecentButtonContainer,
-                    contentColor = tokens.shelfRecentButtonContent,
-                ),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+            Box(
+                Modifier.clip(CircleShape).clickable(onClick = onContinueReading)
+                    .heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.bookshelf_continue_reading),
-                    style = MaterialTheme.typography.labelLarge,
+                    text = stringResource(
+                        if (bookItem.book.readStatus == ReadStatus.FINISHED) R.string.bookshelf_open
+                        else R.string.bookshelf_continue_reading,
+                    ),
+                    color = tokens.shelfRecentButtonContent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    softWrap = false,
+                    modifier = Modifier.background(
+                        Brush.verticalGradient(listOf(Color(0xFFF64F54), tokens.shelfRecentButtonContainer)),
+                        CircleShape,
+                    ).padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }
@@ -805,13 +808,13 @@ private fun BookshelfActionBar(
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
+                    .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -822,14 +825,6 @@ private fun BookshelfActionBar(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(20.dp)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(1.5.dp))
-                            .background(MaterialTheme.colorScheme.primary),
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))

@@ -2,10 +2,10 @@ package com.yuejing.reader.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +24,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -39,8 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,15 +52,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -86,21 +88,15 @@ private enum class DiscoveryChannel(@StringRes val labelRes: Int) {
 
 private enum class QuickAction(
     @StringRes val labelRes: Int,
-    @StringRes val badgeRes: Int,
 ) {
-    CATEGORY(R.string.discovery_action_category, R.string.discovery_badge_category),
-    YUEPIAO(R.string.discovery_action_yuepiao, R.string.discovery_badge_yuepiao),
-    HOTSALES(R.string.discovery_action_hotsales, R.string.discovery_badge_hotsales),
-    NEWBOOK(R.string.discovery_action_newbook, R.string.discovery_badge_newbook),
+    CATEGORY(R.string.discovery_action_category),
+    YUEPIAO(R.string.discovery_action_yuepiao),
+    HOTSALES(R.string.discovery_action_hotsales),
+    NEWBOOK(R.string.discovery_action_newbook),
 }
 
 private data class BannerEntry(
     val board: BookBoard,
-    val book: RankedBook,
-)
-
-private data class RankedEntry(
-    val boardName: String,
     val book: RankedBook,
 )
 
@@ -129,15 +125,6 @@ internal fun DiscoveryScreen(
     }
 
     val all = remember(boards) { boards.flatMap { it.books }.distinctBy { it.id } }
-    val boardNameByBookId = remember(boards) {
-        buildMap {
-            boards.forEach { board ->
-                board.books.forEach { book ->
-                    putIfAbsent(book.id, board.name)
-                }
-            }
-        }
-    }
     val sections = remember(boards, channel) {
         boards.filter {
             when (channel) {
@@ -202,26 +189,28 @@ internal fun DiscoveryScreen(
     val placeholderTitle = all.getOrNull(if (all.isEmpty()) 0 else tickerIndex % all.size)?.title
     val focused = boards.find { it.slug == expanded }
     val filtering = query.isNotBlank() || category.isNotEmpty()
-    val rows: List<RankedEntry> = remember(filtering, all, category, query, focused, channel, boardNameByBookId) {
+    val rows: List<RankedBook> = remember(filtering, all, category, query, focused, channel) {
         if (filtering) {
             val trimmed = query.trim()
             all.filter {
                 (category.isEmpty() || it.category == category) &&
                     (it.title.contains(trimmed, true) || it.author.contains(trimmed, true))
-            }.map { book ->
-                RankedEntry(boardName = boardNameByBookId[book.id].orEmpty(), book = book)
             }
         } else {
             focused?.books.orEmpty().filter {
                 channel != DiscoveryChannel.FINISHED || it.status in FINISHED_BOOK_STATUSES
-            }.map { book ->
-                RankedEntry(boardName = focused?.name.orEmpty(), book = book)
             }
         }
     }
 
-    val list = rememberLazyListState()
-    LaunchedEffect(channel, query, category, expanded) { list.scrollToItem(0) }
+    val featuredList = rememberLazyListState()
+    val resultsList = rememberLazyListState()
+    var previousChannel by rememberSaveable { mutableStateOf(channel) }
+    LaunchedEffect(channel) {
+        if (channel != previousChannel) featuredList.scrollToItem(0)
+        previousChannel = channel
+    }
+    LaunchedEffect(query, category, expanded) { resultsList.scrollToItem(0) }
     BackHandler(enabled = filtering || focused != null) {
         query = ""
         category = ""
@@ -242,49 +231,43 @@ internal fun DiscoveryScreen(
                 .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            BasicTextField(
                 value = query,
                 onValueChange = { query = it; expanded = "" },
                 modifier = Modifier.weight(1f),
-                placeholder = {
-                    val hint = if (placeholderTitle != null) {
-                        stringResource(R.string.discovery_search_book_hint, placeholderTitle)
-                    } else {
-                        stringResource(R.string.discovery_search_placeholder)
-                    }
-                    Text(
-                        text = hint,
-                        fontSize = 14.sp,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                    )
-                },
                 singleLine = true,
-                shape = CircleShape,
+                textStyle = TextStyle(color = colors.onSurface, fontSize = 14.sp),
+                cursorBrush = Brush.linearGradient(listOf(colors.primary, colors.primary)),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        val trimmed = query.trim()
-                        if (trimmed.isNotEmpty()) {
-                            keyboardController?.hide()
-                            onSearchSources(trimmed)
+                keyboardActions = KeyboardActions(onSearch = {
+                    val trimmed = query.trim()
+                    if (trimmed.isNotEmpty()) {
+                        keyboardController?.hide()
+                        onSearchSources(trimmed)
+                    }
+                }),
+                decorationBox = { innerTextField ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                            .background(tokens.cardSurface, CircleShape)
+                            .padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null,
+                            tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (query.isEmpty()) {
+                                val hint = if (placeholderTitle != null) {
+                                    stringResource(R.string.discovery_search_book_hint, placeholderTitle)
+                                } else stringResource(R.string.discovery_search_placeholder)
+                                Text(hint, fontSize = 14.sp, color = colors.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            innerTextField()
                         }
-                    },
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedBorderColor = colors.primary,
-                    unfocusedContainerColor = tokens.cardSurface,
-                    focusedContainerColor = tokens.cardSurface,
-                ),
+                    }
+                },
             )
             Spacer(Modifier.width(6.dp))
             Row(
@@ -313,20 +296,20 @@ internal fun DiscoveryScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp),
         ) {
             DiscoveryChannel.entries.forEach { tab ->
                 val active = !filtering && focused == null && channel == tab
                 Column(
                     Modifier
+                        .weight(1f)
                         .clickable {
                             channel = tab
                             category = ""
                             query = ""
                             expanded = ""
                         }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
@@ -346,9 +329,9 @@ internal fun DiscoveryScreen(
         }
 
         LazyColumn(
-            state = list,
+            state = if (filtering || focused != null) resultsList else featuredList,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 8.dp),
         ) {
             if (loaded == null) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -386,17 +369,15 @@ internal fun DiscoveryScreen(
                         )
                     }
                 }
-                items(rows, key = { it.book.id }) { entry ->
+                items(rows, key = { it.id }) { book ->
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
                         color = tokens.cardSurface,
                     ) {
                         DiscoveryBookRow(
-                            book = entry.book,
-                            boardName = entry.boardName,
+                            book = book,
                             metaSeparator = metaSeparator,
                             showRankNumber = focused != null && !filtering,
-                            onClick = { openDetail(entry.book) },
+                            onClick = { openDetail(book) },
                         )
                     }
                 }
@@ -417,16 +398,14 @@ internal fun DiscoveryScreen(
                             if (action == QuickAction.CATEGORY) {
                                 pickCategory = true
                             } else {
-                                if (channel == DiscoveryChannel.FINISHED) {
-                                    channel = DiscoveryChannel.MALE
-                                }
-                                val prefix = if (channel == DiscoveryChannel.FEMALE) "female-" else ""
-                                expanded = when (action) {
-                                    QuickAction.YUEPIAO -> prefix + "yuepiao"
-                                    QuickAction.HOTSALES -> prefix + "hotsales"
-                                    QuickAction.NEWBOOK -> if (prefix.isEmpty()) "pubnewbook" else "female-newsign"
+                                val keyword = when (action) {
+                                    QuickAction.YUEPIAO -> "yuepiao"
+                                    QuickAction.HOTSALES -> "hotsales"
+                                    QuickAction.NEWBOOK -> if (channel == DiscoveryChannel.FEMALE) "newsign" else "pubnewbook"
                                     QuickAction.CATEGORY -> ""
                                 }
+                                expanded = (sections.firstOrNull { it.slug.contains(keyword) }
+                                    ?: boards.firstOrNull { it.slug.contains(keyword) })?.slug.orEmpty()
                             }
                         },
                         onOneLinerClick = ::openDetail,
@@ -445,7 +424,7 @@ internal fun DiscoveryScreen(
                 items(sections, key = { it.slug }) { board ->
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = tokens.cardSurface,
                     ) {
                         Column(
@@ -484,9 +463,9 @@ internal fun DiscoveryScreen(
                             board.books.take(3).forEach { book ->
                                 DiscoveryBookRow(
                                     book = book,
-                                    boardName = board.name,
                                     metaSeparator = metaSeparator,
                                     showRankNumber = false,
+                                    showRankTag = true,
                                     onClick = { openDetail(book) },
                                 )
                             }
@@ -567,7 +546,7 @@ private fun DiscoveryBannerPager(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp)),
+            .clip(RoundedCornerShape(12.dp)),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -580,15 +559,11 @@ private fun DiscoveryBannerPager(
                     .background(tokens.discoveryHeroBackground)
                     .clickable { onBookClick(entry.book) },
             ) {
-                AsyncImage(
-                    model = coverModel(entry.book),
+                Image(
+                    painter = painterResource(R.drawable.discovery_landscape),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    alignment = Alignment.Center,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .scale(1.18f)
-                        .blur(18.dp),
+                    modifier = Modifier.matchParentSize(),
                 )
                 Box(
                     modifier = Modifier
@@ -596,8 +571,8 @@ private fun DiscoveryBannerPager(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    tokens.detailHeaderScrimBottom,
-                                    tokens.detailHeaderScrimTop,
+                                    Color(0xB3071927),
+                                    Color.Transparent,
                                 ),
                             ),
                         ),
@@ -605,7 +580,7 @@ private fun DiscoveryBannerPager(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
@@ -627,15 +602,15 @@ private fun DiscoveryBannerPager(
                         Text(
                             text = entry.book.title,
                             fontFamily = FontFamily.Serif,
-                            fontSize = 22.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 28.sp,
+                            lineHeight = 24.sp,
                             color = tokens.discoveryHeroOnBackground,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    DiscoveryCover(entry.book, Modifier.width(68.dp))
+                    DiscoveryCover(entry.book, Modifier.width(49.dp))
                 }
             }
         }
@@ -672,7 +647,7 @@ private fun QuickActionAndTickerCard(
     val tokens = YueJingThemeTokens.extendedColors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = tokens.cardSurface,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -693,22 +668,11 @@ private fun QuickActionAndTickerCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onAction(action) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .background(tint, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = stringResource(action.badgeRes),
-                                color = tokens.discoveryOnBadge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                        QuickActionArt(action, tint)
                         Text(
                             text = stringResource(action.labelRes),
                             fontSize = 12.sp,
@@ -764,6 +728,54 @@ private fun QuickActionAndTickerCard(
     }
 }
 
+// All artwork shares a 40-unit viewport. Cache paths across ticker updates.
+@Composable
+private fun QuickActionArt(action: QuickAction, tint: Color) {
+    val silhouette = remember(action) {
+        val path = when (action) {
+            QuickAction.CATEGORY -> "M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 " +
+                "M25 5h6q4 0 4 4v6q0 4 -4 4h-6q-4 0 -4 -4v-6q0 -4 4 -4 " +
+                "M9 21h6q4 0 4 4v6q0 4 -4 4h-6q-4 0 -4 -4v-6q0 -4 4 -4 " +
+                "M25 21h6q4 0 4 4v6q0 4 -4 4h-6q-4 0 -4 -4v-6q0 -4 4 -4"
+            QuickAction.YUEPIAO -> "M5 10L29 5Q33 4 34 8L36 14Q30 19 37 22L38 26Q39 30 35 31L10 36Q6 37 5 33L4 28Q10 23 3 20L2 15Q1 11 5 10Z"
+            QuickAction.HOTSALES -> "M4 13Q3 11 6 12L13 17L19 6Q20 4 21 6L27 17L34 12Q37 11 36 14L33 30Q32 34 28 34H12Q8 34 7 30Z"
+            QuickAction.NEWBOOK -> "M11 5H30Q34 5 34 9V32Q34 35 31 35H11Q6 35 6 30V10Q6 5 11 5Z"
+        }
+        PathParser().parsePathString(path).toPath()
+    }
+    val highlight = when (action) {
+        QuickAction.CATEGORY -> Color(0xFFFFB18F)
+        QuickAction.YUEPIAO -> Color(0xFFC2ABFF)
+        QuickAction.HOTSALES -> Color(0xFFFFE780)
+        QuickAction.NEWBOOK -> Color(0xFF8AE7E3)
+    }
+    val ink = Color.White.copy(alpha = 0.92f)
+    Canvas(Modifier.size(38.dp)) {
+        scale(size.width / 40f, pivot = Offset.Zero) {
+            drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = .26f), Color.Transparent),
+                Offset(20f, 30f), 19f), 19f, Offset(20f, 30f))
+            drawPath(silhouette, Brush.linearGradient(listOf(highlight, tint), Offset(9f, 6f), Offset(25f, 35f)))
+            when (action) {
+                QuickAction.CATEGORY -> drawCircle(ink.copy(alpha = .45f), 2f, Offset(10f, 10f))
+                QuickAction.YUEPIAO -> {
+                    drawArc(ink, 40f, 180f, false, Offset(12f, 12f),
+                        androidx.compose.ui.geometry.Size(16f, 16f))
+                    drawCircle(ink, 1.8f, Offset(23f, 16f))
+                }
+                QuickAction.HOTSALES -> {
+                    drawCircle(ink, 3f, Offset(20f, 21f))
+                    drawLine(ink, Offset(13f, 29f), Offset(27f, 29f), 2f, StrokeCap.Round)
+                }
+                QuickAction.NEWBOOK -> {
+                    drawLine(ink.copy(alpha = .4f), Offset(11f, 6f), Offset(11f, 33f), 1.5f)
+                    drawLine(ink, Offset(25f, 5f), Offset(25f, 17f), 7f)
+                    drawLine(ink, Offset(11f, 31f), Offset(32f, 31f), 3f, StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EveryoneWatchingCard(
     books: List<RankedBook>,
@@ -775,7 +787,7 @@ private fun EveryoneWatchingCard(
     val tokens = YueJingThemeTokens.extendedColors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = tokens.cardSurface,
     ) {
         Column(
@@ -850,18 +862,17 @@ private fun EveryoneWatchingCard(
 @Composable
 private fun DiscoveryBookRow(
     book: RankedBook,
-    boardName: String,
     metaSeparator: String,
     showRankNumber: Boolean,
+    showRankTag: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val tokens = YueJingThemeTokens.extendedColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showRankNumber) {
@@ -885,7 +896,7 @@ private fun DiscoveryBookRow(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = book.intro,
+                text = remember(book.intro) { cleanIntro(book.intro) },
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -908,42 +919,25 @@ private fun DiscoveryBookRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (boardName.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = Color.Transparent,
-                        border = BorderStroke(0.75.dp, colors.primary),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.discovery_board_rank_tag, boardName, book.rank),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.primary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-                if (book.category.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = tokens.tagChipBackground,
-                    ) {
-                        Text(
-                            text = book.category,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.tagChipText,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                        )
-                    }
+                if (showRankTag && book.rank in 1..3) {
+                    Text(
+                        text = "No. ${book.rank}",
+                        color = colors.onSurface,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.background(Color(0x38DAA23F), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
                 }
             }
         }
     }
 }
 
+private val longEllipsis = Regex("[.…。]{3,}")
+internal fun cleanIntro(intro: String): String = intro.trim().replace(longEllipsis, "……")
+
 private fun firstSentence(intro: String): String {
-    val trimmed = intro.trim()
+    val trimmed = cleanIntro(intro)
     val endIdx = trimmed.indexOfFirst { it == '。' || it == '！' || it == '？' || it == '\n' }
     return if (endIdx >= 0) trimmed.substring(0, endIdx + 1) else trimmed
 }

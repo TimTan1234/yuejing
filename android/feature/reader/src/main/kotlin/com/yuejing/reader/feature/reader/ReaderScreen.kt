@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -73,7 +74,10 @@ fun ReaderScreen(
     var scrollViewRef by remember { mutableStateOf<ReaderScrollView?>(null) }
     var selectionBounds by remember { mutableStateOf<SelectionAnchorBounds?>(null) }
 
-    ImmersiveSystemBarsEffect(showSystemBars = uiState.isAnyOverlayOpen)
+    ImmersiveSystemBarsEffect(
+        showSystemBars = uiState.isAnyOverlayOpen,
+        lightBackground = Color(uiState.settings.colorPreset.backgroundArgb).luminance() > 0.5f,
+    )
 
     // 菜单与面板全部关闭后，把焦点归还给阅读页以接收音量键
     LaunchedEffect(uiState.isAnyOverlayOpen) {
@@ -506,14 +510,16 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun ImmersiveSystemBarsEffect(showSystemBars: Boolean) {
+private fun ImmersiveSystemBarsEffect(showSystemBars: Boolean, lightBackground: Boolean) {
     val view = LocalView.current
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
 
-    LaunchedEffect(activity, view, showSystemBars) {
+    LaunchedEffect(activity, view, showSystemBars, lightBackground) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
+        controller.isAppearanceLightStatusBars = lightBackground
+        controller.isAppearanceLightNavigationBars = lightBackground
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (showSystemBars) {

@@ -1,10 +1,8 @@
 package com.yuejing.reader.feature.library
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +57,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -108,6 +107,8 @@ fun BookDetailScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(tokens.detailHeaderBackdrop)
+            .statusBarsPadding()
             .background(tokens.pageBackground),
     ) {
         when {
@@ -188,21 +189,10 @@ fun BookDetailScreen(
                         )
                     }
 
-                    item(key = "tags") {
-                        DetailTagRow(
-                            shelfDetail = shelfDetail,
-                            rankedDetail = rankedDetail,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-
                     if (!intro.isNullOrBlank()) {
                         item(key = "intro") {
                             DetailIntroCard(
-                                intro = intro,
+                                intro = cleanIntro(intro),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
@@ -282,8 +272,8 @@ private fun DetailHeader(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            tokens.detailHeaderScrimTop,
-                            tokens.detailHeaderScrimBottom,
+                            Color(0xDB1C1A20),
+                            Color(0xD92A252B),
                         ),
                     ),
                 ),
@@ -304,7 +294,7 @@ private fun DetailHeader(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.library_back),
-                        tint = tokens.detailHeaderOnSurface,
+                        tint = Color.White,
                     )
                 }
             }
@@ -329,22 +319,24 @@ private fun DetailHeader(
                         fontSize = 22.sp,
                         lineHeight = 28.sp,
                         fontWeight = FontWeight.Bold,
-                        color = tokens.detailHeaderOnSurface,
+                        color = Color.White,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = author.ifBlank { stringResource(R.string.online_detail_author_unknown) },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.detailHeaderSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (author.isNotBlank() && author != "未知") {
+                        Text(
+                            text = author,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (subtitleMeta.isNotBlank()) {
                         Text(
                             text = subtitleMeta,
                             style = MaterialTheme.typography.bodySmall,
-                            color = tokens.detailHeaderSecondary,
+                            color = Color.White.copy(alpha = 0.78f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -388,10 +380,6 @@ private fun DetailStatsBar(
             listOf(
                 stringResource(R.string.discovery_board_rank_tag, ranked.boardName, ranked.book.rank) to
                     stringResource(R.string.book_detail_board_rank_label),
-                ranked.book.category.ifBlank { "—" } to
-                    stringResource(R.string.book_detail_category_label),
-                ranked.book.status.ifBlank { "—" } to
-                    stringResource(R.string.book_detail_status_label),
             )
         }
     }
@@ -405,7 +393,7 @@ private fun DetailStatsBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(12.dp),
             color = tokens.cardSurface,
         ) {
             Row(
@@ -414,19 +402,16 @@ private fun DetailStatsBar(
                     .padding(vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatColumn(cols[0].first, cols[0].second, Modifier.weight(1f))
-                VerticalDivider(
-                    modifier = Modifier.height(28.dp),
-                    thickness = 0.5.dp,
-                    color = tokens.divider,
-                )
-                StatColumn(cols[1].first, cols[1].second, Modifier.weight(1f))
-                VerticalDivider(
-                    modifier = Modifier.height(28.dp),
-                    thickness = 0.5.dp,
-                    color = tokens.divider,
-                )
-                StatColumn(cols[2].first, cols[2].second, Modifier.weight(1f))
+                cols.forEachIndexed { index, (value, label) ->
+                    if (index > 0) {
+                        VerticalDivider(
+                            modifier = Modifier.height(28.dp),
+                            thickness = 0.5.dp,
+                            color = tokens.divider,
+                        )
+                    }
+                    StatColumn(value, label, Modifier.weight(1f))
+                }
             }
         }
     }
@@ -462,69 +447,6 @@ private fun StatColumn(
 }
 
 @Composable
-private fun DetailTagRow(
-    shelfDetail: ShelfBookDetail?,
-    rankedDetail: RankedBookDetail?,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    val tokens = YueJingThemeTokens.extendedColors
-
-    val accentTag: String? = when {
-        rankedDetail != null -> stringResource(
-            R.string.discovery_board_rank_tag,
-            rankedDetail.boardName,
-            rankedDetail.book.rank,
-        )
-        shelfDetail?.book?.sourceType == SourceType.BOOK_SOURCE -> shelfDetail.sourceName
-        shelfDetail != null -> sourceFormatLabel(shelfDetail.book.sourceType)
-        else -> null
-    }
-    val secondaryTags = buildList {
-        val category = shelfDetail?.kind ?: rankedDetail?.book?.category
-        if (!category.isNullOrBlank()) add(category)
-        val status = rankedDetail?.book?.status
-        if (!status.isNullOrBlank()) add(status)
-    }
-
-    if (accentTag == null && secondaryTags.isEmpty()) return
-
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (!accentTag.isNullOrBlank()) {
-            Surface(
-                shape = CircleShape,
-                color = colors.primary.copy(alpha = 0.12f),
-                border = BorderStroke(0.8.dp, colors.primary),
-            ) {
-                Text(
-                    text = accentTag,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.primary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
-        secondaryTags.forEach { tag ->
-            Surface(
-                shape = CircleShape,
-                color = tokens.tagChipBackground,
-            ) {
-                Text(
-                    text = tag,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = tokens.tagChipText,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun DetailIntroCard(
     intro: String,
     modifier: Modifier = Modifier,
@@ -536,7 +458,7 @@ private fun DetailIntroCard(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = tokens.cardSurface,
     ) {
         Column(
@@ -597,9 +519,9 @@ private fun DetailTocCard(
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = tokens.cardSurface,
     ) {
         Row(
@@ -700,6 +622,31 @@ private fun DetailBottomBar(
                     val ranked = uiState.rankedDetail
                     val matchedGroup = uiState.matchedGroup
                     when {
+                        matchedGroup == null && !uiState.searchFinished -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.book_detail_searching_sources,
+                                        uiState.doneSources,
+                                        uiState.totalSources,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                                if (uiState.totalSources > 0) {
+                                    LinearProgressIndicator(
+                                        progress = { (uiState.doneSources.toFloat() / uiState.totalSources).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+
                         matchedGroup != null -> {
                             OutlinedButton(
                                 onClick = onAddToShelf,
@@ -737,25 +684,6 @@ private fun DetailBottomBar(
                                     Spacer(modifier = Modifier.width(6.dp))
                                 }
                                 Text(stringResource(R.string.book_detail_read_now))
-                            }
-                        }
-
-                        !uiState.searchFinished -> {
-                            Button(
-                                onClick = {},
-                                enabled = false,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.book_detail_searching_sources,
-                                        uiState.doneSources,
-                                        uiState.totalSources,
-                                    ),
-                                )
                             }
                         }
 
@@ -973,14 +901,9 @@ private fun buildDetailSubtitleMeta(
     val sep = stringResource(R.string.discovery_meta_separator)
     if (shelfDetail != null) {
         return if (shelfDetail.book.sourceType == SourceType.BOOK_SOURCE) {
-            listOfNotNull(
-                shelfDetail.kind,
-                shelfDetail.sourceName,
-            ).joinToString(sep)
+            shelfDetail.kind.orEmpty()
         } else {
-            val fmt = sourceFormatLabel(shelfDetail.book.sourceType)
-            val size = shelfDetail.fileSize?.let(::formatFileSize)
-            listOfNotNull(fmt, size).joinToString(sep)
+            shelfDetail.fileSize?.let(::formatFileSize).orEmpty()
         }
     }
     if (rankedDetail != null) {

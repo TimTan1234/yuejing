@@ -1,6 +1,14 @@
 package com.yuejing.reader.feature.settings
 
 import android.widget.Toast
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import com.yuejing.reader.core.designsystem.theme.AppAppearance
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,14 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +49,8 @@ import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 
 @Composable
 fun MineScreen(
+    appearance: AppAppearance,
+    onAppearance: (AppAppearance) -> Unit,
     onOpenNote: (bookId: String, chapterIndex: Int, charOffset: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -71,6 +77,8 @@ fun MineScreen(
     Box(modifier = modifier.fillMaxSize()) {
         when (uiState.currentPage) {
             MinePage.Home -> MineHomeContent(
+                appearance = appearance,
+                onAppearance = onAppearance,
                 todayEpochDay = uiState.todayEpochDay,
                 overview = uiState.overview,
                 onNavigate = viewModel::navigateTo,
@@ -116,9 +124,10 @@ fun MineScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MineHomeContent(
+    appearance: AppAppearance,
+    onAppearance: (AppAppearance) -> Unit,
     todayEpochDay: Long,
     overview: ReadingOverview,
     onNavigate: (MinePage) -> Unit,
@@ -128,24 +137,6 @@ private fun MineHomeContent(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.mine_title),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            },
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                titleContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        )
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = YueJingThemeTokens.extendedColors.divider,
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -153,77 +144,65 @@ private fun MineHomeContent(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 顶部阅读概览卡片
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
+            Text(
+                text = stringResource(R.string.mine_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            val metrics = listOf(
+                R.string.mine_today_reading to formatReadingDuration(overview.todaySeconds),
+                R.string.mine_total_reading to formatReadingDuration(overview.totalSeconds),
+                R.string.mine_streak_days to stringResource(R.string.mine_streak_days_value, overview.streakDays),
+            )
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
                     .clickable { onNavigate(MinePage.StatsDetail) },
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                Row(
+                    Modifier.fillMaxWidth().background(
+                        Brush.linearGradient(listOf(Color(0xFF102931), Color(0xFF245453))),
+                    ).padding(vertical = 20.dp, horizontal = 6.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = stringResource(R.string.mine_today_reading),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = formatReadingDuration(overview.todaySeconds),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = stringResource(R.string.mine_total_reading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = formatReadingDuration(overview.totalSeconds),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = stringResource(R.string.mine_streak_days),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.mine_streak_days_value, overview.streakDays),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                    metrics.forEach { (label, value) ->
+                        Column(
+                            Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(stringResource(label), color = Color(0xFFCDDEDB), fontSize = 12.sp)
+                            Text(value, color = Color(0xFFFFE4B2), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                         }
                     }
+                }
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.mine_last_7_days), style = MaterialTheme.typography.bodySmall)
+                    SevenDayBarChart(days = overview.last7Days, todayEpochDay = todayEpochDay)
+                }
+            }
 
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = YueJingThemeTokens.extendedColors.divider,
-                    )
-
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.mine_last_7_days),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SevenDayBarChart(
-                            days = overview.last7Days,
-                            todayEpochDay = todayEpochDay,
-                        )
+            Surface(shape = RoundedCornerShape(12.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.mine_appearance), style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth().selectableGroup()) {
+                        AppAppearance.entries.forEach { mode ->
+                            val selected = appearance == mode
+                            val label = when (mode) {
+                                AppAppearance.SYSTEM -> R.string.mine_system
+                                AppAppearance.DARK -> R.string.mine_dark
+                                AppAppearance.LIGHT -> R.string.mine_light
+                            }
+                            Box(
+                                Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                    .selectable(selected, role = Role.RadioButton) { onAppearance(mode) }
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(stringResource(label), fontSize = 13.sp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }

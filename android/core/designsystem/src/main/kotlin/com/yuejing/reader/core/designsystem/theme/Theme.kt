@@ -179,6 +179,8 @@ object YueJingThemeTokens {
         get() = LocalYueJingExtendedColors.current
 }
 
+enum class AppAppearance { SYSTEM, LIGHT, DARK }
+
 @Composable
 fun YueJingTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),

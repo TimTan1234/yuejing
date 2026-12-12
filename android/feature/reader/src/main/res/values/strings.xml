@@ -9,6 +9,9 @@
     <string name="reader_load_failed">加载失败</string>
     <string name="reader_retry">重试</string>
     <string name="reader_toc_title">目录</string>
+    <string name="reader_locate_chapter">定位当前章</string>
+    <string name="reader_ascending">正序</string>
+    <string name="reader_descending">倒序</string>
     <string name="reader_chapter_count">共 %1$d 章</string>
 
     <!-- 底部菜单 -->
@@ -76,11 +79,11 @@
     <!-- 点击区域页 -->
     <string name="reader_tap_zones_title">点击区域</string>
     <string name="reader_tap_mode_standard">标准</string>
-    <string name="reader_tap_mode_standard_desc">左 30% 上一页，中 40% 菜单，右 30% 下一页</string>
+    <string name="reader_tap_mode_standard_desc" formatted="false">左 30% 上一页，中 40% 菜单，右 30% 下一页</string>
     <string name="reader_tap_mode_full_next">全屏下一页</string>
-    <string name="reader_tap_mode_full_next_desc">中间 40%×40% 菜单，其余区域下一页</string>
+    <string name="reader_tap_mode_full_next_desc" formatted="false">中间 40%×40% 菜单，其余区域下一页</string>
     <string name="reader_tap_mode_left_hand">左手模式</string>
-    <string name="reader_tap_mode_left_hand_desc">左 30% 下一页，中 40% 菜单，右 30% 上一页</string>
+    <string name="reader_tap_mode_left_hand_desc" formatted="false">左 30% 下一页，中 40% 菜单，右 30% 上一页</string>
     <string name="reader_tap_mode_custom">自定义</string>
     <string name="reader_tap_mode_custom_desc">点击九宫格切换动作</string>
     <string name="reader_tap_action_prev">上一页</string>

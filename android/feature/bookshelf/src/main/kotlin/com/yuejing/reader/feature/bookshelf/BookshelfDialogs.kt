@@ -30,9 +30,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -60,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -277,9 +276,8 @@ internal fun BookActionMenuSheet(
                             }
                         }
                         Text(
-                            text = book.author.ifBlank {
-                                stringResource(R.string.bookshelf_detail_author_unknown)
-                            },
+                            text = book.author.takeUnless { it.isBlank() || it == "未知" }
+                                ?: bookReadStatusText(book.readStatus, bookItem.progressPercent),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
@@ -298,7 +296,9 @@ internal fun BookActionMenuSheet(
                     ) {
                         Text(
                             text = stringResource(
-                                if (hasRead) {
+                                if (book.readStatus == ReadStatus.FINISHED) {
+                                    R.string.bookshelf_open
+                                } else if (hasRead) {
                                     R.string.bookshelf_continue_reading
                                 } else {
                                     R.string.bookshelf_drawer_start_reading
@@ -319,7 +319,7 @@ internal fun BookActionMenuSheet(
             val actions = buildList {
                 add(
                     DrawerActionItem(
-                        icon = Icons.Default.KeyboardArrowUp,
+                        icon = ImageVector.vectorResource(R.drawable.shelf_pin),
                         label = stringResource(
                             if (book.isPinned) R.string.bookshelf_menu_unpin else R.string.bookshelf_menu_pin,
                         ),
@@ -331,7 +331,7 @@ internal fun BookActionMenuSheet(
                 )
                 add(
                     DrawerActionItem(
-                        icon = Icons.Default.Edit,
+                        icon = ImageVector.vectorResource(R.drawable.shelf_folder),
                         label = stringResource(
                             if (isInGroup) {
                                 R.string.bookshelf_menu_remove_from_group
@@ -354,7 +354,7 @@ internal fun BookActionMenuSheet(
                 )
                 add(
                     DrawerActionItem(
-                        icon = Icons.Default.Star,
+                        icon = ImageVector.vectorResource(R.drawable.shelf_image),
                         label = stringResource(R.string.bookshelf_cover_action),
                         onClick = {
                             onDismiss()
@@ -416,47 +416,31 @@ internal fun BookActionMenuSheet(
                         .padding(vertical = 12.dp, horizontal = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    actions.chunked(4).forEach { rowActions ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            for (i in 0 until 4) {
-                                val action = rowActions.getOrNull(i)
-                                if (action != null) {
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable(onClick = action.onClick)
-                                            .padding(vertical = 8.dp, horizontal = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        val tint = if (action.isDestructive) {
-                                            colors.error
-                                        } else {
-                                            colors.onSurface
-                                        }
-                                        Icon(
-                                            imageVector = action.icon,
-                                            contentDescription = null,
-                                            tint = tint,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                        Text(
-                                            text = action.label,
-                                            fontSize = 12.sp,
-                                            color = tint,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
+                    val regular = actions.filterNot { it.isDestructive }
+                    val columns = if (regular.size == 6) 3 else 4
+                    regular.chunked(columns).forEach { rowActions ->
+                        Row(Modifier.fillMaxWidth()) {
+                            rowActions.forEach { action ->
+                                Column(
+                                    modifier = Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = action.onClick)
+                                        .padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(action.icon, null, Modifier.size(22.dp), colors.onSurface)
+                                    Text(action.label, fontSize = 12.sp, textAlign = TextAlign.Center)
                                 }
                             }
+                        }
+                    }
+                    actions.filter { it.isDestructive }.forEach { action ->
+                        HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                        TextButton(onClick = action.onClick, modifier = Modifier.fillMaxWidth()) {
+                            Icon(action.icon, null, Modifier.size(18.dp), colors.error)
+                            Spacer(Modifier.width(6.dp))
+                            Text(action.label, color = colors.error)
                         }
                     }
                 }

@@ -57,7 +57,7 @@ internal fun BookCover(
     author: String,
     coverPath: String?,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 6.dp,
+    cornerRadius: Dp = 4.dp,
     compact: Boolean = false,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
@@ -153,7 +153,7 @@ private fun GeneratedTextCover(
 internal fun FolderThumbCover(
     books: List<ShelfItem.BookItem>,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 6.dp,
+    cornerRadius: Dp = 4.dp,
     compact: Boolean = false,
 ) {
     val shape = RoundedCornerShape(cornerRadius)

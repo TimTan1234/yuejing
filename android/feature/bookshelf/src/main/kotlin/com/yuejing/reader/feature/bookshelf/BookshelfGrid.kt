@@ -33,7 +33,7 @@ import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.ShelfItem
 
 /**
- * 书架宫格的一行（固定 3 列，外边距 16dp、列间距 24dp，同一排封面顶边对齐）。
+ * 书架宫格的一行（固定 3 列，外边距 16dp、列间距 28dp，同一排封面顶边对齐）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -55,7 +55,7 @@ internal fun BookshelfGridRow(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(28.dp),
         verticalAlignment = Alignment.Top,
     ) {
         for (col in 0 until 3) {
@@ -141,14 +141,15 @@ internal fun BookGridCardVisual(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(tokens.shelfHeaderActionBackdrop)
-                        .clickable(onClick = onMoreClick),
+                        .size(40.dp)
+                        .clickable(onClickLabel = stringResource(R.string.bookshelf_more_actions), onClick = onMoreClick),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        Modifier.background(tokens.shelfHeaderActionBackdrop, CircleShape)
+                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         repeat(3) {
                             Box(
                                 modifier = Modifier
@@ -161,10 +162,10 @@ internal fun BookGridCardVisual(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = item.book.title,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
@@ -256,10 +257,10 @@ internal fun ShelfGridGroupCard(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = item.group.name,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             lineHeight = 20.sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,

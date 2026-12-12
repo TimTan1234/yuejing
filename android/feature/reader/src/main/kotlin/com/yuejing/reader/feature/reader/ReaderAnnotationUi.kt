@@ -55,6 +55,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -479,11 +481,6 @@ internal fun ReaderCatalogBottomSheet(
     }
 }
 
-private sealed interface CatalogTocRow {
-    data class VolumeHeader(val title: String) : CatalogTocRow
-    data class ChapterRow(val chapter: Chapter) : CatalogTocRow
-}
-
 @Composable
 private fun CatalogTocTab(
     chapters: List<Chapter>,
@@ -491,28 +488,38 @@ private fun CatalogTocTab(
     colors: ReaderPanelColors,
     onSelectChapter: (Int) -> Unit,
 ) {
-    val (rows, currentRowIndex) = remember(chapters, currentChapterIndex) {
-        val list = mutableListOf<CatalogTocRow>()
-        var lastVol: String? = null
-        var targetIdx = 0
-        for (ch in chapters) {
-            val vol = ch.volumeTitle?.takeIf { it.isNotBlank() }
-            if (vol != null && vol != lastVol) {
-                list += CatalogTocRow.VolumeHeader(vol)
-                lastVol = vol
-            }
-            if (ch.index == currentChapterIndex) {
-                targetIdx = list.size
-            }
-            list += CatalogTocRow.ChapterRow(ch)
-        }
-        list to targetIdx
+    var reversed by remember { mutableStateOf(false) }
+    val rows = remember(chapters, reversed) { catalogRows(chapters, reversed) }
+    val currentRowIndex = remember(rows, currentChapterIndex) {
+        rows.indexOfFirst { it is CatalogTocRow.ChapterRow && it.chapter.index == currentChapterIndex }
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val target = (currentRowIndex - 2).coerceAtLeast(0)
+    LaunchedEffect(currentRowIndex, rows.size, reversed) {
+        if (rows.isNotEmpty()) listState.scrollToItem(target)
     }
 
-    val listState = rememberLazyListState()
-    LaunchedEffect(currentRowIndex, rows.size) {
-        if (rows.isNotEmpty() && currentRowIndex in rows.indices) {
-            listState.scrollToItem((currentRowIndex - 2).coerceAtLeast(0))
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.reader_chapter_count, chapters.size),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.secondaryText,
+        )
+        if (currentRowIndex >= 0) {
+            TextButton(onClick = { scope.launch { listState.animateScrollToItem(target) } }) {
+                Text(stringResource(R.string.reader_locate_chapter), color = colors.accent)
+            }
+        }
+        TextButton(onClick = { reversed = !reversed }) {
+            Text(
+                stringResource(if (reversed) R.string.reader_ascending else R.string.reader_descending),
+                color = colors.text,
+            )
         }
     }
 
