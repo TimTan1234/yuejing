@@ -80,7 +80,11 @@ private val SOURCE_IMPORT_MIME_TYPES = arrayOf(
 )
 
 @Composable
-fun LibraryScreen(modifier: Modifier = Modifier, onReadBook: (String) -> Unit = {}) {
+fun LibraryScreen(
+    modifier: Modifier = Modifier,
+    onReadBook: (String) -> Unit = {},
+    onOpenBookDetail: (bookId: String?, rankedBookId: String?) -> Unit = { _, _ -> },
+) {
     val viewModel: LibraryViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val sourceViewModel: BookSourceViewModel = hiltViewModel()
@@ -161,7 +165,7 @@ fun LibraryScreen(modifier: Modifier = Modifier, onReadBook: (String) -> Unit = 
                 !toolsOpen -> DiscoveryScreen(
                     onLibrary = { toolsOpen = true },
                     onSearchSources = { keyword -> onlineSearchKeyword = keyword },
-                    onRead = onReadBook,
+                    onOpenBookDetail = onOpenBookDetail,
                 )
 
                 else -> LibraryScreenContent(

@@ -15,5 +15,6 @@ data class ShelfBookDetail(
     val fileSize: Long?,
     val progressPercent: Float,
     val progressChapterTitle: String?,
+    val progressChapterIndex: Int,
     val newChapterCount: Int,
 )

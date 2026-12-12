@@ -87,4 +87,11 @@
     <string name="bookshelf_update_failed_suffix">，%1$d 本检查失败</string>
     <string name="bookshelf_card_caching">缓存中 %1$d/%2$d</string>
     <string name="bookshelf_card_new_chapters">%1$d 章更新</string>
+    <string name="bookshelf_card_unread_chapters">%1$d 章未读</string>
+    <string name="bookshelf_drawer_details">详情</string>
+    <string name="bookshelf_drawer_start_reading">开始读</string>
+    <string name="bookshelf_drawer_download">下载</string>
+    <string name="bookshelf_drawer_check_update">检查更新</string>
+    <string name="bookshelf_drawer_more_actions">更多操作</string>
+    <string name="bookshelf_drawer_caching_already">正在缓存</string>
 </resources>

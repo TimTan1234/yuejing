@@ -236,7 +236,7 @@ internal fun bookReadStatusText(
     else -> stringResource(R.string.bookshelf_status_unread)
 }
 
-/** 书架卡片状态行：缓存中 > 新章更新 > 阅读进度；返回 (文案, 是否使用强调色)。 */
+/** 书架卡片状态行：缓存中 > 新章未读 > 阅读进度；返回 (文案, 是否显示新章强调圆点)。 */
 @Composable
 internal fun bookCardStatusText(item: ShelfItem.BookItem): Pair<String, Boolean> {
     val caching = item.cacheProgress
@@ -245,7 +245,7 @@ internal fun bookCardStatusText(item: ShelfItem.BookItem): Pair<String, Boolean>
             stringResource(R.string.bookshelf_card_caching, caching.done, caching.total) to false
         }
         item.newChapterCount > 0 -> {
-            stringResource(R.string.bookshelf_card_new_chapters, item.newChapterCount) to true
+            stringResource(R.string.bookshelf_card_unread_chapters, item.newChapterCount) to true
         }
         else -> {
             bookReadStatusText(item.book.readStatus, item.progressPercent) to false

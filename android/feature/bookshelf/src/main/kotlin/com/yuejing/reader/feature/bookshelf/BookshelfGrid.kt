@@ -2,6 +2,7 @@ package com.yuejing.reader.feature.bookshelf
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.ShelfItem
 
@@ -45,6 +48,7 @@ internal fun BookshelfGridRow(
     onToggleBookSelection: (String) -> Unit,
     onToggleGroupSelection: (ShelfItem.GroupItem) -> Unit,
     modifier: Modifier = Modifier,
+    onBookMoreClick: (ShelfItem.BookItem) -> Unit = {},
 ) {
     Row(
         modifier = modifier
@@ -64,6 +68,7 @@ internal fun BookshelfGridRow(
                         item = item,
                         isManaging = isManaging,
                         isSelected = item.book.id in selectedBookIds,
+                        onMoreClick = { onBookMoreClick(item) },
                         modifier = Modifier
                             .weight(1f)
                             .combinedClickable(
@@ -100,8 +105,10 @@ internal fun BookGridCardVisual(
     item: ShelfItem.BookItem,
     isManaging: Boolean,
     isSelected: Boolean,
+    onMoreClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val tokens = YueJingThemeTokens.extendedColors
     Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             BookCover(
@@ -130,6 +137,28 @@ internal fun BookGridCardVisual(
                         modifier = Modifier.size(24.dp),
                     )
                 }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(tokens.shelfHeaderActionBackdrop)
+                        .clickable(onClick = onMoreClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        repeat(3) {
+                            Box(
+                                modifier = Modifier
+                                    .size(3.dp)
+                                    .clip(CircleShape)
+                                    .background(tokens.shelfHeaderText),
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -142,15 +171,29 @@ internal fun BookGridCardVisual(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(3.dp))
-        val (statusText, isAccent) = bookCardStatusText(item)
-        Text(
-            text = statusText,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = if (isAccent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val (statusText, hasUnreadDot) = bookCardStatusText(item)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = statusText,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (hasUnreadDot) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
     }
 }
 

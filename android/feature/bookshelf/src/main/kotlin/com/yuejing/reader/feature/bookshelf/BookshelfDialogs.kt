@@ -15,16 +15,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +46,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,9 +57,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.ReadStatus
@@ -170,81 +187,303 @@ internal fun BookActionMenuSheet(
     bookItem: ShelfItem.BookItem,
     isInGroup: Boolean,
     onDismiss: () -> Unit,
+    onContinueReading: () -> Unit,
     onTogglePin: () -> Unit,
     onMoveToGroup: () -> Unit,
     onRemoveFromGroup: () -> Unit,
     onSetReadStatus: (ReadStatus) -> Unit,
-    onShowDetails: () -> Unit,
+    onOpenDetails: () -> Unit,
     onScrapeCover: () -> Unit,
+    onCacheAll: () -> Unit,
+    onCancelCaching: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onRequestRemove: () -> Unit,
 ) {
     val book = bookItem.book
+    val tokens = YueJingThemeTokens.extendedColors
+    val colors = MaterialTheme.colorScheme
+    var pickStatusOpen by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = tokens.pageBackground,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = book.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = YueJingThemeTokens.extendedColors.divider,
-            )
+            // 头部：封面 + 书名/详情 + 作者 + 开始/继续读按钮
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = tokens.cardSurface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BookCover(
+                        title = book.title,
+                        author = book.author,
+                        coverPath = bookItem.coverPath,
+                        cornerRadius = 6.dp,
+                        compact = true,
+                        modifier = Modifier.width(48.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = book.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onOpenDetails()
+                                    }
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.bookshelf_drawer_details),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.primary,
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = book.author.ifBlank {
+                                stringResource(R.string.bookshelf_detail_author_unknown)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    val hasRead = book.lastReadAt != null || bookItem.progressPercent != null
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onContinueReading()
+                        },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (hasRead) {
+                                    R.string.bookshelf_continue_reading
+                                } else {
+                                    R.string.bookshelf_drawer_start_reading
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
 
-            ActionMenuRow(
-                text = stringResource(
-                    if (book.isPinned) R.string.bookshelf_menu_unpin else R.string.bookshelf_menu_pin,
-                ),
-                onClick = {
-                    onDismiss()
-                    onTogglePin()
-                },
-            )
-            ActionMenuRow(
-                text = stringResource(R.string.bookshelf_menu_move_to_group),
-                onClick = {
-                    onDismiss()
-                    onMoveToGroup()
-                },
-            )
-            if (isInGroup) {
-                ActionMenuRow(
-                    text = stringResource(R.string.bookshelf_menu_remove_from_group),
-                    onClick = {
-                        onDismiss()
-                        onRemoveFromGroup()
-                    },
+            // 4 列操作宫格
+            val isOnline = book.sourceType == SourceType.BOOK_SOURCE
+            val caching = bookItem.cacheProgress
+            val isCaching = caching != null && caching.running
+
+            val actions = buildList {
+                add(
+                    DrawerActionItem(
+                        icon = Icons.Default.KeyboardArrowUp,
+                        label = stringResource(
+                            if (book.isPinned) R.string.bookshelf_menu_unpin else R.string.bookshelf_menu_pin,
+                        ),
+                        onClick = {
+                            onDismiss()
+                            onTogglePin()
+                        },
+                    ),
+                )
+                add(
+                    DrawerActionItem(
+                        icon = Icons.Default.Edit,
+                        label = stringResource(
+                            if (isInGroup) {
+                                R.string.bookshelf_menu_remove_from_group
+                            } else {
+                                R.string.bookshelf_menu_move_to_group
+                            },
+                        ),
+                        onClick = {
+                            onDismiss()
+                            if (isInGroup) onRemoveFromGroup() else onMoveToGroup()
+                        },
+                    ),
+                )
+                add(
+                    DrawerActionItem(
+                        icon = Icons.Default.Check,
+                        label = stringResource(R.string.bookshelf_menu_mark_status),
+                        onClick = { pickStatusOpen = true },
+                    ),
+                )
+                add(
+                    DrawerActionItem(
+                        icon = Icons.Default.Star,
+                        label = stringResource(R.string.bookshelf_cover_action),
+                        onClick = {
+                            onDismiss()
+                            onScrapeCover()
+                        },
+                    ),
+                )
+                if (isOnline) {
+                    add(
+                        DrawerActionItem(
+                            icon = if (isCaching) Icons.Default.Close else BookshelfIcons.ListView,
+                            label = if (isCaching) {
+                                stringResource(
+                                    R.string.bookshelf_card_caching,
+                                    caching!!.done,
+                                    caching.total,
+                                )
+                            } else {
+                                stringResource(R.string.bookshelf_drawer_download)
+                            },
+                            onClick = {
+                                onDismiss()
+                                if (isCaching) onCancelCaching() else onCacheAll()
+                            },
+                        ),
+                    )
+                    add(
+                        DrawerActionItem(
+                            icon = Icons.Default.Refresh,
+                            label = stringResource(R.string.bookshelf_drawer_check_update),
+                            onClick = {
+                                onDismiss()
+                                onCheckUpdates()
+                            },
+                        ),
+                    )
+                }
+                add(
+                    DrawerActionItem(
+                        icon = Icons.Default.Delete,
+                        label = stringResource(R.string.bookshelf_menu_remove),
+                        isDestructive = true,
+                        onClick = {
+                            onDismiss()
+                            onRequestRemove()
+                        },
+                    ),
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = tokens.cardSurface,
+                modifier = Modifier.fillMaxWidth(),
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    actions.chunked(4).forEach { rowActions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for (i in 0 until 4) {
+                                val action = rowActions.getOrNull(i)
+                                if (action != null) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(onClick = action.onClick)
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        val tint = if (action.isDestructive) {
+                                            colors.error
+                                        } else {
+                                            colors.onSurface
+                                        }
+                                        Icon(
+                                            imageVector = action.icon,
+                                            contentDescription = null,
+                                            tint = tint,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Text(
+                                            text = action.label,
+                                            fontSize = 12.sp,
+                                            color = tint,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (pickStatusOpen) {
+        AlertDialog(
+            onDismissRequest = { pickStatusOpen = false },
+            containerColor = tokens.cardSurface,
+            title = {
                 Text(
                     text = stringResource(R.string.bookshelf_menu_mark_status),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurface,
                 )
+            },
+            text = {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     StatusChip(
                         label = stringResource(R.string.bookshelf_status_unread),
                         selected = book.readStatus == ReadStatus.UNREAD,
                         onClick = {
+                            pickStatusOpen = false
                             onDismiss()
                             onSetReadStatus(ReadStatus.UNREAD)
                         },
@@ -253,6 +492,7 @@ internal fun BookActionMenuSheet(
                         label = stringResource(R.string.bookshelf_status_reading),
                         selected = book.readStatus == ReadStatus.READING,
                         onClick = {
+                            pickStatusOpen = false
                             onDismiss()
                             onSetReadStatus(ReadStatus.READING)
                         },
@@ -261,38 +501,28 @@ internal fun BookActionMenuSheet(
                         label = stringResource(R.string.bookshelf_status_finished_full),
                         selected = book.readStatus == ReadStatus.FINISHED,
                         onClick = {
+                            pickStatusOpen = false
                             onDismiss()
                             onSetReadStatus(ReadStatus.FINISHED)
                         },
                     )
                 }
-            }
-
-            ActionMenuRow(
-                text = stringResource(R.string.bookshelf_menu_details),
-                onClick = {
-                    onDismiss()
-                    onShowDetails()
-                },
-            )
-            ActionMenuRow(
-                text = stringResource(R.string.bookshelf_cover_action),
-                onClick = {
-                    onDismiss()
-                    onScrapeCover()
-                },
-            )
-            ActionMenuRow(
-                text = stringResource(R.string.bookshelf_menu_remove),
-                isDestructive = true,
-                onClick = {
-                    onDismiss()
-                    onRequestRemove()
-                },
-            )
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickStatusOpen = false }) {
+                    Text(stringResource(R.string.bookshelf_action_close))
+                }
+            },
+        )
     }
 }
+
+private data class DrawerActionItem(
+    val icon: ImageVector,
+    val label: String,
+    val isDestructive: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -532,76 +762,6 @@ internal fun RenameGroupDialog(
             }
         },
     )
-}
-
-@Composable
-internal fun BookDetailsDialog(
-    book: Book,
-    onDismiss: () -> Unit,
-) {
-    val formatLabel = when (book.sourceType) {
-        SourceType.LOCAL_TXT -> stringResource(R.string.bookshelf_format_txt)
-        SourceType.LOCAL_EPUB -> stringResource(R.string.bookshelf_format_epub)
-        SourceType.WEBDAV -> stringResource(R.string.bookshelf_format_webdav)
-        SourceType.OPDS -> stringResource(R.string.bookshelf_format_opds)
-        SourceType.BOOK_SOURCE -> stringResource(R.string.bookshelf_format_book_source)
-    }
-    val addedAtText = remember(book.addedAt) { formatDateTime(book.addedAt) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = stringResource(R.string.bookshelf_menu_details),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DetailRow(stringResource(R.string.bookshelf_detail_title), book.title)
-                DetailRow(
-                    stringResource(R.string.bookshelf_detail_author),
-                    book.author.ifBlank { stringResource(R.string.bookshelf_detail_author_unknown) },
-                )
-                DetailRow(stringResource(R.string.bookshelf_detail_format), formatLabel)
-                DetailRow(
-                    stringResource(R.string.bookshelf_detail_chapters),
-                    stringResource(R.string.bookshelf_chapter_count, book.totalChapters),
-                )
-                DetailRow(stringResource(R.string.bookshelf_detail_added_at), addedAtText)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = stringResource(R.string.bookshelf_dialog_confirm),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        },
-    )
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(68.dp),
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-    }
 }
 
 @Composable

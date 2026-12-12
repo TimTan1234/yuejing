@@ -2,6 +2,7 @@ package com.yuejing.reader.feature.bookshelf
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yuejing.reader.core.data.BookDetailRepository
 import com.yuejing.reader.core.data.BookshelfCoverRepository
 import com.yuejing.reader.core.data.BookshelfRepository
 import com.yuejing.reader.core.data.OnlineBookRepository
@@ -58,6 +59,7 @@ class BookshelfViewModel @Inject constructor(
     private val bookshelfRepository: BookshelfRepository,
     private val coverRepository: BookshelfCoverRepository,
     private val onlineBookRepository: OnlineBookRepository,
+    private val bookDetailRepository: BookDetailRepository,
     private val preferencesDataSource: BookshelfPreferencesDataSource,
 ) : ViewModel() {
 
@@ -65,6 +67,8 @@ class BookshelfViewModel @Inject constructor(
     private val _isRefreshing = MutableStateFlow(false)
     private val _updateEvents = Channel<UpdateSummary>(Channel.BUFFERED)
     val updateEvents = _updateEvents.receiveAsFlow()
+    private val _cachingAlreadyEvents = Channel<Unit>(Channel.BUFFERED)
+    val cachingAlreadyEvents = _cachingAlreadyEvents.receiveAsFlow()
 
     val uiState: StateFlow<BookshelfUiState> = combine(
         bookshelfRepository.observeShelfItems(),
@@ -137,6 +141,19 @@ class BookshelfViewModel @Inject constructor(
                 _isRefreshing.value = false
             }
         }
+    }
+
+    fun startCacheAll(bookId: String) {
+        viewModelScope.launch {
+            val from = bookDetailRepository.load(bookId)?.progressChapterIndex ?: 0
+            if (!onlineBookRepository.startCaching(bookId, from, null)) {
+                _cachingAlreadyEvents.send(Unit)
+            }
+        }
+    }
+
+    fun cancelCaching(bookId: String) {
+        onlineBookRepository.cancelCaching(bookId)
     }
 
     suspend fun scrapeCover(bookId: String, bookLink: String) = coverRepository.scrape(bookId, bookLink)

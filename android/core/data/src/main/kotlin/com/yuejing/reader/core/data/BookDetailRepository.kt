@@ -40,6 +40,7 @@ class BookDetailRepository @Inject constructor(
             fileSize = file?.fileSize,
             progressPercent = progress?.progressPercent ?: 0f,
             progressChapterTitle = progress?.chapterTitle,
+            progressChapterIndex = progress?.chapterIndex?.coerceIn(0, (chapters.size - 1).coerceAtLeast(0)) ?: 0,
             newChapterCount = online?.newChapterCount ?: 0,
         )
     }

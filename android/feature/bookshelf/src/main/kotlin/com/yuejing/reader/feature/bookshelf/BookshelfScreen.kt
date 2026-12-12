@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -84,7 +85,11 @@ import com.yuejing.reader.core.model.ShelfViewMode
 import com.yuejing.reader.core.model.SourceType
 
 @Composable
-fun BookshelfScreen(onOpenBook: (String) -> Unit, modifier: Modifier = Modifier) {
+fun BookshelfScreen(
+    onOpenBook: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenDetails: (String) -> Unit = {},
+) {
     val viewModel: BookshelfViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -105,6 +110,16 @@ fun BookshelfScreen(onOpenBook: (String) -> Unit, modifier: Modifier = Modifier)
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.cachingAlreadyEvents.collect {
+            Toast.makeText(
+                context,
+                context.getString(R.string.bookshelf_drawer_caching_already),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     BookshelfScreenContent(
         uiState = uiState,
         onToggleViewMode = viewModel::toggleViewMode,
@@ -118,6 +133,7 @@ fun BookshelfScreen(onOpenBook: (String) -> Unit, modifier: Modifier = Modifier)
         onToggleBookSelection = viewModel::toggleBookSelection,
         onToggleGroupSelection = viewModel::toggleGroupSelection,
         onBookClick = { onOpenBook(it.id) },
+        onOpenDetails = onOpenDetails,
         onOpenGroup = viewModel::openGroup,
         onCloseGroup = viewModel::closeGroup,
         onCreateGroupAndMove = viewModel::createGroupAndMove,
@@ -130,6 +146,8 @@ fun BookshelfScreen(onOpenBook: (String) -> Unit, modifier: Modifier = Modifier)
         onRemoveFromShelf = viewModel::removeFromShelf,
         onScrapeCover = viewModel::scrapeCover,
         onRefreshUpdates = viewModel::refreshUpdates,
+        onCacheAll = viewModel::startCacheAll,
+        onCancelCaching = viewModel::cancelCaching,
         modifier = modifier,
     )
 }
@@ -149,6 +167,7 @@ internal fun BookshelfScreenContent(
     onToggleBookSelection: (String) -> Unit,
     onToggleGroupSelection: (ShelfItem.GroupItem) -> Unit,
     onBookClick: (Book) -> Unit,
+    onOpenDetails: (String) -> Unit = {},
     onOpenGroup: (String) -> Unit,
     onCloseGroup: () -> Unit,
     onCreateGroupAndMove: (String, Collection<String>) -> Unit,
@@ -162,6 +181,8 @@ internal fun BookshelfScreenContent(
     modifier: Modifier = Modifier,
     onScrapeCover: suspend (String, String) -> ShelfCoverResult = { _, _ -> ShelfCoverResult.NOT_FOUND },
     onRefreshUpdates: () -> Unit = {},
+    onCacheAll: (String) -> Unit = {},
+    onCancelCaching: (String) -> Unit = {},
 ) {
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -169,7 +190,6 @@ internal fun BookshelfScreenContent(
     var menuGroup by remember { mutableStateOf<ShelfItem.GroupItem?>(null) }
     var moveTargetBookIds by remember { mutableStateOf<Collection<String>?>(null) }
     var renameTargetGroup by remember { mutableStateOf<ShelfItem.GroupItem?>(null) }
-    var detailsBook by remember { mutableStateOf<Book?>(null) }
     var coverBook by remember { mutableStateOf<Book?>(null) }
     var removeTargetBookIds by remember { mutableStateOf<Collection<String>?>(null) }
 
@@ -244,6 +264,7 @@ internal fun BookshelfScreenContent(
                                     onGroupLongClick = {},
                                     onToggleBookSelection = onToggleBookSelection,
                                     onToggleGroupSelection = onToggleGroupSelection,
+                                    onBookMoreClick = { item -> menuBook = item to false },
                                 )
                             }
                         }
@@ -315,6 +336,7 @@ internal fun BookshelfScreenContent(
                                     onGroupLongClick = { group -> menuGroup = group },
                                     onToggleBookSelection = onToggleBookSelection,
                                     onToggleGroupSelection = onToggleGroupSelection,
+                                    onBookMoreClick = { item -> menuBook = item to false },
                                 )
                             }
                         }
@@ -410,6 +432,7 @@ internal fun BookshelfScreenContent(
                                     onGroupLongClick = { group -> menuGroup = group },
                                     onToggleBookSelection = onToggleBookSelection,
                                     onToggleGroupSelection = onToggleGroupSelection,
+                                    onBookMoreClick = { item -> menuBook = item to false },
                                 )
                             }
                         }
@@ -476,12 +499,16 @@ internal fun BookshelfScreenContent(
             bookItem = bookItem,
             isInGroup = isInGroup,
             onDismiss = { menuBook = null },
+            onContinueReading = { onBookClick(bookItem.book) },
             onTogglePin = { onSetBooksPinned(listOf(bookItem.book.id), !bookItem.book.isPinned) },
             onMoveToGroup = { moveTargetBookIds = listOf(bookItem.book.id) },
             onRemoveFromGroup = { onRemoveFromGroup(listOf(bookItem.book.id)) },
             onSetReadStatus = { status -> onSetReadStatus(listOf(bookItem.book.id), status) },
-            onShowDetails = { detailsBook = bookItem.book },
+            onOpenDetails = { onOpenDetails(bookItem.book.id) },
             onScrapeCover = { coverBook = bookItem.book },
+            onCacheAll = { onCacheAll(bookItem.book.id) },
+            onCancelCaching = { onCancelCaching(bookItem.book.id) },
+            onCheckUpdates = onRefreshUpdates,
             onRequestRemove = { removeTargetBookIds = listOf(bookItem.book.id) },
         )
     }
@@ -523,14 +550,6 @@ internal fun BookshelfScreenContent(
         )
     }
 
-    // 书籍详情弹窗
-    detailsBook?.let { book ->
-        BookDetailsDialog(
-            book = book,
-            onDismiss = { detailsBook = null },
-        )
-    }
-
     // 移出书架确认弹窗
     removeTargetBookIds?.let { bookIds ->
         RemoveFromShelfDialog(
@@ -561,7 +580,8 @@ private fun BookshelfBrandHeader(
     onDismissMoreMenu: () -> Unit,
     onToggleViewMode: () -> Unit,
 ) {
-    val ink = Color(0xFF203D40)
+    val tokens = YueJingThemeTokens.extendedColors
+    val ink = tokens.shelfWallpaperBackdrop
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -571,15 +591,15 @@ private fun BookshelfBrandHeader(
             painter = painterResource(R.drawable.shelf_reading_wallpaper),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
+            alignment = Alignment.TopEnd,
             modifier = Modifier.matchParentSize(),
         )
         Box(
             modifier = Modifier.matchParentSize().background(
                 Brush.verticalGradient(
                     0f to ink.copy(alpha = 0.16f),
-                    0.65f to ink.copy(alpha = 0.22f),
-                    1f to ink.copy(alpha = 0.65f),
+                    0.55f to ink.copy(alpha = 0.30f),
+                    1f to ink,
                 ),
             ),
         )
@@ -587,31 +607,48 @@ private fun BookshelfBrandHeader(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 8.dp, top = 4.dp),
+                    .padding(start = 20.dp, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.bookshelf_brand_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = tokens.shelfHeaderText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onOpenSearch) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(tokens.shelfHeaderActionBackdrop)
+                        .clickable(onClick = onOpenSearch),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = stringResource(R.string.bookshelf_action_search),
-                        tint = Color.White,
+                        tint = tokens.shelfHeaderText,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Box {
-                    IconButton(onClick = onOpenMoreMenu) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(tokens.shelfHeaderActionBackdrop)
+                            .clickable(onClick = onOpenMoreMenu),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = stringResource(R.string.bookshelf_action_more),
-                            tint = Color.White,
+                            tint = tokens.shelfHeaderText,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     DropdownMenu(
@@ -651,14 +688,14 @@ private fun BookshelfBrandHeader(
                 Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)) {
                     Text(
                         text = stringResource(R.string.bookshelf_header_welcome),
-                        color = Color.White,
+                        color = tokens.shelfHeaderText,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = stringResource(R.string.bookshelf_header_welcome_hint),
-                        color = Color(0xFFE4EEE9),
+                        color = tokens.shelfHeaderSubtext,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -672,11 +709,12 @@ private fun RecentReadingSection(
     bookItem: ShelfItem.BookItem,
     onContinueReading: () -> Unit,
 ) {
+    val tokens = YueJingThemeTokens.extendedColors
     val chapterTitle = bookItem.lastChapterTitle?.trim()?.takeIf { it.isNotEmpty() }
     val statusText = bookReadStatusText(bookItem.book.readStatus, bookItem.progressPercent)
 
     Surface(
-        color = Color(0xFF142D31).copy(alpha = 0.78f),
+        color = tokens.shelfRecentCardBackground,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -699,7 +737,7 @@ private fun RecentReadingSection(
                     text = bookItem.book.title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = tokens.shelfHeaderText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -708,7 +746,7 @@ private fun RecentReadingSection(
                         Text(
                             text = chapterTitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE1ECE8),
+                            color = tokens.shelfHeaderSubtext,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
@@ -716,13 +754,13 @@ private fun RecentReadingSection(
                         Text(
                             text = " · ",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE1ECE8),
+                            color = tokens.shelfHeaderSubtext,
                         )
                     }
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFE1ECE8),
+                        color = tokens.shelfHeaderSubtext,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -732,8 +770,8 @@ private fun RecentReadingSection(
             Button(
                 onClick = onContinueReading,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFF3E3CA),
-                    contentColor = Color(0xFF29433F),
+                    containerColor = tokens.shelfRecentButtonContainer,
+                    contentColor = tokens.shelfRecentButtonContent,
                 ),
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
@@ -759,10 +797,11 @@ private fun BookshelfActionBar(
     onSelectSortOrder: (ShelfSortOrder) -> Unit,
     onEnterManageMode: () -> Unit,
 ) {
+    val tokens = YueJingThemeTokens.extendedColors
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF203D40)),
+            .background(tokens.shelfWallpaperBackdrop),
     ) {
         Surface(
             color = MaterialTheme.colorScheme.surface,

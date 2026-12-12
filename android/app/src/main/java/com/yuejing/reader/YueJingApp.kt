@@ -24,6 +24,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.yuejing.reader.feature.bookshelf.BookshelfScreen
+import com.yuejing.reader.feature.library.BookDetailRoute
+import com.yuejing.reader.feature.library.BookDetailScreen
 import com.yuejing.reader.feature.library.LibraryScreen
 import com.yuejing.reader.feature.reader.ReaderRoute
 import com.yuejing.reader.feature.reader.ReaderScreen
@@ -57,12 +59,13 @@ fun YueJingApp() {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
 
-    val isReader = destination?.hasRoute(ReaderRoute::class) == true
+    val isFullScreen = destination?.hasRoute(ReaderRoute::class) == true ||
+        destination?.hasRoute(BookDetailRoute::class) == true
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         bottomBar = {
-            if (!isReader) {
+            if (!isFullScreen) {
                 NavigationBar {
                     tabs.forEach { tab ->
                         NavigationBarItem(
@@ -87,7 +90,7 @@ fun YueJingApp() {
         NavHost(
             navController = navController,
             startDestination = BookshelfRoute,
-            modifier = if (isReader) {
+            modifier = if (isFullScreen) {
                 Modifier
             } else {
                 Modifier
@@ -96,9 +99,19 @@ fun YueJingApp() {
             },
         ) {
             composable<BookshelfRoute> {
-                BookshelfScreen(onOpenBook = { navController.navigate(ReaderRoute(it)) })
+                BookshelfScreen(
+                    onOpenBook = { navController.navigate(ReaderRoute(it)) },
+                    onOpenDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
+                )
             }
-            composable<LibraryRoute> { LibraryScreen(onReadBook = { navController.navigate(ReaderRoute(it)) }) }
+            composable<LibraryRoute> {
+                LibraryScreen(
+                    onReadBook = { navController.navigate(ReaderRoute(it)) },
+                    onOpenBookDetail = { bookId, rankedBookId ->
+                        navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
+                    },
+                )
+            }
             composable<MineRoute> {
                 MineScreen(
                     onOpenNote = { bookId, chapterIndex, charOffset ->
@@ -107,6 +120,12 @@ fun YueJingApp() {
                 )
             }
             composable<ReaderRoute> { ReaderScreen(onBack = { navController.popBackStack() }) }
+            composable<BookDetailRoute> {
+                BookDetailScreen(
+                    onBack = { navController.popBackStack() },
+                    onReadBook = { navController.navigate(ReaderRoute(it)) },
+                )
+            }
         }
     }
 }
