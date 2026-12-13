@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,6 +112,7 @@ private data class BannerEntry(
 private val FINISHED_BOOK_STATUSES = setOf("完结", "完本", "已完结")
 private const val BANNER_ROTATE_INTERVAL_MS = 5_000L
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DiscoveryScreen(
     onLibrary: () -> Unit,
@@ -118,6 +121,9 @@ internal fun DiscoveryScreen(
 ) {
     val vm: DiscoveryViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        vm.refreshIfStale()
+    }
     val loaded = uiState.boards
     val boards = loaded.orEmpty()
     var channel by rememberSaveable { mutableStateOf(DiscoveryChannel.MALE) }
@@ -339,11 +345,19 @@ internal fun DiscoveryScreen(
             }
         }
 
-        LazyColumn(
-            state = if (filtering || focused != null) resultsList else featuredList,
-            contentPadding = PaddingValues(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 10.dp),
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = vm::refresh,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
+            LazyColumn(
+                state = if (filtering || focused != null) resultsList else featuredList,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 10.dp),
+            ) {
             if (loaded == null) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             } else if (filtering || focused != null) {
@@ -364,8 +378,15 @@ internal fun DiscoveryScreen(
                                 color = colors.onSurface,
                             )
                             focused?.let {
+                                val isHistorical = remember(it.date) {
+                                    DiscoveryBoardDatePolicy.isHistorical(it.date)
+                                }
                                 Text(
-                                    text = stringResource(R.string.discovery_board_date, it.date),
+                                    text = if (isHistorical) {
+                                        stringResource(R.string.discovery_board_date_historical, it.date)
+                                    } else {
+                                        stringResource(R.string.discovery_board_date, it.date)
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
                                 )
@@ -472,13 +493,26 @@ internal fun DiscoveryScreen(
                                 .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = board.name,
-                                modifier = Modifier.weight(1f),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onSurface,
-                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = board.name,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onSurface,
+                                )
+                                val isHistorical = remember(board.date) {
+                                    DiscoveryBoardDatePolicy.isHistorical(board.date)
+                                }
+                                Text(
+                                    text = if (isHistorical) {
+                                        stringResource(R.string.discovery_board_date_compact_historical, board.date)
+                                    } else {
+                                        board.date
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
                             Text(
                                 text = stringResource(R.string.discovery_more),
                                 style = MaterialTheme.typography.labelMedium,
@@ -519,6 +553,7 @@ internal fun DiscoveryScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

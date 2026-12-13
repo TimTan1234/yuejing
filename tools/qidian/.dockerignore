@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+tests/
+deploy/
+README.md
+refresh_catalog.py
+cover_lookup.py
+*.db
+*.db-wal
+*.db-shm
+*.lock

@@ -1,0 +1,10 @@
+# Example Cron schedule for Qidian discovery catalog sync (every 6 hours, Beijing time).
+# Install to /etc/cron.d/qidian-catalog or a dedicated user's crontab.
+# Replace /opt/android-book with your actual checkout path.
+
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+CRON_TZ=Asia/Shanghai
+
+# Run at 00:15, 06:15, 12:15, 18:15 Beijing time every day
+15 */6 * * * root cd /opt/android-book/tools/qidian/deploy && docker compose run --rm catalog-sync >> /srv/qidian/logs/sync.log 2>&1

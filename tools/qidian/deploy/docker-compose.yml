@@ -1,0 +1,60 @@
+# Qidian discovery catalog sync job (Phase 1A)
+# Runs as a one-shot task triggered by Cron every 6 hours; no resident API process required.
+# Keep database and logs outside the public directory served by Caddy.
+
+services:
+  catalog-sync:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: yuejing-qidian-catalog:phase1
+    container_name: yuejing-qidian-catalog-sync
+    restart: "no"
+    environment:
+      TZ: Asia/Shanghai
+      QIDIAN_DB_PATH: /data/db/catalog.db
+      QIDIAN_OUTPUT_PATH: /data/public/catalog.json
+      QIDIAN_LOCK_PATH: /data/db/catalog.lock
+      QIDIAN_BASELINE_PATH: /baseline/catalog.json
+      QIDIAN_SOURCE: ${QIDIAN_SOURCE:-shuhuang}
+      QIDIAN_MAX_AGE_DAYS: ${QIDIAN_MAX_AGE_DAYS:-2}
+    volumes:
+      # Private SQLite DB and lock file (NOT exposed via Caddy)
+      - ${QIDIAN_DATA_DIR:-/srv/qidian}/db:/data/db
+      # Public static directory (ONLY catalog.json is exposed by Caddy)
+      - ${QIDIAN_DATA_DIR:-/srv/qidian}/public:/data/public
+      # Read-only bundled baseline for first-run bootstrap (must be readable by UID 10001, e.g. 0644)
+      - ${QIDIAN_BASELINE_HOST_PATH:-../../../android/app/src/main/assets/qidian/catalog.json}:/baseline/catalog.json:ro
+    command:
+      - run
+      - --baseline
+      - /baseline/catalog.json
+    mem_limit: 128m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: yuejing-qidian-caddy
+    restart: unless-stopped
+    profiles: ["caddy"]
+    environment:
+      QIDIAN_DOMAIN: ${QIDIAN_DOMAIN:-books.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - ${QIDIAN_DATA_DIR:-/srv/qidian}/public:/srv/qidian/public:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 64m
+    cpus: 0.25
+
+volumes:
+  caddy_data:
+  caddy_config:

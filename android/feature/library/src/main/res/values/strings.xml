@@ -159,6 +159,8 @@
     <string name="discovery_channel_finished">完本</string>
     <string name="discovery_search_results">搜索结果</string>
     <string name="discovery_board_date">榜单日期 · %1$s</string>
+    <string name="discovery_board_date_historical">榜单日期 · %1$s（历史数据）</string>
+    <string name="discovery_board_date_compact_historical">%1$s · 历史数据</string>
     <string name="discovery_back_to_featured">返回精选</string>
     <string name="discovery_empty_search">没有找到匹配的书</string>
     <string name="discovery_hero_rank">%1$s · 第 %2$d 名</string>

@@ -10,3 +10,8 @@ local.properties
 *.iml
 .idea/
 .kotlin/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/

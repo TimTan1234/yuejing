@@ -26,7 +26,14 @@ jobs:
           cache: gradle
       - name: Build debug APK and run unit tests
         working-directory: android
-        run: ./gradlew --no-daemon --max-workers=1 :app:assembleDebug testDebugUnitTest
+        env:
+          CATALOG_URL: ${{ vars.CATALOG_URL }}
+        run: |
+          GRADLE_ARGS=(--no-daemon --max-workers=1)
+          if [ -n "${CATALOG_URL:-}" ]; then
+            GRADLE_ARGS+=("-PcatalogUrl=${CATALOG_URL}")
+          fi
+          ./gradlew "${GRADLE_ARGS[@]}" :app:assembleDebug testDebugUnitTest
       # Hosted runners create disposable debug keys. Re-sign locally for upgrades.
       - uses: actions/upload-artifact@v4
         with:

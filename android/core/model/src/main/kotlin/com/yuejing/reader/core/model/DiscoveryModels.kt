@@ -17,4 +17,5 @@ data class BookBoard(
     val channel: String,
     val date: String,
     val books: List<RankedBook>,
+    val sourceUpdatedAt: String? = null,
 )
