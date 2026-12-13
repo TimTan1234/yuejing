@@ -9,6 +9,7 @@ import com.yuejing.reader.core.data.DiscoveryRepository
 import com.yuejing.reader.core.data.OnlineBookRepository
 import com.yuejing.reader.core.data.onlineBookKey
 import com.yuejing.reader.core.model.OnlineSearchGroup
+import com.yuejing.reader.core.model.OnlineSearchHit
 import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -38,9 +39,15 @@ internal data class BookDetailUiState(
     val totalSources: Int = 0,
     val searchFinished: Boolean = true,
     val sourceSheetOpen: Boolean = false,
-    val selectedHitIndex: Int = 0,
+    val sourceSelection: SourceSelectionState = SourceSelectionState(),
     val isAdding: Boolean = false,
-)
+) {
+    val activeHit: OnlineSearchHit?
+        get() = sourceSelection.resolveActiveHit(matchedGroup?.hits.orEmpty())
+
+    val selectedHitMissing: Boolean
+        get() = sourceSelection.selectedHitMissing
+}
 
 @HiltViewModel
 internal class BookDetailViewModel @Inject constructor(
@@ -103,6 +110,24 @@ internal class BookDetailViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Silently refreshes the shelf book detail (e.g. when returning from ReaderScreen)
+     * so updated reading progress and current chapter appear immediately.
+     */
+    fun refreshShelfDetail() {
+        val state = _uiState.value
+        val bookId = state.shelfDetail?.book?.id
+            ?: state.matchedGroup?.shelfBookId
+            ?: route.bookId?.takeIf { it.isNotBlank() }
+            ?: return
+        viewModelScope.launch {
+            val refreshed = bookDetailRepository.load(bookId)
+            _uiState.update { current ->
+                current.copy(shelfDetail = refreshed ?: current.shelfDetail)
+            }
+        }
+    }
+
     private fun startAutoSourceSearch(ranked: RankedBook) {
         searchJob?.cancel()
         val expectedKey = onlineBookKey(ranked.title, ranked.author)
@@ -112,6 +137,8 @@ internal class BookDetailViewModel @Inject constructor(
                 doneSources = 0,
                 totalSources = 0,
                 searchFinished = false,
+                sourceSheetOpen = false,
+                sourceSelection = it.sourceSelection.reset(),
             )
         }
         searchJob = viewModelScope.launch {
@@ -120,21 +147,29 @@ internal class BookDetailViewModel @Inject constructor(
                     group.bookKey == expectedKey ||
                         (group.name.trim() == ranked.title.trim() && group.author.trim() == ranked.author.trim())
                 }
-                _uiState.update {
-                    it.copy(
+                _uiState.update { current ->
+                    val updatedSelection = current.sourceSelection.onHitsUpdated(matched?.hits.orEmpty())
+                    current.copy(
                         matchedGroup = matched,
                         doneSources = state.doneSources,
                         totalSources = state.totalSources,
                         searchFinished = state.finished,
+                        sourceSelection = updatedSelection,
                     )
                 }
             }
         }
     }
 
+    fun retrySourceSearch() {
+        val ranked = _uiState.value.rankedDetail?.book ?: return
+        startAutoSourceSearch(ranked)
+    }
+
     fun openSourceSheet() {
-        if (_uiState.value.matchedGroup == null) return
-        _uiState.update { it.copy(sourceSheetOpen = true, selectedHitIndex = 0) }
+        val group = _uiState.value.matchedGroup ?: return
+        if (group.hits.isEmpty()) return
+        _uiState.update { it.copy(sourceSheetOpen = true) }
     }
 
     fun dismissSourceSheet() {
@@ -142,28 +177,16 @@ internal class BookDetailViewModel @Inject constructor(
         _uiState.update { it.copy(sourceSheetOpen = false) }
     }
 
-    fun selectHit(index: Int) {
+    fun selectHit(hit: OnlineSearchHit) {
         if (_uiState.value.isAdding) return
-        _uiState.update { it.copy(selectedHitIndex = index) }
+        _uiState.update { it.copy(sourceSelection = it.sourceSelection.onUserSelect(hit)) }
     }
 
     fun addFirstAndRead(onOpenReader: (String) -> Unit) {
-        addHit(hitIndex = 0, openReaderAfter = true, onOpenReader = onOpenReader)
+        addSelectedToShelf(openReaderAfter = true, onOpenReader = onOpenReader)
     }
 
     fun addSelectedToShelf(openReaderAfter: Boolean, onOpenReader: (String) -> Unit) {
-        addHit(
-            hitIndex = _uiState.value.selectedHitIndex,
-            openReaderAfter = openReaderAfter,
-            onOpenReader = onOpenReader,
-        )
-    }
-
-    private fun addHit(
-        hitIndex: Int,
-        openReaderAfter: Boolean,
-        onOpenReader: (String) -> Unit,
-    ) {
         val state = _uiState.value
         if (state.isAdding) return
         val group = state.matchedGroup ?: return
@@ -172,7 +195,14 @@ internal class BookDetailViewModel @Inject constructor(
             onOpenReader(existingId)
             return
         }
-        val hit = group.hits.getOrNull(hitIndex) ?: return
+        if (state.selectedHitMissing) {
+            _toastEvents.trySend(SOURCE_INVALID_SIGNAL)
+            if (group.hits.isNotEmpty()) {
+                _uiState.update { it.copy(sourceSheetOpen = true) }
+            }
+            return
+        }
+        val hit = state.activeHit ?: return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isAdding = true) }
@@ -213,5 +243,6 @@ internal class BookDetailViewModel @Inject constructor(
 
     companion object {
         const val ADDED_SIGNAL = "__ADDED_TO_SHELF__"
+        const val SOURCE_INVALID_SIGNAL = "__SELECTED_SOURCE_INVALID__"
     }
 }

@@ -1,0 +1,481 @@
+package com.yuejing.reader.feature.bookshelf
+
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
+import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
+import com.yuejing.reader.core.model.ReadStatus
+import com.yuejing.reader.core.model.ShelfItem
+import com.yuejing.reader.core.model.ShelfViewMode
+import com.yuejing.reader.core.model.ShelfWallpaper
+
+@Composable
+internal fun BookshelfBrandHeader(
+    viewMode: ShelfViewMode,
+    wallpaper: ShelfWallpaper,
+    recentBook: ShelfItem.BookItem?,
+    onContinueReading: () -> Unit,
+    moreMenuExpanded: Boolean,
+    onOpenSearch: () -> Unit,
+    onOpenMoreMenu: () -> Unit,
+    onDismissMoreMenu: () -> Unit,
+    onToggleViewMode: () -> Unit,
+    onSelectWallpaper: (ShelfWallpaper) -> Unit,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val ink = tokens.shelfWallpaperBackdrop
+    val isLargeFont = LocalDensity.current.fontScale >= 1.25f
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ink),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 224.dp)
+                .aspectRatio(2f),
+        ) {
+            Image(
+                painter = painterResource(wallpaper.drawableRes()),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.matchParentSize(),
+            )
+            // Subtle top scrim so status bar icons & brand title stay crisp
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to ink.copy(alpha = 0.45f),
+                            0.28f to Color.Transparent,
+                        ),
+                    ),
+            )
+            // Bottom-up gradient scrim covering only the lower ~45% to keep face/eyes/hands/book clear
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        if (recentBook != null && !isLargeFont) {
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.54f to Color.Transparent,
+                                0.78f to ink.copy(alpha = 0.72f),
+                                1f to ink.copy(alpha = 0.94f),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.72f to Color.Transparent,
+                                1f to ink,
+                            )
+                        },
+                    ),
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(start = YueJingSpacing.ScreenHorizontal, end = 10.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.bookshelf_brand_title),
+                    style = TextStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                        letterSpacing = 1.sp,
+                        color = tokens.shelfHeaderText,
+                        shadow = Shadow(
+                            color = ink.copy(alpha = 0.65f),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 6f,
+                        ),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(YueJingSpacing.MinTouchTarget)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenSearch),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(tokens.shelfHeaderActionBackdrop),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = stringResource(R.string.bookshelf_action_search),
+                            tint = tokens.shelfHeaderText,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(YueJingSpacing.MinTouchTarget)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenMoreMenu),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(tokens.shelfHeaderActionBackdrop),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = stringResource(R.string.bookshelf_action_more),
+                                tint = tokens.shelfHeaderText,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    BookshelfMoreMenu(
+                        expanded = moreMenuExpanded,
+                        viewMode = viewMode,
+                        currentWallpaper = wallpaper,
+                        onDismiss = onDismissMoreMenu,
+                        onToggleViewMode = onToggleViewMode,
+                        onSelectWallpaper = onSelectWallpaper,
+                    )
+                }
+            }
+
+            if (recentBook != null && !isLargeFont) {
+                RecentReadingSection(
+                    bookItem = recentBook,
+                    onContinueReading = onContinueReading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = YueJingSpacing.ScreenHorizontal,
+                            end = YueJingSpacing.ScreenHorizontal,
+                            bottom = 10.dp,
+                        ),
+                )
+            }
+        }
+
+        if (recentBook != null && isLargeFont) {
+            RecentReadingSection(
+                bookItem = recentBook,
+                onContinueReading = onContinueReading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ink)
+                    .padding(horizontal = YueJingSpacing.ScreenHorizontal, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun BookshelfMoreMenu(
+    expanded: Boolean,
+    viewMode: ShelfViewMode,
+    currentWallpaper: ShelfWallpaper,
+    onDismiss: () -> Unit,
+    onToggleViewMode: () -> Unit,
+    onSelectWallpaper: (ShelfWallpaper) -> Unit,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val isGrid = viewMode == ShelfViewMode.GRID
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = stringResource(
+                        if (isGrid) {
+                            R.string.bookshelf_action_switch_to_list
+                        } else {
+                            R.string.bookshelf_action_switch_to_grid
+                        },
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (isGrid) BookshelfIcons.ListView else BookshelfIcons.GridView,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            },
+            onClick = onToggleViewMode,
+        )
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = tokens.divider,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.bookshelf_wallpaper_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                ShelfWallpaper.entries.forEach { option ->
+                    val selected = option == currentWallpaper
+                    val label = stringResource(option.labelRes())
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .width(72.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectWallpaper(option) }
+                            .padding(2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(
+                                    width = if (selected) 2.dp else 0.5.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        tokens.divider
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                ),
+                        ) {
+                            Image(
+                                painter = painterResource(option.drawableRes()),
+                                contentDescription = label,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(3.dp)
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(10.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecentReadingSection(
+    bookItem: ShelfItem.BookItem,
+    onContinueReading: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val chapterTitle = bookItem.lastChapterTitle?.trim()?.takeIf { it.isNotEmpty() }
+    val statusText = bookReadStatusText(bookItem.book.readStatus, bookItem.progressPercent)
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onContinueReading)
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = bookItem.book.title,
+                style = TextStyle(
+                    fontSize = 16.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.shelfHeaderText,
+                    shadow = Shadow(
+                        color = tokens.shelfWallpaperBackdrop.copy(alpha = 0.65f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 4f,
+                    ),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (chapterTitle != null) {
+                    Text(
+                        text = chapterTitle,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = tokens.shelfHeaderSubtext,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = " · ",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = tokens.shelfHeaderSubtext,
+                    )
+                }
+                Text(
+                    text = statusText,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = tokens.shelfHeaderSubtext,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Box(
+            modifier = Modifier
+                .heightIn(min = YueJingSpacing.MinTouchTarget)
+                .clip(CircleShape)
+                .clickable(onClick = onContinueReading),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .clip(CircleShape)
+                    .background(tokens.shelfRecentButtonContainer)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (bookItem.book.readStatus == ReadStatus.FINISHED) {
+                            R.string.bookshelf_open
+                        } else {
+                            R.string.bookshelf_continue_reading
+                        },
+                    ),
+                    color = tokens.shelfRecentButtonContent,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@DrawableRes
+internal fun ShelfWallpaper.drawableRes(): Int = when (this) {
+    ShelfWallpaper.STARLIGHT -> R.drawable.shelf_starlight
+    ShelfWallpaper.SAKURA -> R.drawable.shelf_sakura
+    ShelfWallpaper.CYBER -> R.drawable.shelf_cyber
+}
+
+@StringRes
+internal fun ShelfWallpaper.labelRes(): Int = when (this) {
+    ShelfWallpaper.STARLIGHT -> R.string.bookshelf_wallpaper_starlight
+    ShelfWallpaper.SAKURA -> R.string.bookshelf_wallpaper_sakura
+    ShelfWallpaper.CYBER -> R.string.bookshelf_wallpaper_cyber
+}

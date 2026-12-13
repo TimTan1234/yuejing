@@ -1,0 +1,197 @@
+package com.yuejing.reader.feature.library
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
+import com.yuejing.reader.core.model.ShelfBookDetail
+import java.io.File
+
+@Composable
+internal fun DetailHeader(
+    title: String,
+    author: String,
+    coverModel: Any?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(tokens.detailHeaderBackdrop),
+    ) {
+        if (coverModel != null) {
+            AsyncImage(
+                model = coverModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .scale(1.18f)
+                    .blur(22.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            tokens.detailHeaderScrimTop,
+                            tokens.detailHeaderScrimBottom,
+                        ),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(bottom = 24.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.library_back),
+                        tint = tokens.detailHeaderOnSurface,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DetailCover(
+                    title = title,
+                    coverModel = coverModel,
+                    modifier = Modifier.width(92.dp),
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 22.sp,
+                        lineHeight = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = tokens.detailHeaderOnSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (author.isNotBlank() && author != "未知") {
+                        Text(
+                            text = author,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.detailHeaderSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DetailCover(
+    title: String,
+    coverModel: Any?,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+    Box(
+        modifier = modifier
+            .aspectRatio(0.75f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(tokens.discoveryCoverPlaceholder),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.padding(8.dp),
+            color = tokens.discoveryOnCoverPlaceholder,
+            fontFamily = FontFamily.Serif,
+            maxLines = 3,
+            fontSize = 14.sp,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (coverModel != null) {
+            AsyncImage(
+                model = coverModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun resolveDetailCoverModel(
+    shelfDetail: ShelfBookDetail?,
+    rankedDetail: RankedBookDetail?,
+): Any? {
+    val context = LocalContext.current
+    if (shelfDetail != null) {
+        val localPath = shelfDetail.coverPath?.takeIf { it.isNotBlank() && File(it).exists() }
+        if (localPath != null) return File(localPath)
+        val remoteUrl = shelfDetail.coverUrl?.takeIf { it.isNotBlank() }
+        if (remoteUrl != null) return remoteUrl
+        return null
+    }
+    if (rankedDetail != null) {
+        val id = rankedDetail.book.id
+        val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
+        return if ("$id.jpg" in covers) {
+            "file:///android_asset/qidian/covers/$id.jpg"
+        } else {
+            rankedDetail.book.cover.takeIf { it.isNotBlank() }
+        }
+    }
+    return null
+}

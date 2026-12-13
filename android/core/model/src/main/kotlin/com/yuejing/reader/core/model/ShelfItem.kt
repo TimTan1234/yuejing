@@ -4,6 +4,8 @@ enum class ShelfViewMode { GRID, LIST }
 
 enum class ShelfSortOrder { RECENT_READ, ADDED, TITLE }
 
+enum class ShelfWallpaper { STARLIGHT, SAKURA, CYBER }
+
 sealed interface ShelfItem {
     data class BookItem(
         val book: Book,

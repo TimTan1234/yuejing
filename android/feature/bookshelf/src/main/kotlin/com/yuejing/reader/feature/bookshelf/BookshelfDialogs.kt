@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -430,14 +431,26 @@ internal fun BookActionMenuSheet(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(action.icon, null, Modifier.size(22.dp), colors.onSurface)
-                                    Text(action.label, fontSize = 12.sp, textAlign = TextAlign.Center)
+                                    Text(
+                                        text = action.label,
+                                        fontSize = 12.sp,
+                                        color = colors.onSurface,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
                     }
                     actions.filter { it.isDestructive }.forEach { action ->
                         HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
-                        TextButton(onClick = action.onClick, modifier = Modifier.fillMaxWidth()) {
+                        TextButton(
+                            onClick = action.onClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
                             Icon(action.icon, null, Modifier.size(18.dp), colors.error)
                             Spacer(Modifier.width(6.dp))
                             Text(action.label, color = colors.error)

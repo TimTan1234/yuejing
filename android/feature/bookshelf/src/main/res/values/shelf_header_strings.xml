@@ -2,4 +2,8 @@
 <resources>
     <string name="bookshelf_header_welcome">开始阅读</string>
     <string name="bookshelf_header_welcome_hint">到「精选」找书，或从书库导入本地书籍</string>
+    <string name="bookshelf_wallpaper_title">书架壁纸</string>
+    <string name="bookshelf_wallpaper_starlight">星夜书阁</string>
+    <string name="bookshelf_wallpaper_sakura">樱窗</string>
+    <string name="bookshelf_wallpaper_cyber">霓虹</string>
 </resources>

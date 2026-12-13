@@ -1,27 +1,32 @@
 package com.yuejing.reader.feature.settings
 
 import android.widget.Toast
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.sp
-import com.yuejing.reader.core.designsystem.theme.AppAppearance
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,18 +38,38 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuejing.reader.core.data.ReadingOverview
+import com.yuejing.reader.core.designsystem.theme.AppAppearance
+import com.yuejing.reader.core.designsystem.theme.ReportStatusBarAppearance
+import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 
 @Composable
@@ -57,10 +82,22 @@ fun MineScreen(
     val viewModel: MineViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val light = YueJingThemeTokens.extendedColors.pageBackground.luminance() > 0.5f
+    var homeScrolledPastHeader by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshTodayIfNeeded()
     }
+
+    val darkStatusIcons = when {
+        uiState.currentPage != MinePage.Home -> light
+        homeScrolledPastHeader -> light
+        else -> false
+    }
+    ReportStatusBarAppearance(
+        routeKey = SystemBarRouteKeys.MINE,
+        darkIcons = darkStatusIcons,
+    )
 
     LaunchedEffect(uiState.transientMessage) {
         val msg = uiState.transientMessage
@@ -82,6 +119,7 @@ fun MineScreen(
                 todayEpochDay = uiState.todayEpochDay,
                 overview = uiState.overview,
                 onNavigate = viewModel::navigateTo,
+                onScrolledPastHeaderChanged = { homeScrolledPastHeader = it },
             )
 
             MinePage.StatsDetail -> StatsDetailPage(
@@ -131,60 +169,123 @@ private fun MineHomeContent(
     todayEpochDay: Long,
     overview: ReadingOverview,
     onNavigate: (MinePage) -> Unit,
+    onScrolledPastHeaderChanged: (Boolean) -> Unit,
 ) {
-    Column(
+    val tokens = YueJingThemeTokens.extendedColors
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val isScrolledPastHeader by remember(statusBarTopPx) {
+        derivedStateOf {
+            headerHeightPx > 0 && scrollState.value >= (headerHeightPx - statusBarTopPx).coerceAtLeast(1)
+        }
+    }
+    LaunchedEffect(isScrolledPastHeader) {
+        onScrolledPastHeaderChanged(isScrolledPastHeader)
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(tokens.pageBackground),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .verticalScroll(scrollState),
         ) {
-            Text(
-                text = stringResource(R.string.mine_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            val metrics = listOf(
-                R.string.mine_today_reading to formatReadingDuration(overview.todaySeconds),
-                R.string.mine_total_reading to formatReadingDuration(overview.totalSeconds),
-                R.string.mine_streak_days to stringResource(R.string.mine_streak_days_value, overview.streakDays),
-            )
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .clickable { onNavigate(MinePage.StatsDetail) },
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { headerHeightPx = it.height },
             ) {
-                Row(
-                    Modifier.fillMaxWidth().background(
-                        Brush.linearGradient(listOf(Color(0xFF102931), Color(0xFF245453))),
-                    ).padding(vertical = 20.dp, horizontal = 6.dp),
+                MineCloudSeaHeader(
+                    overview = overview,
+                    onClick = { onNavigate(MinePage.StatsDetail) },
+                )
+            }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = YueJingSpacing.ScreenHorizontal,
+                    vertical = YueJingSpacing.SectionGap,
+                ),
+            verticalArrangement = Arrangement.spacedBy(YueJingSpacing.SectionGap),
+        ) {
+            // 近 7 天阅读趋势
+            Surface(
+                color = tokens.cardSurface,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(MinePage.StatsDetail) }
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    metrics.forEach { (label, value) ->
-                        Column(
-                            Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mine_last_7_days),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(stringResource(label), color = Color(0xFFCDDEDB), fontSize = 12.sp)
-                            Text(value, color = Color(0xFFFFE4B2), fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text(
+                                text = stringResource(R.string.mine_entry_stats),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
-                }
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.mine_last_7_days), style = MaterialTheme.typography.bodySmall)
-                    SevenDayBarChart(days = overview.last7Days, todayEpochDay = todayEpochDay)
+                    SevenDayBarChart(
+                        days = overview.last7Days,
+                        todayEpochDay = todayEpochDay,
+                    )
                 }
             }
 
-            Surface(shape = RoundedCornerShape(12.dp)) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.mine_appearance), style = MaterialTheme.typography.titleMedium)
-                    Row(Modifier.fillMaxWidth().selectableGroup()) {
+            // 界面外观
+            Surface(
+                color = tokens.cardSurface,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.mine_appearance),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(tokens.cardSurfaceElevated)
+                            .padding(3.dp)
+                            .selectableGroup(),
+                    ) {
                         AppAppearance.entries.forEach { mode ->
                             val selected = appearance == mode
                             val label = when (mode) {
@@ -193,14 +294,35 @@ private fun MineHomeContent(
                                 AppAppearance.LIGHT -> R.string.mine_light
                             }
                             Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                                    .selectable(selected, role = Role.RadioButton) { onAppearance(mode) }
-                                    .padding(vertical = 12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = YueJingSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    )
+                                    .selectable(selected = selected, role = Role.RadioButton) {
+                                        onAppearance(mode)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(stringResource(label), fontSize = 13.sp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = stringResource(label),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -209,7 +331,7 @@ private fun MineHomeContent(
 
             // 入口列表
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = tokens.cardSurface,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -220,7 +342,7 @@ private fun MineHomeContent(
                     )
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = YueJingThemeTokens.extendedColors.divider,
+                        color = tokens.divider,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     MineEntryRow(
@@ -229,7 +351,7 @@ private fun MineHomeContent(
                     )
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = YueJingThemeTokens.extendedColors.divider,
+                        color = tokens.divider,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     MineEntryRow(
@@ -238,7 +360,7 @@ private fun MineHomeContent(
                     )
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = YueJingThemeTokens.extendedColors.divider,
+                        color = tokens.divider,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     MineEntryRow(
@@ -248,7 +370,158 @@ private fun MineHomeContent(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(4.dp))
+        }
+        }
+
+        if (isScrolledPastHeader) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(tokens.pageBackground),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MineCloudSeaHeader(
+    overview: ReadingOverview,
+    onClick: () -> Unit,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.mineHeaderBackdrop)
+            .clickable(onClick = onClick),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.profile_library),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.CenterEnd,
+            modifier = Modifier.matchParentSize(),
+        )
+
+        // Left-to-right scrim: keeps left text legible while leaving the pavilion on the right bright
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color(0xCC090D1E),
+                        0.48f to Color(0x99090D1E),
+                        0.72f to Color(0x2E090D1E),
+                        1.0f to Color.Transparent,
+                    ),
+                ),
+        )
+
+        // Subtle top/bottom scrim for status bar icons and soft edge transition
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x52090D1E),
+                        0.32f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to Color(0x70090D1E),
+                    ),
+                ),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .heightIn(min = 196.dp)
+                .padding(
+                    start = YueJingSpacing.ScreenHorizontal,
+                    end = YueJingSpacing.ScreenHorizontal,
+                    top = 12.dp,
+                    bottom = 22.dp,
+                ),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(0.64f),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.profile_jingling),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = 1.dp,
+                                color = tokens.goldAccent.copy(alpha = 0.55f),
+                                shape = CircleShape,
+                            ),
+                    )
+                    Text(
+                        text = stringResource(R.string.mine_title),
+                        color = tokens.mineHeaderText,
+                        fontSize = 21.sp,
+                        lineHeight = 28.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Text(
+                    text = stringResource(R.string.mine_today_reading),
+                    color = tokens.goldAccentSubtle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = formatReadingDuration(overview.todaySeconds),
+                    color = tokens.mineHeaderText,
+                    fontSize = 30.sp,
+                    lineHeight = 36.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "${stringResource(R.string.mine_total_reading)} ${formatReadingDuration(overview.totalSeconds)}",
+                        color = tokens.mineHeaderSubtext,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                    Text(
+                        text = "${stringResource(R.string.mine_streak_days)} ${stringResource(R.string.mine_streak_days_value, overview.streakDays)}",
+                        color = tokens.mineHeaderSubtext,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+            }
         }
     }
 }
@@ -261,8 +534,9 @@ private fun MineEntryRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {

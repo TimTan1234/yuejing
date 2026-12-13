@@ -15,6 +15,7 @@ import com.yuejing.reader.core.model.ShelfGroup
 import com.yuejing.reader.core.model.ShelfItem
 import com.yuejing.reader.core.model.ShelfSortOrder
 import com.yuejing.reader.core.model.ShelfViewMode
+import com.yuejing.reader.core.model.ShelfWallpaper
 import com.yuejing.reader.core.model.UpdateSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,7 @@ data class BookshelfUiState(
     val allBookIds: Set<String> = emptySet(),
     val viewMode: ShelfViewMode = ShelfViewMode.GRID,
     val sortOrder: ShelfSortOrder = ShelfSortOrder.RECENT_READ,
+    val wallpaper: ShelfWallpaper = ShelfWallpaper.STARLIGHT,
     val isSearching: Boolean = false,
     val searchQuery: String = "",
     val isManaging: Boolean = false,
@@ -44,6 +46,12 @@ data class BookshelfUiState(
     val allSelectedPinned: Boolean = false,
     val openGroup: ShelfItem.GroupItem? = null,
     val isRefreshing: Boolean = false,
+)
+
+private data class ShelfPrefs(
+    val viewMode: ShelfViewMode = ShelfViewMode.GRID,
+    val sortOrder: ShelfSortOrder = ShelfSortOrder.RECENT_READ,
+    val wallpaper: ShelfWallpaper = ShelfWallpaper.STARLIGHT,
 )
 
 private data class InteractionState(
@@ -70,14 +78,20 @@ class BookshelfViewModel @Inject constructor(
     private val _cachingAlreadyEvents = Channel<Unit>(Channel.BUFFERED)
     val cachingAlreadyEvents = _cachingAlreadyEvents.receiveAsFlow()
 
-    val uiState: StateFlow<BookshelfUiState> = combine(
-        bookshelfRepository.observeShelfItems(),
+    private val shelfPrefs = combine(
         preferencesDataSource.viewMode,
         preferencesDataSource.sortOrder,
+        preferencesDataSource.wallpaper,
+        ::ShelfPrefs,
+    )
+
+    val uiState: StateFlow<BookshelfUiState> = combine(
+        bookshelfRepository.observeShelfItems(),
+        shelfPrefs,
         interaction,
         _isRefreshing,
-    ) { rawItems, viewMode, sortOrder, ui, isRefreshing ->
-        val sortedItems = sortShelf(rawItems, sortOrder)
+    ) { rawItems, prefs, ui, isRefreshing ->
+        val sortedItems = sortShelf(rawItems, prefs.sortOrder)
         val allBookItems = sortedItems.flatMap { item ->
             when (item) {
                 is ShelfItem.BookItem -> listOf(item)
@@ -110,8 +124,9 @@ class BookshelfViewModel @Inject constructor(
             searchResults = searchResults,
             allGroups = allGroups,
             allBookIds = allBookIds,
-            viewMode = viewMode,
-            sortOrder = sortOrder,
+            viewMode = prefs.viewMode,
+            sortOrder = prefs.sortOrder,
+            wallpaper = prefs.wallpaper,
             isSearching = ui.isSearching,
             searchQuery = ui.searchQuery,
             isManaging = ui.isManaging,
@@ -171,6 +186,12 @@ class BookshelfViewModel @Inject constructor(
     fun setSortOrder(order: ShelfSortOrder) {
         viewModelScope.launch {
             preferencesDataSource.setSortOrder(order)
+        }
+    }
+
+    fun setWallpaper(wallpaper: ShelfWallpaper) {
+        viewModelScope.launch {
+            preferencesDataSource.setWallpaper(wallpaper)
         }
     }
 

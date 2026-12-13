@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.luminance
@@ -18,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.yuejing.reader.core.designsystem.theme.AppAppearance
+import com.yuejing.reader.core.designsystem.theme.LocalStatusBarAppearanceReporter
+import com.yuejing.reader.core.designsystem.theme.StatusBarAppearanceReporter
+import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,21 +78,51 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
     val isFullScreen = destination?.hasRoute(ReaderRoute::class) == true ||
         destination?.hasRoute(BookDetailRoute::class) == true
 
-    val shelf = destination?.hasRoute(BookshelfRoute::class) == true
+    val activeRouteKey = when {
+        destination?.hasRoute(ReaderRoute::class) == true -> SystemBarRouteKeys.READER
+        destination?.hasRoute(BookDetailRoute::class) == true -> SystemBarRouteKeys.BOOK_DETAIL
+        destination?.hasRoute(LibraryRoute::class) == true -> SystemBarRouteKeys.LIBRARY
+        destination?.hasRoute(MineRoute::class) == true -> SystemBarRouteKeys.MINE
+        else -> SystemBarRouteKeys.BOOKSHELF
+    }
     val tokens = YueJingThemeTokens.extendedColors
     val view = LocalView.current
     val light = tokens.pageBackground.luminance() > 0.5f
-    LaunchedEffect(destination, light) {
-        if (destination?.hasRoute(ReaderRoute::class) != true) {
+
+    val routeStatusBarOverrides = remember { mutableStateMapOf<String, Boolean>() }
+    val statusBarReporter = remember {
+        StatusBarAppearanceReporter { routeKey, darkIcons ->
+            if (darkIcons == null) {
+                routeStatusBarOverrides.remove(routeKey)
+            } else if (routeStatusBarOverrides[routeKey] != darkIcons) {
+                routeStatusBarOverrides[routeKey] = darkIcons
+            }
+        }
+    }
+
+    val defaultDarkStatusIcons = when (activeRouteKey) {
+        SystemBarRouteKeys.LIBRARY -> light
+        SystemBarRouteKeys.BOOKSHELF,
+        SystemBarRouteKeys.MINE,
+        SystemBarRouteKeys.BOOK_DETAIL,
+        -> false
+        else -> light
+    }
+    val resolvedDarkStatusIcons = routeStatusBarOverrides[activeRouteKey] ?: defaultDarkStatusIcons
+
+    LaunchedEffect(activeRouteKey, resolvedDarkStatusIcons, light) {
+        if (activeRouteKey != SystemBarRouteKeys.READER) {
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = light && !shelf && !isFullScreen
+                isAppearanceLightStatusBars = resolvedDarkStatusIcons
                 isAppearanceLightNavigationBars = light
             }
         }
     }
 
+    CompositionLocalProvider(LocalStatusBarAppearanceReporter provides statusBarReporter) {
     Scaffold(
-        containerColor = if (shelf) tokens.shelfWallpaperBackdrop else tokens.pageBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = tokens.pageBackground,
         bottomBar = {
             if (!isFullScreen) {
                 Column(Modifier.background(tokens.cardSurface).navigationBarsPadding()) {
@@ -165,5 +201,6 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 )
             }
         }
+    }
     }
 }

@@ -427,6 +427,7 @@ internal fun ChangeSourceBottomSheet(
         sheetState = sheetState,
         containerColor = colors.background,
     ) {
+        ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -816,6 +817,7 @@ internal fun ReaderSettingsBottomSheet(
         containerColor = colors.background,
         dragHandle = null,
     ) {
+        ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

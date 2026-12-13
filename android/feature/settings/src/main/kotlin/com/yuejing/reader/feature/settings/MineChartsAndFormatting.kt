@@ -15,26 +15,46 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.yuejing.reader.core.data.DayStat
+import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-@Composable
-internal fun formatReadingDuration(seconds: Long): String {
-    val totalMinutes = (seconds.coerceAtLeast(0L) / 60L).toInt()
-    val hours = totalMinutes / 60
-    val minutes = totalMinutes % 60
-    return if (seconds in 1L..59L) {
-        stringResource(R.string.mine_duration_under_minute)
-    } else if (hours > 0) {
-        stringResource(R.string.mine_duration_hours_minutes, hours, minutes)
-    } else {
-        stringResource(R.string.mine_duration_minutes, minutes)
+internal sealed interface ReadingDurationPart {
+    data object UnderOneMinute : ReadingDurationPart
+    data class Minutes(val minutes: Long) : ReadingDurationPart
+    data class HoursMinutes(val hours: Long, val minutes: Long) : ReadingDurationPart
+}
+
+internal fun classifyReadingDuration(seconds: Long): ReadingDurationPart {
+    val safeSeconds = seconds.coerceAtLeast(0L)
+    if (safeSeconds in 1L..59L) {
+        return ReadingDurationPart.UnderOneMinute
     }
+    val totalMinutes = safeSeconds / 60L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return if (hours > 0L) {
+        ReadingDurationPart.HoursMinutes(hours = hours, minutes = minutes)
+    } else {
+        ReadingDurationPart.Minutes(minutes = minutes)
+    }
+}
+
+@Composable
+internal fun formatReadingDuration(seconds: Long): String = when (val part = classifyReadingDuration(seconds)) {
+    ReadingDurationPart.UnderOneMinute -> stringResource(R.string.mine_duration_under_minute)
+    is ReadingDurationPart.HoursMinutes -> stringResource(
+        R.string.mine_duration_hours_minutes,
+        part.hours,
+        part.minutes,
+    )
+    is ReadingDurationPart.Minutes -> stringResource(R.string.mine_duration_minutes, part.minutes)
 }
 
 internal fun formatFileSize(bytes: Long): String {
@@ -57,8 +77,8 @@ internal fun SevenDayBarChart(
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
-    val baselineColor = MaterialTheme.colorScheme.outlineVariant
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+    val baselineColor = YueJingThemeTokens.extendedColors.divider
 
     val displayDays = if (days.size == 7) {
         days
@@ -122,8 +142,11 @@ internal fun SevenDayBarChart(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (isToday) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -141,8 +164,8 @@ internal fun ThirtyDayBarChart(
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
-    val baselineColor = MaterialTheme.colorScheme.outlineVariant
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+    val baselineColor = YueJingThemeTokens.extendedColors.divider
 
     val displayDays = if (days.size == 30) {
         days

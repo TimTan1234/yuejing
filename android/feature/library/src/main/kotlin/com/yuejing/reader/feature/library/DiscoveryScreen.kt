@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,11 +17,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
@@ -72,7 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.BookBoard
@@ -273,7 +280,10 @@ internal fun DiscoveryScreen(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onLibrary)
+                    .clickable {
+                        keyboardController?.hide()
+                        onLibrary()
+                    }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -304,6 +314,7 @@ internal fun DiscoveryScreen(
                     Modifier
                         .weight(1f)
                         .clickable {
+                            keyboardController?.hide()
                             channel = tab
                             category = ""
                             query = ""
@@ -330,14 +341,19 @@ internal fun DiscoveryScreen(
 
         LazyColumn(
             state = if (filtering || focused != null) resultsList else featuredList,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 8.dp),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 10.dp),
         ) {
             if (loaded == null) {
                 item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             } else if (filtering || focused != null) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = category.ifEmpty {
@@ -355,7 +371,12 @@ internal fun DiscoveryScreen(
                                 )
                             }
                         }
-                        TextButton(onClick = { category = ""; query = ""; expanded = "" }) {
+                        TextButton(onClick = {
+                            keyboardController?.hide()
+                            category = ""
+                            query = ""
+                            expanded = ""
+                        }) {
                             Text(stringResource(R.string.discovery_back_to_featured))
                         }
                     }
@@ -365,14 +386,23 @@ internal fun DiscoveryScreen(
                         Text(
                             text = stringResource(R.string.discovery_empty_search),
                             color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 16.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
                         )
                     }
                 }
-                items(rows, key = { it.id }) { book ->
-                    Surface(
-                        color = tokens.cardSurface,
+                itemsIndexed(rows, key = { _, book -> book.id }) { index, book ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(tokens.cardSurface),
                     ) {
+                        if (index > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                thickness = 0.5.dp,
+                                color = tokens.divider,
+                            )
+                        }
                         DiscoveryBookRow(
                             book = book,
                             metaSeparator = metaSeparator,
@@ -384,10 +414,16 @@ internal fun DiscoveryScreen(
             } else {
                 if (bannerEntries.isNotEmpty()) {
                     item(key = "banner_${channel.name}") {
-                        DiscoveryBannerPager(
-                            entries = bannerEntries,
-                            onBookClick = ::openDetail,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            DiscoveryBannerPager(
+                                entries = bannerEntries,
+                                onBookClick = ::openDetail,
+                            )
+                        }
                     }
                 }
 
@@ -395,6 +431,7 @@ internal fun DiscoveryScreen(
                     QuickActionAndTickerCard(
                         oneLinerBook = oneLiners.getOrNull(if (oneLiners.isEmpty()) 0 else tickerIndex % oneLiners.size),
                         onAction = { action ->
+                            keyboardController?.hide()
                             if (action == QuickAction.CATEGORY) {
                                 pickCategory = true
                             } else {
@@ -417,58 +454,57 @@ internal fun DiscoveryScreen(
                         Text(
                             text = stringResource(R.string.discovery_empty_channel),
                             color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                 }
 
                 items(sections, key = { it.slug }) { board ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = tokens.cardSurface,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(tokens.cardSurface)
+                            .padding(bottom = 6.dp),
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 8.dp),
+                                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
+                            Text(
+                                text = board.name,
+                                modifier = Modifier.weight(1f),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.discovery_more),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = board.name,
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.onSurface,
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = tokens.cardSurfaceElevated,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable { expanded = board.slug },
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.discovery_more),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-                            board.books.take(3).forEach { book ->
-                                DiscoveryBookRow(
-                                    book = book,
-                                    metaSeparator = metaSeparator,
-                                    showRankNumber = false,
-                                    showRankTag = true,
-                                    onClick = { openDetail(book) },
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { expanded = board.slug }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        val previewBooks = board.books.take(3)
+                        previewBooks.forEachIndexed { index, book ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = tokens.divider,
                                 )
                             }
+                            DiscoveryBookRow(
+                                book = book,
+                                metaSeparator = metaSeparator,
+                                showRankNumber = false,
+                                showRankTag = true,
+                                onClick = { openDetail(book) },
+                            )
                         }
                     }
                 }
@@ -531,36 +567,57 @@ private fun DiscoveryBannerPager(
     onBookClick: (RankedBook) -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
+    val fontScale = LocalDensity.current.fontScale
+    val lifecycleOwner = LocalLifecycleOwner.current
     val pagerState = rememberPagerState(pageCount = { entries.size })
 
-    LaunchedEffect(entries.size) {
+    LaunchedEffect(entries) {
+        if (entries.isNotEmpty() && pagerState.currentPage >= entries.size) {
+            pagerState.scrollToPage(0)
+        }
+    }
+
+    // Pause auto-scroll when lifecycle is not RESUMED and disable when only 1 banner exists.
+    LaunchedEffect(entries.size, lifecycleOwner) {
         if (entries.size <= 1) return@LaunchedEffect
-        while (true) {
-            delay(BANNER_ROTATE_INTERVAL_MS)
-            if (!pagerState.isScrollInProgress) {
-                pagerState.animateScrollToPage((pagerState.currentPage + 1) % entries.size)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(BANNER_ROTATE_INTERVAL_MS)
+                if (!pagerState.isScrollInProgress && entries.size > 1) {
+                    pagerState.animateScrollToPage((pagerState.currentPage + 1) % entries.size)
+                }
             }
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp)),
     ) {
+        // Keep 4:1 aspect ratio at standard widths, while expanding cleanly on narrow screens
+        // (320dp) or enlarged font scales (1.15x/1.3x/1.5x) so 2-line titles never clip vertically.
+        val ratioHeight = maxWidth / 4f
+        val minTextHeight = ((16f + 4f + 44f) * fontScale + 22f).dp
+        val bannerHeight = if (ratioHeight >= minTextHeight) ratioHeight else minTextHeight
+
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
             val entry = entries[page]
+            val bannerRes = remember(entry.book.category) {
+                DiscoveryBannerMapper.bannerResFor(entry.book.category)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(bannerHeight)
                     .background(tokens.discoveryHeroBackground)
                     .clickable { onBookClick(entry.book) },
             ) {
                 Image(
-                    painter = painterResource(R.drawable.discovery_landscape),
+                    painter = painterResource(bannerRes),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.matchParentSize(),
@@ -570,47 +627,44 @@ private fun DiscoveryBannerPager(
                         .matchParentSize()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xB3071927),
-                                    Color.Transparent,
+                                colorStops = arrayOf(
+                                    0.0f to tokens.discoveryHeroScrimStart,
+                                    0.42f to tokens.discoveryHeroScrimMid,
+                                    0.68f to tokens.discoveryHeroScrimEnd,
                                 ),
                             ),
                         ),
                 )
-                Row(
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 14.dp, top = 8.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(0.60f)
+                        .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                R.string.discovery_hero_rank,
-                                entry.board.name,
-                                entry.book.rank,
-                            ),
-                            color = tokens.discoveryHeroAccent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = entry.book.title,
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 24.sp,
-                            color = tokens.discoveryHeroOnBackground,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    DiscoveryCover(entry.book, Modifier.width(49.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.discovery_hero_rank,
+                            entry.board.name,
+                            entry.book.rank,
+                        ),
+                        color = tokens.goldAccent,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = entry.book.title,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 22.sp,
+                        color = tokens.discoveryHeroOnBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -618,8 +672,8 @@ private fun DiscoveryBannerPager(
         if (entries.size > 1) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp),
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -645,84 +699,79 @@ private fun QuickActionAndTickerCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val tokens = YueJingThemeTokens.extendedColors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = tokens.cardSurface,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.cardSurface),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            QuickAction.entries.forEach { action ->
+                val tint = when (action) {
+                    QuickAction.CATEGORY -> tokens.discoveryCategoryBadge
+                    QuickAction.YUEPIAO -> tokens.discoveryYuepiaoBadge
+                    QuickAction.HOTSALES -> tokens.discoveryHotsalesBadge
+                    QuickAction.NEWBOOK -> tokens.discoveryNewbookBadge
+                }
+                Column(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onAction(action) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    QuickActionArt(action, tint)
+                    Text(
+                        text = stringResource(action.labelRes),
+                        fontSize = 12.sp,
+                        color = colors.onSurface,
+                    )
+                }
+            }
+        }
+        if (oneLinerBook != null) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                thickness = 0.5.dp,
+                color = tokens.divider,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .clickable { onOneLinerClick(oneLinerBook) }
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                QuickAction.entries.forEach { action ->
-                    val tint = when (action) {
-                        QuickAction.CATEGORY -> tokens.discoveryCategoryBadge
-                        QuickAction.YUEPIAO -> tokens.discoveryYuepiaoBadge
-                        QuickAction.HOTSALES -> tokens.discoveryHotsalesBadge
-                        QuickAction.NEWBOOK -> tokens.discoveryNewbookBadge
-                    }
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onAction(action) }
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        QuickActionArt(action, tint)
-                        Text(
-                            text = stringResource(action.labelRes),
-                            fontSize = 12.sp,
-                            color = colors.onSurface,
-                        )
-                    }
-                }
-            }
-            if (oneLinerBook != null) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 14.dp),
-                    thickness = 0.5.dp,
-                    color = tokens.divider,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOneLinerClick(oneLinerBook) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (oneLinerBook.category.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = colors.primary,
-                        ) {
-                            Text(
-                                text = oneLinerBook.category,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onPrimary,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
+                if (oneLinerBook.category.isNotBlank()) {
                     Text(
-                        text = firstSentence(oneLinerBook.intro),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        text = oneLinerBook.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.tagChipText,
+                        modifier = Modifier
+                            .background(tokens.tagChipBackground, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
+                Text(
+                    text = firstSentence(oneLinerBook.intro),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }
@@ -750,10 +799,17 @@ private fun QuickActionArt(action: QuickAction, tint: Color) {
         QuickAction.NEWBOOK -> Color(0xFF8AE7E3)
     }
     val ink = Color.White.copy(alpha = 0.92f)
-    Canvas(Modifier.size(38.dp)) {
+    Canvas(Modifier.size(36.dp)) {
         scale(size.width / 40f, pivot = Offset.Zero) {
-            drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = .26f), Color.Transparent),
-                Offset(20f, 30f), 19f), 19f, Offset(20f, 30f))
+            drawCircle(
+                Brush.radialGradient(
+                    listOf(tint.copy(alpha = .14f), Color.Transparent),
+                    Offset(20f, 30f),
+                    18f,
+                ),
+                18f,
+                Offset(20f, 30f),
+            )
             drawPath(silhouette, Brush.linearGradient(listOf(highlight, tint), Offset(9f, 6f), Offset(25f, 35f)))
             when (action) {
                 QuickAction.CATEGORY -> drawCircle(ink.copy(alpha = .45f), 2f, Offset(10f, 10f))
@@ -785,75 +841,70 @@ private fun EveryoneWatchingCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val tokens = YueJingThemeTokens.extendedColors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = tokens.cardSurface,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.cardSurface)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Text(
+            text = stringResource(R.string.discovery_everyone_watching),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = colors.onSurface,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = stringResource(R.string.discovery_everyone_watching),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.onSurface,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                for (i in 0 until 4) {
-                    val book = books.getOrNull(i)
-                    if (book != null) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onBookClick(book) },
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            DiscoveryCover(book, Modifier.fillMaxWidth())
-                            Text(
-                                text = book.title,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
+            for (i in 0 until 4) {
+                val book = books.getOrNull(i)
+                if (book != null) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onBookClick(book) },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DiscoveryCover(book, Modifier.fillMaxWidth())
+                        Text(
+                            text = book.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
-            if (canRefresh) {
-                HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onRefresh)
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.discovery_refresh_batch),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                    )
-                }
+        }
+        if (canRefresh) {
+            HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onRefresh)
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = colors.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.discovery_refresh_batch),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.primary,
+                )
             }
         }
     }
@@ -868,11 +919,12 @@ private fun DiscoveryBookRow(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val tokens = YueJingThemeTokens.extendedColors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showRankNumber) {
@@ -896,7 +948,7 @@ private fun DiscoveryBookRow(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = remember(book.intro) { cleanIntro(book.intro) },
+                text = remember(book.intro, book.title) { cleanIntro(book.intro, book.title) },
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -910,6 +962,7 @@ private fun DiscoveryBookRow(
             ) {
                 val meta = listOf(book.category, book.status)
                     .filter(String::isNotBlank)
+                    .distinct()
                     .joinToString(metaSeparator)
                 Text(
                     text = meta,
@@ -919,12 +972,13 @@ private fun DiscoveryBookRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (showRankTag && book.rank in 1..3) {
+                if (showRankTag && !showRankNumber && book.rank in 1..3) {
                     Text(
                         text = "No. ${book.rank}",
-                        color = colors.onSurface,
+                        color = tokens.onGoldAccent,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.background(Color(0x38DAA23F), RoundedCornerShape(4.dp))
+                        modifier = Modifier
+                            .background(tokens.goldAccentSubtle, RoundedCornerShape(4.dp))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
@@ -932,9 +986,6 @@ private fun DiscoveryBookRow(
         }
     }
 }
-
-private val longEllipsis = Regex("[.…。]{3,}")
-internal fun cleanIntro(intro: String): String = intro.trim().replace(longEllipsis, "……")
 
 private fun firstSentence(intro: String): String {
     val trimmed = cleanIntro(intro)

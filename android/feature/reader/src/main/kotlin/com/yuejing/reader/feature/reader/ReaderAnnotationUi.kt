@@ -54,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -69,7 +70,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -218,6 +223,7 @@ internal fun HighlightEditorBottomSheet(
         sheetState = sheetState,
         containerColor = colors.background,
     ) {
+        ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -362,6 +368,7 @@ internal fun ReaderCatalogBottomSheet(
         sheetState = sheetState,
         containerColor = colors.background,
     ) {
+        ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -978,6 +985,35 @@ internal fun BookSearchOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 修正 Material3 ModalBottomSheet 独立 DialogWindow 在阅读器夜间配色下
+ * 仍使用黑色系统栏图标的问题：仅针对弹窗自身的 DialogWindow 按实际背景亮度设置，
+ * 避免每帧重复设置且不与主 Activity 窗口控制器竞争，关闭后恢复弹窗原状态。
+ */
+@Composable
+internal fun ModalBottomSheetSystemBarsEffect(
+    sheetBackground: Color,
+) {
+    val view = LocalView.current
+    val sheetIsLight = sheetBackground.luminance() > 0.5f
+    val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+
+    DisposableEffect(dialogWindow, view, sheetIsLight) {
+        val window = dialogWindow ?: return@DisposableEffect onDispose {}
+        val controller = WindowCompat.getInsetsController(window, view)
+        val prevLightStatus = controller.isAppearanceLightStatusBars
+        val prevLightNav = controller.isAppearanceLightNavigationBars
+
+        controller.isAppearanceLightStatusBars = sheetIsLight
+        controller.isAppearanceLightNavigationBars = sheetIsLight
+
+        onDispose {
+            controller.isAppearanceLightStatusBars = prevLightStatus
+            controller.isAppearanceLightNavigationBars = prevLightNav
         }
     }
 }

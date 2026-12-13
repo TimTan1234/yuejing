@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.yuejing.reader.core.datastore.di.BookshelfPrefsStore
 import com.yuejing.reader.core.model.ShelfSortOrder
 import com.yuejing.reader.core.model.ShelfViewMode
+import com.yuejing.reader.core.model.ShelfWallpaper
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -25,6 +26,11 @@ class BookshelfPreferencesDataSource @Inject constructor(
         ShelfSortOrder.entries.firstOrNull { it.name == name } ?: ShelfSortOrder.RECENT_READ
     }.distinctUntilChanged()
 
+    val wallpaper: Flow<ShelfWallpaper> = dataStore.data.map { preferences ->
+        val name = preferences[WALLPAPER]
+        ShelfWallpaper.entries.firstOrNull { it.name == name } ?: ShelfWallpaper.STARLIGHT
+    }.distinctUntilChanged()
+
     suspend fun setViewMode(mode: ShelfViewMode) {
         dataStore.edit { it[VIEW_MODE] = mode.name }
     }
@@ -33,8 +39,13 @@ class BookshelfPreferencesDataSource @Inject constructor(
         dataStore.edit { it[SORT_ORDER] = order.name }
     }
 
+    suspend fun setWallpaper(wallpaper: ShelfWallpaper) {
+        dataStore.edit { it[WALLPAPER] = wallpaper.name }
+    }
+
     private companion object {
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val SORT_ORDER = stringPreferencesKey("sort_order")
+        val WALLPAPER = stringPreferencesKey("shelf_wallpaper")
     }
 }

@@ -1,0 +1,35 @@
+name: Android debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-debug.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build debug APK and run unit tests
+        working-directory: android
+        run: ./gradlew --no-daemon --max-workers=1 :app:assembleDebug testDebugUnitTest
+      # Hosted runners create disposable debug keys. Re-sign locally for upgrades.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YueJing-debug-ci
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -230,4 +230,10 @@
     <string name="book_detail_format_webdav">WebDAV</string>
     <string name="book_detail_format_opds">OPDS</string>
     <string name="book_detail_format_book_source">书源</string>
+    <string name="book_detail_progress_reading">读至：%1$s</string>
+    <string name="book_detail_progress_chapter_num">读至第 %1$d 章</string>
+    <string name="book_detail_progress_finished">已读完</string>
+    <string name="book_detail_opened_no_progress">已打开 · 暂无阅读进度</string>
+    <string name="book_detail_source_invalid">已选书源已失效，请重新选择</string>
+    <string name="book_detail_reselect_source">重新选源</string>
 </resources>

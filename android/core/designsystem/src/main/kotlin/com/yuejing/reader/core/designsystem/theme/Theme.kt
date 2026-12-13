@@ -10,6 +10,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+object YueJingSpacing {
+    val ScreenHorizontal = 16.dp
+    val SectionGap = 20.dp
+    val ListItemGap = 10.dp
+    val MinTouchTarget = 48.dp
+}
 
 @Immutable
 data class YueJingExtendedColors(
@@ -48,6 +56,12 @@ data class YueJingExtendedColors(
     val detailHeaderSecondary: Color,
     val bannerDotInactive: Color,
     val bannerDotActive: Color,
+    val goldAccent: Color,
+    val onGoldAccent: Color,
+    val goldAccentSubtle: Color,
+    val mineHeaderBackdrop: Color,
+    val mineHeaderText: Color,
+    val mineHeaderSubtext: Color,
 )
 
 private val LightExtendedColors = YueJingExtendedColors(
@@ -86,6 +100,12 @@ private val LightExtendedColors = YueJingExtendedColors(
     detailHeaderSecondary = YueJingColors.LightDetailHeaderSecondary,
     bannerDotInactive = YueJingColors.LightBannerDotInactive,
     bannerDotActive = YueJingColors.LightBannerDotActive,
+    goldAccent = YueJingColors.GoldAccent,
+    onGoldAccent = YueJingColors.OnGoldAccent,
+    goldAccentSubtle = YueJingColors.GoldAccentSubtle,
+    mineHeaderBackdrop = YueJingColors.MineHeaderBackdrop,
+    mineHeaderText = YueJingColors.MineHeaderText,
+    mineHeaderSubtext = YueJingColors.MineHeaderSubtext,
 )
 
 private val DarkExtendedColors = YueJingExtendedColors(
@@ -124,6 +144,12 @@ private val DarkExtendedColors = YueJingExtendedColors(
     detailHeaderSecondary = YueJingColors.DarkDetailHeaderSecondary,
     bannerDotInactive = YueJingColors.DarkBannerDotInactive,
     bannerDotActive = YueJingColors.DarkBannerDotActive,
+    goldAccent = YueJingColors.GoldAccent,
+    onGoldAccent = YueJingColors.OnGoldAccent,
+    goldAccentSubtle = YueJingColors.GoldAccentSubtle,
+    mineHeaderBackdrop = YueJingColors.MineHeaderBackdrop,
+    mineHeaderText = YueJingColors.MineHeaderText,
+    mineHeaderSubtext = YueJingColors.MineHeaderSubtext,
 )
 
 val LocalYueJingExtendedColors = staticCompositionLocalOf { LightExtendedColors }

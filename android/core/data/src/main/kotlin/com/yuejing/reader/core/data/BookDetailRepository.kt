@@ -38,9 +38,10 @@ class BookDetailRepository @Inject constructor(
             chapterCount = chapters.size,
             lastChapterTitle = online?.lastChapter?.takeIf { it.isNotBlank() } ?: chapters.lastOrNull()?.title,
             fileSize = file?.fileSize,
-            progressPercent = progress?.progressPercent ?: 0f,
-            progressChapterTitle = progress?.chapterTitle,
-            progressChapterIndex = progress?.chapterIndex?.coerceIn(0, (chapters.size - 1).coerceAtLeast(0)) ?: 0,
+            hasReadingProgress = progress != null,
+            progressPercent = progress?.progressPercent?.coerceIn(0f, 100f),
+            progressChapterTitle = progress?.chapterTitle?.takeIf { it.isNotBlank() },
+            progressChapterIndex = progress?.chapterIndex?.coerceIn(0, (chapters.size - 1).coerceAtLeast(0)),
             newChapterCount = online?.newChapterCount ?: 0,
         )
     }
