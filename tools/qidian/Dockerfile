@@ -16,7 +16,7 @@ RUN apt-get update \
 
 COPY catalog_service ./catalog_service
 COPY sync_catalog.py ./sync_catalog.py
-RUN chmod 0755 /app/sync_catalog.py
+RUN chmod -R a+rX /app/catalog_service && chmod 0755 /app/sync_catalog.py
 
 USER qidian
 
