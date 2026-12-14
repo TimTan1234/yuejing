@@ -1,5 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingTopBar
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,8 +42,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -175,6 +174,7 @@ fun LibraryScreen(
                 )
 
                 else -> LibraryScreenContent(
+                    onBack = { toolsOpen = false },
                     uiState = uiState,
                     enabledSourceCount = sourceUiState.enabledCount,
                     totalSourceCount = sourceUiState.totalCount,
@@ -335,6 +335,7 @@ private fun snackbarMessage(result: ImportResult): String {
 @Composable
 internal fun LibraryScreenContent(
     uiState: LibraryUiState,
+    onBack: () -> Unit = {},
     enabledSourceCount: Int = 0,
     totalSourceCount: Int = 0,
     onImportClick: () -> Unit,
@@ -347,23 +348,10 @@ internal fun LibraryScreenContent(
 ) {
     var pendingDeleteLibrary by remember { mutableStateOf<RemoteLibrary?>(null) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = stringResource(R.string.library_title),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            },
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                titleContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
+    YueJingSubPageScaffold(modifier) {
+        YueJingTopBar(
+            onBack = onBack,
+            title = stringResource(R.string.library_title),
         )
         HorizontalDivider(
             thickness = 0.5.dp,
@@ -573,9 +561,8 @@ internal fun LibraryScreenContent(
     }
 
     pendingDeleteLibrary?.let { target ->
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = { pendingDeleteLibrary = null },
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(R.string.library_remote_delete_title)) },
             text = {
                 Text(

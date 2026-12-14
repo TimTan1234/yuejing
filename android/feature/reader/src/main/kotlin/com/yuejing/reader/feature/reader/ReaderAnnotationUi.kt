@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.reader
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -448,7 +448,7 @@ internal fun ReaderCatalogBottomSheet(
     }
 
     highlightPendingDelete?.let { target ->
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = { highlightPendingDelete = null },
             containerColor = colors.background,
             title = {

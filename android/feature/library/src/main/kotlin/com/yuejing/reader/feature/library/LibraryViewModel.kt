@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.userMessage
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -472,7 +473,7 @@ internal class LibraryViewModel @Inject constructor(
                     it.copy(
                         formState = it.formState.copy(
                             isTesting = false,
-                            passwordError = e.message,
+                            passwordError = e.displayMessage(appContext),
                         ),
                     )
                 }
@@ -481,7 +482,7 @@ internal class LibraryViewModel @Inject constructor(
                     it.copy(
                         formState = it.formState.copy(
                             isTesting = false,
-                            generalError = e.message,
+                            generalError = e.displayMessage(appContext),
                         ),
                     )
                 }
@@ -490,7 +491,7 @@ internal class LibraryViewModel @Inject constructor(
                     it.copy(
                         formState = it.formState.copy(
                             isTesting = false,
-                            generalError = e.message ?: "",
+                            generalError = e.userMessage(appContext),
                         ),
                     )
                 }
@@ -585,7 +586,7 @@ internal class LibraryViewModel @Inject constructor(
                     it.copy(
                         webDavState = it.webDavState.copy(
                             isLoading = false,
-                            errorMessage = e.message,
+                            errorMessage = e.displayMessage(appContext),
                         ),
                     )
                 }
@@ -594,7 +595,7 @@ internal class LibraryViewModel @Inject constructor(
                     it.copy(
                         webDavState = it.webDavState.copy(
                             isLoading = false,
-                            errorMessage = e.message ?: "",
+                            errorMessage = e.userMessage(appContext),
                         ),
                     )
                 }
@@ -779,11 +780,11 @@ internal class LibraryViewModel @Inject constructor(
                 }
             } catch (e: RemoteException) {
                 _uiState.update {
-                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.message))
+                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.displayMessage(appContext)))
                 }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.message ?: ""))
+                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.userMessage(appContext)))
                 }
             }
         }
@@ -898,11 +899,11 @@ internal class LibraryViewModel @Inject constructor(
                 }
             } catch (e: RemoteException) {
                 _uiState.update {
-                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.message))
+                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.displayMessage(appContext)))
                 }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.message ?: ""))
+                    it.copy(opdsState = it.opdsState.copy(isLoading = false, errorMessage = e.userMessage(appContext)))
                 }
             }
         }
@@ -957,3 +958,8 @@ internal class LibraryViewModel @Inject constructor(
         }.getOrNull() ?: url.removePrefix("https://").substringBefore('/').substringBefore(':')
     }
 }
+
+
+// RemoteException 的协议与认证提示由应用生成，保留状态码和具体修复建议。
+private fun RemoteException.displayMessage(context: Context): String =
+    if (this is RemoteException.Network) userMessage(context) else message ?: userMessage(context)

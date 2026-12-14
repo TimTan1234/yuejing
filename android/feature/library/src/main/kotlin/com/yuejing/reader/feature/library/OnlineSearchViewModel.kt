@@ -1,5 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
+import com.yuejing.reader.core.designsystem.component.userMessage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yuejing.reader.core.data.OnlineBookRepository
@@ -33,6 +36,7 @@ internal data class OnlineSearchUiState(
 
 @HiltViewModel
 internal class OnlineSearchViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val onlineBookRepository: OnlineBookRepository,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(OnlineSearchUiState())
@@ -164,7 +168,7 @@ internal class OnlineSearchViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isAdding = false,
-                        addError = e.message.orEmpty(),
+                        addError = e.userMessage(appContext),
                     )
                 }
             }

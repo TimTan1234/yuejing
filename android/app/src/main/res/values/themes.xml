@@ -1,0 +1,11 @@
+<resources>
+    <!-- 书架页头在日夜模式下都使用深色，启动窗口也沿用此底色。 -->
+    <style name="Theme.YueJing" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/yj_launch</item>
+        <item name="android:colorBackground">@color/yj_launch</item>
+        <item name="android:statusBarColor">@color/yj_launch</item>
+        <item name="android:navigationBarColor">@color/yj_launch</item>
+    </style>
+    <color name="yj_launch">#101322</color>
+    <style name="Theme.YueJing.Launch" parent="Theme.YueJing" />
+</resources>

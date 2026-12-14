@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.YueJing.Launch" parent="Theme.YueJing">
+        <item name="android:windowSplashScreenBackground">@color/yj_launch</item>
+    </style>
+</resources>

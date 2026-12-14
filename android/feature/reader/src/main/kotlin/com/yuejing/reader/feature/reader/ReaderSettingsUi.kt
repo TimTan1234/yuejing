@@ -1,5 +1,7 @@
 package com.yuejing.reader.feature.reader
 
+import com.yuejing.reader.core.designsystem.theme.YueJingColors
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,7 +44,6 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -137,7 +138,7 @@ internal data class ReaderPanelColors(
                 text = Color(preset.bodyArgb),
                 secondaryText = Color(preset.headerArgb),
                 divider = Color(PageRenderer.lerpColor(preset.backgroundArgb, preset.bodyArgb, 0.16f)),
-                accent = if (isDark) Color(0xFFE05248) else Color(0xFFD43C33),
+                accent = if (isDark) YueJingColors.DarkPrimary else YueJingColors.LightPrimary,
                 isDark = isDark,
             )
         }
@@ -940,7 +941,7 @@ internal fun ReaderSettingsBottomSheet(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(44.dp)
+                                                .heightIn(min = 48.dp)
                                                 .clip(shape)
                                                 .background(
                                                     if (selected) {
@@ -981,7 +982,7 @@ internal fun ReaderSettingsBottomSheet(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(44.dp)
+                                                .heightIn(min = 48.dp)
                                                 .clip(shape)
                                                 .background(colors.surfaceElevated)
                                                 .border(0.5.dp, colors.divider, shape)
@@ -1167,7 +1168,7 @@ internal fun ReaderSettingsBottomSheet(
     }
 
     fontToDelete?.let { target ->
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = { fontToDelete = null },
             containerColor = colors.background,
             title = {
@@ -1335,7 +1336,7 @@ private fun StepButton(
 ) {
     Box(
         modifier = modifier
-            .height(38.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(19.dp))
             .background(colors.surfaceElevated)
             .clickable(enabled = enabled, onClick = onClick),

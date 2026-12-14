@@ -1,5 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
+import com.yuejing.reader.core.designsystem.component.userMessage
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -87,6 +90,7 @@ private fun BookSourceItem.splitGroups(): List<String> {
 
 @HiltViewModel
 internal class BookSourceViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val bookSourceRepository: BookSourceRepository,
     private val sourceDebugRepository: SourceDebugRepository,
 ) : ViewModel() {
@@ -236,7 +240,7 @@ internal class BookSourceViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         pendingSnackbar = SourceSnackbarMessage.ImportFailed(
-                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                            e.userMessage(appContext),
                         ),
                     )
                 }
@@ -265,7 +269,7 @@ internal class BookSourceViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         pendingSnackbar = SourceSnackbarMessage.ImportFailed(
-                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                            e.userMessage(appContext),
                         ),
                     )
                 }
@@ -291,7 +295,7 @@ internal class BookSourceViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         pendingSnackbar = SourceSnackbarMessage.ImportFailed(
-                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                            e.userMessage(appContext),
                         ),
                     )
                 }
@@ -320,7 +324,7 @@ internal class BookSourceViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         pendingSnackbar = SourceSnackbarMessage.SubscriptionFailed(
-                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                            e.userMessage(appContext),
                         ),
                     )
                 }
@@ -347,7 +351,7 @@ internal class BookSourceViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         pendingSnackbar = SourceSnackbarMessage.SubscriptionFailed(
-                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                            e.userMessage(appContext),
                         ),
                     )
                 }
@@ -369,7 +373,7 @@ internal class BookSourceViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         pendingSnackbar = SourceSnackbarMessage.SubscriptionFailed(
-                            e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                            e.userMessage(appContext),
                         ),
                     )
                 }
@@ -432,7 +436,7 @@ internal class BookSourceViewModel @Inject constructor(
                         debugState = state.debugState.copy(
                             events = state.debugState.events + SourceDebugEvent.Failed(
                                 step = "调试",
-                                message = e.message.orEmpty().ifBlank { e.javaClass.simpleName },
+                                message = e.userMessage(appContext),
                             ),
                         ),
                     )

@@ -1,10 +1,10 @@
 package com.yuejing.reader.feature.bookshelf
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -48,7 +48,7 @@ internal fun BookshelfCoverDialog(
     val saved = result == ShelfCoverResult.SAVED || result == ShelfCoverResult.SKIPPED_EXISTING
     val unavailable = result == ShelfCoverResult.BOOK_UNAVAILABLE
 
-    AlertDialog(
+    YueJingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.bookshelf_cover_action)) },
         text = {

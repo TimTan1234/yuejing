@@ -1,5 +1,19 @@
 package com.yuejing.reader.feature.bookshelf
 
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Edit
+import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.activity.compose.BackHandler
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -12,7 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,7 +36,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,8 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -189,7 +199,9 @@ internal fun BookshelfScreenContent(
     var removeTargetBookIds by remember { mutableStateOf<Collection<String>?>(null) }
 
     val shelfListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    val gridRows = remember(uiState.shelfItems) { uiState.shelfItems.chunked(3) }
+    BackHandler(enabled = isOverlayBar) {
+        if (uiState.isManaging) onExitManageMode() else onCloseSearch()
+    }
 
     val isActionBarPinned by remember(statusBarTopPx) {
         derivedStateOf {
@@ -209,22 +221,20 @@ internal fun BookshelfScreenContent(
         darkIcons = if (isOverlayBar || isActionBarPinned) isLightSurface else false,
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
-    ) {
+    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        val gridWidth = if (isOverlayBar) maxWidth.coerceAtMost(YueJingSpacing.SubPageMaxWidth) else maxWidth
+        // 16dp 两侧留白、28dp 列间距，宽屏每本书预留至少 96dp。
+        val columns = ((gridWidth - 32.dp + 28.dp) / (96.dp + 28.dp))
+            .toInt().coerceIn(if (gridWidth < 320.dp) 2 else 3, 8)
+        val headerHeight = if (maxHeight < 420.dp) 168.dp else (maxWidth / 2f).coerceIn(224.dp, 264.dp)
+        val gridRows = remember(uiState.shelfItems, columns) { uiState.shelfItems.chunked(columns) }
         when {
-            uiState.isManaging -> {
+            uiState.isManaging -> YueJingSubPageScaffold {
                 val allSelected = uiState.allBookIds.isNotEmpty() &&
                     uiState.selectedBookIds.size == uiState.allBookIds.size
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.bookshelf_selected_count, uiState.selectedBookIds.size),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                    },
+                YueJingTopBar(
+                    onBack = onExitManageMode,
+                    title = stringResource(R.string.bookshelf_selected_count, uiState.selectedBookIds.size),
                     actions = {
                         TextButton(onClick = onToggleSelectAll) {
                             Text(
@@ -235,21 +245,10 @@ internal fun BookshelfScreenContent(
                                         R.string.bookshelf_action_select_all
                                     },
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        TextButton(onClick = onExitManageMode) {
-                            Text(
-                                text = stringResource(R.string.bookshelf_action_done),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     },
-                    windowInsets = WindowInsets.statusBars,
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
                 )
                 HorizontalDivider(
                     thickness = 0.5.dp,
@@ -268,6 +267,7 @@ internal fun BookshelfScreenContent(
                                 key = { index, row -> gridRowKey(index, row) },
                             ) { _, rowItems ->
                                 BookshelfGridRow(
+                                    columns = columns,
                                     rowItems = rowItems,
                                     isManaging = true,
                                     selectedBookIds = uiState.selectedBookIds,
@@ -309,7 +309,7 @@ internal fun BookshelfScreenContent(
                 )
             }
 
-            uiState.isSearching -> {
+            uiState.isSearching -> YueJingSubPageScaffold {
                 SearchTopAppBar(
                     query = uiState.searchQuery,
                     onQueryChange = onSearchQueryChange,
@@ -340,6 +340,7 @@ internal fun BookshelfScreenContent(
                                 key = { index, row -> gridRowKey(index, row) },
                             ) { _, rowItems ->
                                 BookshelfGridRow(
+                                    columns = columns,
                                     rowItems = rowItems,
                                     isManaging = false,
                                     selectedBookIds = emptySet(),
@@ -373,9 +374,7 @@ internal fun BookshelfScreenContent(
                 val recentBook = if (uiState.openGroup == null) uiState.recentReadingBook else null
                 val pullToRefreshState = rememberPullToRefreshState()
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                 PullToRefreshBox(
                     isRefreshing = uiState.isRefreshing,
@@ -401,6 +400,7 @@ internal fun BookshelfScreenContent(
                     ) {
                     item(key = "top_brand_bar") {
                         BookshelfBrandHeader(
+                            headerHeight = headerHeight,
                             viewMode = uiState.viewMode,
                             wallpaper = uiState.wallpaper,
                             recentBook = recentBook,
@@ -456,6 +456,7 @@ internal fun BookshelfScreenContent(
                                 key = { index, row -> gridRowKey(index, row) },
                             ) { _, rowItems ->
                                 BookshelfGridRow(
+                                    columns = columns,
                                     rowItems = rowItems,
                                     isManaging = false,
                                     selectedBookIds = emptySet(),
@@ -632,7 +633,8 @@ private fun SearchTopAppBar(
         focusRequester.requestFocus()
     }
 
-    TopAppBar(
+    YueJingTopBar(
+        onBack = onClose,
         title = {
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -659,14 +661,6 @@ private fun SearchTopAppBar(
                 )
             }
         },
-        navigationIcon = {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp),
-            )
-        },
         actions = {
             IconButton(
                 onClick = {
@@ -680,11 +674,6 @@ private fun SearchTopAppBar(
                 )
             }
         },
-        windowInsets = WindowInsets.statusBars,
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-        ),
     )
 }
 
@@ -712,30 +701,41 @@ private fun BatchActionBottomBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(enabled = hasSelection, onClick = onMoveToGroup) {
-                Text(text = stringResource(R.string.bookshelf_batch_move_to_group))
-            }
-            TextButton(enabled = hasSelection, onClick = onTogglePin) {
-                Text(
-                    text = stringResource(
-                        if (allSelectedPinned) R.string.bookshelf_batch_unpin else R.string.bookshelf_batch_pin,
-                    ),
-                )
-            }
-            TextButton(enabled = hasSelection, onClick = onMarkFinished) {
-                Text(text = stringResource(R.string.bookshelf_batch_mark_finished))
-            }
-            TextButton(enabled = hasSelection, onClick = onRemove) {
-                Text(
-                    text = stringResource(R.string.bookshelf_batch_remove),
-                    color = if (hasSelection) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
+            BatchAction(Icons.Default.Edit, R.string.bookshelf_batch_move_to_group, hasSelection, onMoveToGroup)
+            BatchAction(
+                if (allSelectedPinned) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                if (allSelectedPinned) R.string.bookshelf_batch_unpin else R.string.bookshelf_batch_pin,
+                hasSelection,
+                onTogglePin,
+            )
+            BatchAction(Icons.Default.Check, R.string.bookshelf_batch_mark_finished, hasSelection, onMarkFinished)
+            BatchAction(Icons.Default.Delete, R.string.bookshelf_batch_remove, hasSelection, onRemove, destructive = true)
         }
+    }
+}
+
+@Composable
+private fun RowScope.BatchAction(
+    icon: ImageVector,
+    label: Int,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    destructive: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    val tint = when {
+        !enabled -> colors.onSurface.copy(alpha = 0.38f)
+        destructive -> colors.error
+        else -> colors.onSurface
+    }
+    Column(
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+            .clickable(enabled = enabled, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint)
+        Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = tint, textAlign = TextAlign.Center)
     }
 }
 

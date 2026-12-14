@@ -1,5 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import dagger.hilt.android.qualifiers.ApplicationContext
+import android.content.Context
+import com.yuejing.reader.core.designsystem.component.userMessage
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -52,6 +55,7 @@ internal data class BookDetailUiState(
 
 @HiltViewModel
 internal class BookDetailViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     savedStateHandle: SavedStateHandle,
     private val bookDetailRepository: BookDetailRepository,
     private val discoveryRepository: DiscoveryRepository,
@@ -223,7 +227,7 @@ internal class BookDetailViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 _uiState.update { it.copy(isAdding = false) }
-                _toastEvents.trySend(e.message.orEmpty())
+                _toastEvents.trySend(e.userMessage(appContext))
             }
         }
     }

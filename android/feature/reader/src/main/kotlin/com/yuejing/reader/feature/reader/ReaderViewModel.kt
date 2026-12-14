@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.reader
 
+import com.yuejing.reader.core.designsystem.component.userMessage
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -287,7 +288,7 @@ internal class ReaderViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isChangingSource = false,
-                        changeSourceError = e.message.orEmpty(),
+                        changeSourceError = e.userMessage(appContext),
                     )
                 }
             }
@@ -443,7 +444,7 @@ internal class ReaderViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.message ?: "",
+                        errorMessage = e.userMessage(appContext),
                     )
                 }
             }
@@ -1356,7 +1357,7 @@ internal class ReaderViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.message ?: "",
+                        errorMessage = e.userMessage(appContext),
                     )
                 }
             }

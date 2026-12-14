@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.settings
 
+import com.yuejing.reader.core.designsystem.component.userMessage
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -259,7 +260,7 @@ internal class MineViewModel @Inject constructor(
                 }
             } catch (e: BackupException) {
                 backupState.update {
-                    it.copy(isBusy = false, errorMessage = e.message)
+                    it.copy(isBusy = false, errorMessage = e.userMessage(appContext))
                 }
             } catch (_: Exception) {
                 backupState.update {
@@ -293,7 +294,7 @@ internal class MineViewModel @Inject constructor(
                 }
             } catch (e: BackupException) {
                 backupState.update {
-                    it.copy(isBusy = false, errorMessage = e.message)
+                    it.copy(isBusy = false, errorMessage = e.userMessage(appContext))
                 }
             } catch (_: Exception) {
                 backupState.update {
@@ -332,7 +333,7 @@ internal class MineViewModel @Inject constructor(
                 }
             } catch (e: BackupException) {
                 backupState.update {
-                    it.copy(isBusy = false, errorMessage = e.message)
+                    it.copy(isBusy = false, errorMessage = e.userMessage(appContext))
                 }
             } catch (_: Exception) {
                 backupState.update {

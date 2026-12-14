@@ -1,5 +1,9 @@
 package com.yuejing.reader.feature.settings
 
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
+import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingTopBar
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,14 +18,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,9 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,15 +41,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,7 +104,6 @@ private val BookmarkIcon: ImageVector by lazy {
     }.build()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SubPageScaffold(
     title: String,
@@ -115,44 +111,9 @@ internal fun SubPageScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     content: @Composable () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        TopAppBar(
-            title = {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.mine_back),
-                    )
-                }
-            },
-            actions = actions,
-            windowInsets = WindowInsets.statusBars,
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                titleContentColor = MaterialTheme.colorScheme.onSurface,
-                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        )
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = YueJingThemeTokens.extendedColors.divider,
-        )
-        Box(modifier = Modifier.weight(1f)) {
-            content()
-        }
+    YueJingSubPageScaffold {
+        YueJingTopBar(title = title, onBack = onBack, actions = actions)
+        Box(Modifier.weight(1f)) { content() }
     }
 }
 
@@ -171,12 +132,12 @@ internal fun StatsDetailPage(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(YueJingSpacing.ScreenHorizontal),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "chart_30_days") {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = YueJingThemeTokens.extendedColors.cardSurface,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -209,7 +170,7 @@ internal fun StatsDetailPage(
             if (topBooks.isEmpty()) {
                 item(key = "top_books_empty") {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
+                        color = YueJingThemeTokens.extendedColors.cardSurface,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -234,7 +195,7 @@ internal fun StatsDetailPage(
                 ) { idx, bookTime ->
                     val lastDate = LocalDate.ofEpochDay(bookTime.lastEpochDay).format(dateFormatter)
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
+                        color = YueJingThemeTokens.extendedColors.cardSurface,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -333,12 +294,12 @@ internal fun NotesSummaryPage(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(YueJingSpacing.ScreenHorizontal),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(items = books, key = { it.book.id }) { summary ->
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
+                        color = YueJingThemeTokens.extendedColors.cardSurface,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -475,7 +436,7 @@ internal fun BookNotesDetailPage(
                     DropdownMenu(
                         expanded = exportMenuExpanded,
                         onDismissRequest = { exportMenuExpanded = false },
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = YueJingThemeTokens.extendedColors.cardSurface,
                     ) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.mine_notes_export_save_md)) },
@@ -527,7 +488,7 @@ internal fun BookNotesDetailPage(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(YueJingSpacing.ScreenHorizontal),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(
@@ -559,7 +520,7 @@ internal fun BookNotesDetailPage(
                                 .getOrElse { Color(0xFFF2C14E) }
                         }
                         Surface(
-                            color = MaterialTheme.colorScheme.surface,
+                            color = YueJingThemeTokens.extendedColors.cardSurface,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -618,7 +579,7 @@ internal fun BookNotesDetailPage(
                     is BookNoteListItem.BookmarkRow -> {
                         val bm = item.bookmark
                         Surface(
-                            color = MaterialTheme.colorScheme.surface,
+                            color = YueJingThemeTokens.extendedColors.cardSurface,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -734,7 +695,7 @@ internal fun BackupRestorePage(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = YueJingThemeTokens.extendedColors.cardSurface,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -844,7 +805,7 @@ internal fun BackupRestorePage(
 
             state.statusMessage?.let { msg ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = YueJingThemeTokens.extendedColors.cardSurface,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -859,7 +820,7 @@ internal fun BackupRestorePage(
 
             state.errorMessage?.let { err ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = YueJingThemeTokens.extendedColors.cardSurface,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -890,7 +851,7 @@ internal fun BackupRestorePage(
                     )
                 }
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = YueJingThemeTokens.extendedColors.cardSurface,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -918,9 +879,8 @@ internal fun BackupRestorePage(
             if (pending.manifest.includesFonts) yesText else noText,
         )
 
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = onDismissRestoreDialog,
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(R.string.mine_restore_confirm_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -990,7 +950,7 @@ internal fun AboutPage(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = YueJingThemeTokens.extendedColors.cardSurface,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1016,7 +976,7 @@ internal fun AboutPage(
             }
 
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = YueJingThemeTokens.extendedColors.cardSurface,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {

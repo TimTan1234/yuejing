@@ -258,4 +258,5 @@
     <string name="book_detail_opened_no_progress">已打开 · 暂无阅读进度</string>
     <string name="book_detail_source_invalid">已选书源已失效，请重新选择</string>
     <string name="book_detail_reselect_source">重新选源</string>
+    <string name="discovery_refresh_failed">榜单加载失败，请检查网络后重试</string>
 </resources>

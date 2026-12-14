@@ -1,5 +1,7 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingTopBar
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -106,75 +107,59 @@ internal fun OnlineSearchPage(
     val tokens = YueJingThemeTokens.extendedColors
     val metaSeparator = stringResource(R.string.discovery_meta_separator)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.surface)
-                .padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = {
-                    vm.cancelSearch()
-                    onBack()
-                },
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.library_back),
-                    tint = colors.onSurface,
-                )
-            }
-            OutlinedTextField(
-                value = queryInput,
-                onValueChange = { queryInput = it },
-                modifier = Modifier.weight(1f),
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.online_search_placeholder),
-                        fontSize = 14.sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                    )
-                },
-                trailingIcon = {
-                    if (queryInput.isNotEmpty()) {
-                        IconButton(onClick = { queryInput = "" }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.online_search_clear),
-                                tint = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = CircleShape,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        keyboardController?.hide()
-                        vm.startSearch(queryInput)
+    YueJingSubPageScaffold {
+        YueJingTopBar(
+            onBack = {
+                vm.cancelSearch()
+                onBack()
+            },
+            title = {
+                OutlinedTextField(
+                    value = queryInput,
+                    onValueChange = { queryInput = it },
+                    modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
+                    placeholder = {
+                        Text(
+                            text = stringResource(R.string.online_search_placeholder),
+                            fontSize = 14.sp,
+                            color = colors.onSurfaceVariant,
+                        )
                     },
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = Color.Transparent,
-                    unfocusedContainerColor = colors.surfaceContainerHigh,
-                    focusedContainerColor = colors.surfaceContainerHigh,
-                ),
-            )
-        }
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                        )
+                    },
+                    trailingIcon = {
+                        if (queryInput.isNotEmpty()) {
+                            IconButton(onClick = { queryInput = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.online_search_clear),
+                                    tint = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = CircleShape,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            keyboardController?.hide()
+                            vm.startSearch(queryInput)
+                        },
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedBorderColor = Color.Transparent,
+                        unfocusedContainerColor = colors.surfaceContainerHigh,
+                        focusedContainerColor = colors.surfaceContainerHigh,
+                    ),
+                )
+            },
+        )
 
         if (!searchState.finished) {
             Column(

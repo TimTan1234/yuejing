@@ -1,5 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingTopBar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -10,10 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,11 +24,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
@@ -45,8 +44,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -106,34 +103,12 @@ internal fun BookSourcesPage(
     val allFilteredSelected = filteredSources.isNotEmpty() &&
         filteredSources.all { it.id in state.selectedIds }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
+    YueJingSubPageScaffold(modifier) {
         when {
             state.isSelecting -> {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.library_source_selected_count, state.selectedIds.size),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onExitSelection) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.library_remote_cancel),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    },
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
+                YueJingTopBar(
+                    onBack = onExitSelection,
+                    title = stringResource(R.string.library_source_selected_count, state.selectedIds.size),
                 )
             }
 
@@ -146,22 +121,9 @@ internal fun BookSourcesPage(
             }
 
             else -> {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(R.string.library_source_title),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.library_back),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    },
+                YueJingTopBar(
+                    onBack = onBack,
+                    title = stringResource(R.string.library_source_title),
                     actions = {
                         IconButton(onClick = onOpenSearch) {
                             Icon(
@@ -228,11 +190,6 @@ internal fun BookSourcesPage(
                             )
                         }
                     },
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
                 )
             }
         }
@@ -379,9 +336,8 @@ internal fun BookSourcesPage(
     }
 
     if (showBatchDeleteConfirm) {
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = { showBatchDeleteConfirm = false },
-            containerColor = MaterialTheme.colorScheme.surface,
             title = { Text(stringResource(R.string.library_source_delete_confirm_title)) },
             text = {
                 Text(
@@ -429,7 +385,8 @@ private fun SourceSearchTopAppBar(
         focusRequester.requestFocus()
     }
 
-    TopAppBar(
+    YueJingTopBar(
+        onBack = onClose,
         title = {
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -456,15 +413,6 @@ private fun SourceSearchTopAppBar(
                 )
             }
         },
-        navigationIcon = {
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.library_back),
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        },
         actions = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
@@ -476,11 +424,6 @@ private fun SourceSearchTopAppBar(
                 }
             }
         },
-        windowInsets = WindowInsets(0, 0, 0, 0),
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-        ),
     )
 }
 
@@ -691,9 +634,8 @@ private fun ImportSourceUrlDialog(
     var url by remember { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    YueJingDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(stringResource(R.string.library_source_import_url_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

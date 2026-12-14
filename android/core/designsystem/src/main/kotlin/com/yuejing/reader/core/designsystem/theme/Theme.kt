@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 
 object YueJingSpacing {
     val ScreenHorizontal = 16.dp
+    val SubPageMaxWidth = 760.dp
+    val ContentMaxWidth = 880.dp
     val SectionGap = 20.dp
     val ListItemGap = 10.dp
     val MinTouchTarget = 48.dp
@@ -156,6 +158,10 @@ val LocalYueJingExtendedColors = staticCompositionLocalOf { LightExtendedColors 
 
 private val YueJingLightColorScheme = lightColorScheme(
     primary = YueJingColors.LightPrimary,
+    error = Color(0xFFB32632),
+    onError = Color.White,
+    errorContainer = Color(0xFFFFDAD9),
+    onErrorContainer = Color(0xFF690017),
     onPrimary = YueJingColors.LightOnPrimary,
     primaryContainer = YueJingColors.LightPrimaryContainer,
     onPrimaryContainer = YueJingColors.LightOnPrimaryContainer,
@@ -178,6 +184,10 @@ private val YueJingLightColorScheme = lightColorScheme(
 
 private val YueJingDarkColorScheme = darkColorScheme(
     primary = YueJingColors.DarkPrimary,
+    error = Color(0xFFFFB3B6),
+    onError = Color(0xFF680016),
+    errorContainer = Color(0xFF811B2A),
+    onErrorContainer = Color(0xFFFFDAD9),
     onPrimary = YueJingColors.DarkOnPrimary,
     primaryContainer = YueJingColors.DarkPrimaryContainer,
     onPrimaryContainer = YueJingColors.DarkOnPrimaryContainer,

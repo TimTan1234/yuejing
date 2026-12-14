@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -317,7 +317,7 @@ internal fun DiscoveryScreen(
                 }),
                 decorationBox = { innerTextField ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
                             .background(tokens.cardSurface, CircleShape)
                             .padding(horizontal = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -454,8 +454,8 @@ internal fun DiscoveryScreen(
             ) {
             if (uiState.isInitialLoading) {
                 item(key = "initial_loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            } else if (boards.isEmpty() && selectedPlatform == DiscoveryPlatform.JJWXC) {
-                item(key = "jjwxc_empty_offline") {
+            } else if (boards.isEmpty() && (uiState.lastRefreshFailed || selectedPlatform == DiscoveryPlatform.JJWXC)) {
+                item(key = "platform_empty_offline") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -464,7 +464,10 @@ internal fun DiscoveryScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.discovery_jjwxc_empty_offline),
+                            text = stringResource(
+                                if (uiState.lastRefreshFailed) R.string.discovery_refresh_failed
+                                else R.string.discovery_jjwxc_empty_offline,
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )
@@ -685,9 +688,8 @@ internal fun DiscoveryScreen(
         val categories = remember(all) {
             all.map { it.category }.filter { it.isNotBlank() }.distinct().sorted()
         }
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = { pickCategory = false },
-            containerColor = tokens.cardSurface,
             title = {
                 Text(
                     stringResource(R.string.discovery_action_category),
@@ -755,7 +757,7 @@ private fun DiscoveryBannerPager(
     ) {
         // Keep 4:1 aspect ratio at standard widths, while expanding cleanly on narrow screens
         // (320dp) or enlarged font scales (1.15x/1.3x/1.5x) so 2-line titles never clip vertically.
-        val ratioHeight = maxWidth / 4f
+        val ratioHeight = (maxWidth / 4f).coerceAtMost(168.dp)
         val minTextHeight = ((16f + 4f + 44f) * fontScale + 22f).dp
         val bannerHeight = if (ratioHeight >= minTextHeight) ratioHeight else minTextHeight
 

@@ -33,11 +33,12 @@ import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.ShelfItem
 
 /**
- * 书架宫格的一行（固定 3 列，外边距 16dp、列间距 28dp，同一排封面顶边对齐）。
+ * 书架宫格的一行（按可用宽度调整列数，外边距 16dp、列间距 28dp，同一排封面顶边对齐）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BookshelfGridRow(
+    columns: Int,
     rowItems: List<ShelfItem>,
     isManaging: Boolean,
     selectedBookIds: Set<String>,
@@ -58,7 +59,7 @@ internal fun BookshelfGridRow(
         horizontalArrangement = Arrangement.spacedBy(28.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        for (col in 0 until 3) {
+        for (col in 0 until columns) {
             val item = rowItems.getOrNull(col)
             if (item == null) {
                 Spacer(modifier = Modifier.weight(1f))

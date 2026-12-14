@@ -1,5 +1,6 @@
 package com.yuejing.reader
 
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import android.view.Window
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -159,6 +160,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             }
         },
     ) { innerPadding ->
+        val contentWidth = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = YueJingSpacing.ContentMaxWidth)
         NavHost(
             navController = navController,
             startDestination = BookshelfRoute,
@@ -168,6 +170,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 Modifier
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             },
         ) {
             composable<BookshelfRoute> {
@@ -178,6 +181,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             }
             composable<LibraryRoute> {
                 LibraryScreen(
+                    modifier = contentWidth,
                     onReadBook = { navController.navigate(ReaderRoute(it)) },
                     onOpenBookDetail = { bookId, rankedBookId ->
                         navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
@@ -186,6 +190,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             }
             composable<MineRoute> {
                 MineScreen(
+                    modifier = contentWidth,
                     appearance = appearance,
                     onAppearance = onAppearance,
                     onOpenNote = { bookId, chapterIndex, charOffset ->
@@ -196,6 +201,8 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             composable<ReaderRoute> { ReaderScreen(onBack = { navController.popBackStack() }) }
             composable<BookDetailRoute> {
                 BookDetailScreen(
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                        .then(contentWidth),
                     onBack = { navController.popBackStack() },
                     onReadBook = { navController.navigate(ReaderRoute(it)) },
                 )

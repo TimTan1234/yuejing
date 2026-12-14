@@ -1,7 +1,7 @@
 package com.yuejing.reader.feature.bookshelf
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +32,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -462,9 +461,8 @@ internal fun BookActionMenuSheet(
     }
 
     if (pickStatusOpen) {
-        AlertDialog(
+        YueJingDialog(
             onDismissRequest = { pickStatusOpen = false },
-            containerColor = tokens.cardSurface,
             title = {
                 Text(
                     text = stringResource(R.string.bookshelf_menu_mark_status),
@@ -622,9 +620,8 @@ internal fun MoveToGroupDialog(
     var showCreateInput by remember { mutableStateOf(groups.isEmpty()) }
     var newGroupName by remember { mutableStateOf(defaultName) }
 
-    AlertDialog(
+    YueJingDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = stringResource(R.string.bookshelf_dialog_select_group_title),
@@ -718,9 +715,8 @@ internal fun RenameGroupDialog(
     onConfirm: (String) -> Unit,
 ) {
     var text by remember(initialName) { mutableStateOf(initialName) }
-    AlertDialog(
+    YueJingDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = stringResource(R.string.bookshelf_menu_rename_group),
@@ -768,9 +764,8 @@ internal fun RemoveFromShelfDialog(
     onConfirm: (deleteFiles: Boolean) -> Unit,
 ) {
     var deleteFiles by remember { mutableStateOf(false) }
-    AlertDialog(
+    YueJingDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = stringResource(R.string.bookshelf_dialog_remove_title),

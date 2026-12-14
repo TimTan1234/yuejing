@@ -1,5 +1,7 @@
 package com.yuejing.reader.feature.bookshelf
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.Dp
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
@@ -58,6 +60,7 @@ import com.yuejing.reader.core.model.ShelfWallpaper
 
 @Composable
 internal fun BookshelfBrandHeader(
+    headerHeight: Dp,
     viewMode: ShelfViewMode,
     wallpaper: ShelfWallpaper,
     recentBook: ShelfItem.BookItem?,
@@ -81,8 +84,7 @@ internal fun BookshelfBrandHeader(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 224.dp)
-                .aspectRatio(2f),
+                .height(headerHeight),
         ) {
             Image(
                 painter = painterResource(wallpaper.drawableRes()),
