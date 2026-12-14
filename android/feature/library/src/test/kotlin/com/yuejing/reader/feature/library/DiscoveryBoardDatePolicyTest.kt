@@ -1,6 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -31,5 +33,17 @@ class DiscoveryBoardDatePolicyTest {
     @Test
     fun invalidDateStringDoesNotCrash() {
         assertFalse(DiscoveryBoardDatePolicy.isHistorical("invalid", today))
+    }
+
+    @Test
+    fun jjwxcQuickActionsStayStrictlyWithinCurrentChannel() {
+        assertEquals("romance-month", jjwxcQuickActionTargetSlug("romance", "YUEPIAO"))
+        assertEquals("romance-gold-modern", jjwxcQuickActionTargetSlug("romance", "HOTSALES"))
+        assertEquals("romance-finished-modern", jjwxcQuickActionTargetSlug("romance", "NEWBOOK"))
+        assertEquals("danmei-month", jjwxcQuickActionTargetSlug("danmei", "YUEPIAO"))
+        assertEquals("danmei-gold-urban", jjwxcQuickActionTargetSlug("danmei", "HOTSALES"))
+        assertEquals("danmei-finished-urban", jjwxcQuickActionTargetSlug("danmei", "NEWBOOK"))
+        assertNull(jjwxcQuickActionTargetSlug("danmei", "CATEGORY"))
+        assertNull(jjwxcQuickActionTargetSlug("male", "HOTSALES"))
     }
 }

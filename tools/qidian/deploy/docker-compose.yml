@@ -1,34 +1,63 @@
-# Qidian discovery catalog sync job (Phase 1A)
-# Runs as a one-shot task triggered by Cron every 6 hours; no resident API process required.
-# Keep database and logs outside the public directory served by Caddy.
+# Qidian & JJWXC discovery catalog sync jobs (Phase 2)
+# Both tasks share one lightweight image and run independently via Cron with separate DB, lock, and public dirs.
+# Keep databases and logs outside public directories exposed by Caddy.
 
 services:
   catalog-sync:
     build:
       context: ..
       dockerfile: Dockerfile
-    image: yuejing-qidian-catalog:phase1
+    image: yuejing-qidian-catalog:phase2
     container_name: yuejing-qidian-catalog-sync
     restart: "no"
     environment:
       TZ: Asia/Shanghai
+      CATALOG_PLATFORM: qidian
       QIDIAN_DB_PATH: /data/db/catalog.db
       QIDIAN_OUTPUT_PATH: /data/public/catalog.json
       QIDIAN_LOCK_PATH: /data/db/catalog.lock
       QIDIAN_BASELINE_PATH: /baseline/catalog.json
-      QIDIAN_SOURCE: ${QIDIAN_SOURCE:-shuhuang}
+      QIDIAN_SOURCE: ${QIDIAN_SOURCE:-auto}
       QIDIAN_MAX_AGE_DAYS: ${QIDIAN_MAX_AGE_DAYS:-2}
     volumes:
-      # Private SQLite DB and lock file (NOT exposed via Caddy)
       - ${QIDIAN_DATA_DIR:-/srv/qidian}/db:/data/db
-      # Public static directory (ONLY catalog.json is exposed by Caddy)
       - ${QIDIAN_DATA_DIR:-/srv/qidian}/public:/data/public
       # Read-only bundled baseline for first-run bootstrap (must be readable by UID 10001, e.g. 0644)
       - ${QIDIAN_BASELINE_HOST_PATH:-../../../android/app/src/main/assets/qidian/catalog.json}:/baseline/catalog.json:ro
     command:
       - run
+      - --platform
+      - qidian
       - --baseline
       - /baseline/catalog.json
+    mem_limit: 128m
+    cpus: 0.5
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+
+  jjwxc-sync:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: yuejing-qidian-catalog:phase2
+    container_name: yuejing-jjwxc-catalog-sync
+    restart: "no"
+    environment:
+      TZ: Asia/Shanghai
+      CATALOG_PLATFORM: jjwxc
+      CATALOG_DB_PATH: /data/db/catalog.db
+      CATALOG_OUTPUT_PATH: /data/public/catalog.json
+      CATALOG_LOCK_PATH: /data/db/catalog.lock
+    volumes:
+      - ${JJWXC_DATA_DIR:-/srv/jjwxc}/db:/data/db
+      - ${JJWXC_DATA_DIR:-/srv/jjwxc}/public:/data/public
+    command:
+      - run
+      - --platform
+      - jjwxc
     mem_limit: 128m
     cpus: 0.5
     read_only: true
@@ -50,6 +79,7 @@ services:
     volumes:
       - ./Caddyfile.example:/etc/caddy/Caddyfile:ro
       - ${QIDIAN_DATA_DIR:-/srv/qidian}/public:/srv/qidian/public:ro
+      - ${JJWXC_DATA_DIR:-/srv/jjwxc}/public:/srv/jjwxc/public:ro
       - caddy_data:/data
       - caddy_config:/config
     mem_limit: 64m

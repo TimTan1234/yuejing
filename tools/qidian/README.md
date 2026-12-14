@@ -1,135 +1,118 @@
-# Qidian ranking snapshot & catalog sync service
+# Qidian & JJWXC discovery catalog sync service
 
-This directory contains the Phase 1A server-side catalog sync service (`sync_catalog.py` + `catalog_service/`), deployment configurations (`Dockerfile`, `deploy/`), legacy static-JSON refresher (`refresh_catalog.py`), and the optional cover lookup bridge (`cover_lookup.py`).
+This directory contains the server-side catalog sync service (`sync_catalog.py` + `catalog_service/`), deployment configurations (`Dockerfile`, `deploy/`), legacy static-JSON refresher (`refresh_catalog.py`), and the optional cover lookup bridge (`cover_lookup.py`).
 
 Only public or authorized ranking and work metadata are processed; chapter text is never fetched.
 
-## Architecture (Phase 1A)
+## Architecture (Phase 1 + Phase 2)
 
-- **Entry point**: `tools/qidian/sync_catalog.py` (`run`, `status`, `rollback`)
-- **Adapters** (`catalog_service/adapters.py`):
-  - `ShuhuangRadarAdapter`: parses public Shuhuang Radar Qidian ranking HTML pages (`hotsales`, `yuepiao`, `pubnewbook`, `female-hotsales`, `female-yuepiao`), verifying Qidian platform tab, board title, `全部` category filter, page 1, and extracting Qidian work IDs strictly from `data-save-book="qidian:<id>"`.
-  - `RankTrackerJsonAdapter`: compatible with `QiDianRankTracker` JSON feeds with explicit JSON/type validation.
-  - `female-newsign` currently has no verified upstream adapter and retains its baseline entries and true historical date (`2026-10-13`) without blocking the other five boards.
-- **Persistence** (`catalog_service/db.py`): SQLite (WAL mode) storing `books`, `board_snapshots`, `board_rankings`, `board_sync_state`, and `publish_runs`. Each board is written in its own transaction, deduplicated by `(board_slug, board_date, source_updated_at, content_hash)`, ordered by fixed-width UTC timestamp (`source_updated_at_utc`) for accurate cross-timezone sorting, refreshes `books.last_seen_at` on repeated identical fetches without duplicating history, and supports quarantine-based rollback (`status = 'quarantined'`) without deleting history. Existing databases are upgraded automatically on startup (base tables -> idempotent `ALTER TABLE` + UTC backfill -> index rebuild); no manual migration is required.
-- **Validation & Publishing** (`catalog_service/validator.py`, `catalog_service/publisher.py`): per-board strict checks (contiguous ranks 1..20, unique numeric Qidian IDs, official URL, Yuewen HTTPS cover whitelist, Beijing calendar freshness `<= 2` days for new candidates, cross-timezone same-day timestamp non-regression) and atomic `catalog.json` replacement (`<= 2,000,000` bytes) with atomic `.prev` backup.
+One lightweight Docker image runs two independent one-shot Cron jobs with separate SQLite databases, lock files, logs, and static output directories:
 
-The bundled `android/app/src/main/assets/qidian/catalog.json` is mounted read-only as a first-run baseline and is never modified by default service runs.
+| Platform | Compose service | Public path | Schedule (Beijing) | Required boards |
+| --- | --- | --- | --- | --- |
+| Qidian (`qidian`) | `catalog-sync` | `/qidian/catalog.json` | Every 6h (`15 */6 * * *`) | All 6 boards (`hotsales`, `yuepiao`, `pubnewbook`, `female-hotsales`, `female-yuepiao`, `female-newsign`) |
+| JJWXC (`jjwxc`) | `jjwxc-sync` | `/jjwxc/catalog.json` | Every 12h staggered (`30 3,15 * * *`) | 2 monthly boards (`romance-month`, `danmei-month`); 4 modern gold boards optional |
+
+- **Qidian adapters** (`catalog_service/adapters.py`):
+  - `--source auto` (default): for male `yuepiao` and `hotsales`, tries official `QidianMobileAdapter` (`m.qidian.com/rank/...`, verifying `pageType`, `gender=male`, `pageNum=1`, `catId=-1` 全站, and current Beijing `yearmonth` for `yuepiao`), falling back to `ShuhuangRadarAdapter` on fetch/parse/validation failure, and finally retaining the previous valid board. `pubnewbook`, `female-hotsales`, and `female-yuepiao` use `ShuhuangRadarAdapter`; `female-newsign` retains its historical baseline (`2026-10-13`).
+  - Explicit `--source shuhuang` or `--source ranktracker` remain supported.
+- **JJWXC adapter & detail enricher** (`catalog_service/jjwxc.py`):
+  - Fetches at most 4 distinct ranking pages per run (GB18030 decoded), sharing `orderstr=12&t=0` and `orderstr=16&t=0` across `现代言情` and `现代都市纯爱` sections.
+  - Deduplicates `novelid` across all boards and enriches book details serially via `app.jjwxc.net/androidapi/novelbasicinfo` (`>= 1s` interval; ongoing cached 24h, finished cached 7d; stops remaining detail requests on HTTP 403/429; single-book failures gracefully fall back to cached detail or board fields).
+- **Persistence** (`catalog_service/db.py`): SQLite (WAL mode) initialized directly with the final Phase 2 schema (Phase 2 deploys with fresh per-platform SQLite databases; no legacy DB migration layer is maintained). Supports per-board history, consecutive `A -> A` deduplication, same-day `A -> B -> A` restoration, quarantine-based rollback, and `board_sync_state.last_success_at` tracking for latest valid observation times.
+- **Platform-isolated CLI defaults** (`catalog_service/cli.py`): when running `sync_catalog.py` outside Docker, default DB/output/lock paths are isolated by `--platform` (`qidian`: `/data/db/catalog.db` & `/data/public/catalog.json`; `jjwxc`: `/data/jjwxc/db/catalog.db` & `/data/jjwxc/public/catalog.json`). `jjwxc` ignores `QIDIAN_*` environment variables and supports `JJWXC_DB_PATH` / `JJWXC_OUTPUT_PATH` / `JJWXC_LOCK_PATH` / `JJWXC_SOURCE_BASE` (or shared `CATALOG_*` overrides inside separate containers). Explicit `--db` / `--output` / `--lock-file` flags always take precedence.
 
 ## CLI exit codes (`sync_catalog.py`)
 
-Use `--json` for machine-readable output (`overallStatus`, `publishStatus`, `exitCode`, `boards`).
+Use `--json` for machine-readable output (`platform`, `overallStatus`, `publishStatus`, `exitCode`, `boards`).
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Success (`all_succeeded`, `unchanged`, or `partial_failure` where at least one configured upstream succeeded and snapshot is intact/published). |
-| `1` | Publish failure, incomplete catalog (missing required board without baseline), or rollback failure. |
+| `1` | Publish failure, incomplete catalog (missing required boards), or rollback failure. |
 | `2` | Invalid CLI arguments or configuration. |
-| `3` | `all_sources_failed`: every configured upstream failed (unconfigured boards such as `female-newsign` are excluded); existing `catalog.json` is retained untouched. |
-| `4` | `lock_conflict`: another `run` or `rollback` currently holds the exclusive lock file (`QIDIAN_LOCK_PATH`). |
+| `3` | `all_sources_failed`: every configured upstream failed; existing `catalog.json` is retained untouched. |
+| `4` | `lock_conflict`: another `run` or `rollback` currently holds this platform's exclusive lock file. |
 
-## Local run & verification
+## Rollout order & upgrade from Phase 1
 
-```bash
-# Install dependencies (Python 3.12+)
-pip install -r tools/qidian/requirements.txt
+If you already deployed Phase 1 Qidian with `QIDIAN_SOURCE=shuhuang` in `.env`, follow this order:
 
-# Run one sync cycle into a local directory
-python3 tools/qidian/sync_catalog.py run \
-  --db ./local-data/db/catalog.db \
-  --output ./local-data/public/catalog.json \
-  --baseline android/app/src/main/assets/qidian/catalog.json
+1. **Back up existing files & DB**:
+   ```bash
+   cp -a /srv/qidian/db/catalog.db /srv/qidian/db/catalog.db.bak
+   cp -a /srv/qidian/public/catalog.json /srv/qidian/public/catalog.json.bak
+   ```
+2. **Prepare JJWXC directories** (UID/GID `10001` matches container user `qidian`):
+   ```bash
+   sudo mkdir -p /srv/jjwxc/db /srv/jjwxc/public /srv/jjwxc/logs
+   sudo chown -R 10001:10001 /srv/jjwxc/db /srv/jjwxc/public
+   ```
+3. **Update `.env`** in `tools/qidian/deploy/`:
+   - Add `JJWXC_DATA_DIR=/srv/jjwxc`.
+   - Change `QIDIAN_SOURCE=shuhuang` to `QIDIAN_SOURCE=auto` (to enable official Qidian mobile page priority for `yuepiao` & `hotsales`).
+4. **Build image & verify in a temporary directory first** before touching live data:
+   ```bash
+   cd tools/qidian/deploy
+   docker compose build catalog-sync
+   ```
+5. **Run Qidian sync** (`auto`), check `status`, and confirm old APK can still read `/qidian/catalog.json`:
+   ```bash
+   docker compose run --rm catalog-sync
+   docker compose run --rm catalog-sync status
+   ```
+6. **Run JJWXC sync** (cold start enriches up to ~120 unique books at >= 1s/req, taking ~2–3 minutes; subsequent runs hit SQLite detail cache and finish in seconds):
+   ```bash
+   docker compose run --rm jjwxc-sync
+   docker compose run --rm jjwxc-sync status --platform jjwxc
+   ```
+7. **Expose `/jjwxc/catalog.json`** via Caddy or your reverse proxy (exposing ONLY `/qidian/catalog.json` and `/jjwxc/catalog.json`, never DB/locks/logs/`.prev`), install the updated Cron entries, then build Android with `JJWXC_CATALOG_URL`.
 
-# Inspect per-board status, active/quarantined version counts, and errors
-python3 tools/qidian/sync_catalog.py status --db ./local-data/db/catalog.db
+## Single-platform rollback, fallback, and disabling JJWXC
 
-# Run offline unit & integration tests
-python3 -m unittest discover -s tools/qidian/tests -v
-```
-
-## Docker Compose + Cron + Caddy deployment
-
-Keep the SQLite database, lock file, and logs outside the public directory served by Caddy:
-
-```bash
-# 1. Prepare host directories (UID/GID 10001 matches container user `qidian`)
-sudo mkdir -p /srv/qidian/db /srv/qidian/public /srv/qidian/logs /srv/qidian/baseline
-sudo chown -R 10001:10001 /srv/qidian/db /srv/qidian/public
-
-# 2. Ensure the read-only baseline is readable by UID 10001 (0644)
-sudo cp android/app/src/main/assets/qidian/catalog.json /srv/qidian/baseline/catalog.json
-sudo chmod 0644 /srv/qidian/baseline/catalog.json
-
-# 3. Configure environment variables (replace placeholder domain)
-cd tools/qidian/deploy
-cp .env.example .env
-# Edit .env and set:
-#   QIDIAN_DOMAIN=books.example.com
-#   QIDIAN_BASELINE_HOST_PATH=/srv/qidian/baseline/catalog.json
-
-# 4. Build image and run initial sync (bootstraps DB from read-only baseline)
-docker compose build catalog-sync
-docker compose run --rm catalog-sync
-
-# 5. Check per-board status
-docker compose run --rm catalog-sync status
-
-# 6. Start Caddy HTTPS static server (optional if you already run Caddy on the host)
-docker compose --profile caddy up -d caddy
-
-# 7. Install 6-hour Cron schedule (Beijing time)
-# Edit path in qidian-catalog.cron.example first, then install:
-sudo cp qidian-catalog.cron.example /etc/cron.d/qidian-catalog
-sudo chmod 0644 /etc/cron.d/qidian-catalog
-```
-
-## Rollback & recovery
-
-```bash
-cd tools/qidian/deploy
-docker compose run --rm catalog-sync rollback --reason "bad upstream ranking"
-```
-
-How rollback works:
-1. `rollback` acquires the **same exclusive lock file** (`QIDIAN_LOCK_PATH`) as `run`, preventing concurrent sync/rollback races.
-2. In one atomic SQLite transaction, snapshots introduced by the bad publish run are marked `status = 'quarantined'` (history is preserved for auditing, never deleted), `board_sync_state` is pointed back to the previous valid snapshots, and a `publish_runs` record is inserted with `status = 'rollback_pending'`.
-3. `catalog.json` is atomically rebuilt from the restored snapshots in SQLite, after which `rollback_pending` is cleared to `rolled_back`. If the process crashes before `catalog.json` is replaced, the next `run` or `rollback` detects `rollback_pending`, finishes publishing the restored `catalog.json` first, and clears the pending state. (If an older database lacks `publish_runs` history, `rollback` reports that manual recovery is required, e.g., restoring `catalog.json.prev`.)
-4. Future `run` cycles skip any upstream payload matching a quarantined snapshot (`skipped_quarantined`) until a genuinely newer valid version appears.
-5. **Android client behavior**: Android keeps its normal date/version regression guard intact. Clients that have not yet cached the bad version immediately receive the rolled-back snapshot; clients that already cached a bad snapshot with a newer date or `sourceUpdatedAt` retain their cache until the server publishes a genuinely newer valid snapshot (never weakening client anti-regression protection).
+- **Roll back Qidian only**:
+  ```bash
+  docker compose run --rm catalog-sync rollback --platform qidian --reason "bad qidian update"
+  ```
+- **Roll back JJWXC only** (does not touch Qidian):
+  ```bash
+  docker compose run --rm jjwxc-sync rollback --platform jjwxc --reason "bad jjwxc update"
+  ```
+  Rollback quarantines the bad snapshots in SQLite and records `rollback_pending` in one atomic transaction before replacing `catalog.json`. If interrupted mid-write, the next `run` or `rollback` completes the file replacement automatically.
+  > **Note on Android anti-regression**: Android keeps its date/timestamp regression protection active. Devices that have not yet cached the bad version receive the rolled-back snapshot immediately; devices that already cached a newer bad version retain it until the server publishes a genuinely newer valid snapshot.
+- **Switch Qidian back to Shuhuang-only**: set `QIDIAN_SOURCE=shuhuang` in `.env` (no image rebuild required).
+- **Disable JJWXC without affecting Qidian**: comment out the `jjwxc-sync` Cron line and omit `JJWXC_CATALOG_URL` in Android builds.
 
 ## Android build & GitHub Actions configuration
 
-Local build with hosted snapshot URL:
+Local build with both platforms:
 
 ```bash
 cd android
-./gradlew assembleDebug -PcatalogUrl=https://books.example.com/qidian/catalog.json
+./gradlew assembleDebug \
+  -PcatalogUrl=https://books.example.com/qidian/catalog.json \
+  -PjjwxcCatalogUrl=https://books.example.com/jjwxc/catalog.json
 ```
 
 GitHub Actions (`.github/workflows/android-debug.yml`):
-- Set Repository Variable `CATALOG_URL` (Settings -> Secrets and variables -> Actions -> Variables) to `https://<your-domain>/qidian/catalog.json`.
-- When `CATALOG_URL` is unset, the workflow builds the offline default APK using the bundled snapshot.
+- Repository Variables (`Settings -> Secrets and variables -> Actions -> Variables`):
+  - `CATALOG_URL`: `https://<your-domain>/qidian/catalog.json`
+  - `JJWXC_CATALOG_URL`: `https://<your-domain>/jjwxc/catalog.json` (optional; omitting it hides the JJWXC switcher in the app)
+- Leaving both empty builds the offline Qidian-only APK.
 
-When configured:
-- Opening Discovery immediately shows local cache (or bundled snapshot) and asynchronously checks for updates when the cache is at least **6 hours** old.
-- Pull-to-refresh bypasses the 6-hour interval, coalesces concurrent requests, and immediately updates the screen on success.
-- Android rejects future-dated snapshots (Beijing calendar), invalid board counts/ranks/channels, and date or same-day `sourceUpdatedAt` regressions. Corrupted or future-dated disk caches are automatically discarded so they cannot lock out future updates.
-- Boards older than 2 Beijing calendar days are explicitly labeled as historical data (`历史数据`).
-
-## Legacy script (`refresh_catalog.py`)
-
-`tools/qidian/refresh_catalog.py` is preserved for direct `QiDianRankTracker`-compatible JSON refreshes:
+## Local verification commands
 
 ```bash
-python3 tools/qidian/refresh_catalog.py --source-base https://your-feed.example/ --max-age-days 2 --output /var/www/catalog.json
+# Python offline tests
+python3 -m unittest discover -s tools/qidian/tests -v
+
+# Android unit tests + Debug APK
+(cd android && ./gradlew :core:data:testDebugUnitTest :feature:library:testDebugUnitTest :app:assembleDebug)
+
+# Docker Compose syntax check
+(cd tools/qidian/deploy && docker compose --profile caddy config --quiet)
 ```
 
-## Automatic bookshelf covers (`cover_lookup.py`)
+## Legacy script (`refresh_catalog.py`) & cover bridge (`cover_lookup.py`)
 
-For wider cover coverage on imported books, run the optional local lookup bridge and route `/qidian/cover-lookup` behind your HTTPS proxy:
-
-```sh
-python3 tools/qidian/cover_lookup.py /srv/qidian/public/catalog.json /var/lib/yuejing/qidian-books.json
-```
-
-Build Android with `-PcoverLookupUrl=https://your-host.example/qidian/cover-lookup` to enable it.
+`tools/qidian/refresh_catalog.py` and `tools/qidian/cover_lookup.py` remain unchanged for backward compatibility.

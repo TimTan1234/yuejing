@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,6 +86,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.BookBoard
+import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.RankedBook
 import kotlinx.coroutines.delay
 
@@ -93,15 +95,52 @@ private enum class DiscoveryChannel(@StringRes val labelRes: Int) {
     MALE(R.string.discovery_channel_male),
     FEMALE(R.string.discovery_channel_female),
     FINISHED(R.string.discovery_channel_finished),
+    ROMANCE(R.string.discovery_channel_romance),
+    DANMEI(R.string.discovery_channel_danmei),
+}
+
+private fun channelsFor(platform: DiscoveryPlatform): List<DiscoveryChannel> = when (platform) {
+    DiscoveryPlatform.QIDIAN -> listOf(
+        DiscoveryChannel.NEW,
+        DiscoveryChannel.MALE,
+        DiscoveryChannel.FEMALE,
+        DiscoveryChannel.FINISHED,
+    )
+    DiscoveryPlatform.JJWXC -> listOf(
+        DiscoveryChannel.ROMANCE,
+        DiscoveryChannel.DANMEI,
+    )
+}
+
+private fun defaultChannelFor(platform: DiscoveryPlatform): DiscoveryChannel = when (platform) {
+    DiscoveryPlatform.QIDIAN -> DiscoveryChannel.MALE
+    DiscoveryPlatform.JJWXC -> DiscoveryChannel.ROMANCE
 }
 
 private enum class QuickAction(
-    @StringRes val labelRes: Int,
+    @StringRes val qidianLabelRes: Int,
+    @StringRes val jjwxcLabelRes: Int,
 ) {
-    CATEGORY(R.string.discovery_action_category),
-    YUEPIAO(R.string.discovery_action_yuepiao),
-    HOTSALES(R.string.discovery_action_hotsales),
-    NEWBOOK(R.string.discovery_action_newbook),
+    CATEGORY(R.string.discovery_action_category, R.string.discovery_action_category),
+    YUEPIAO(R.string.discovery_action_yuepiao, R.string.discovery_action_jjwxc_month),
+    HOTSALES(R.string.discovery_action_hotsales, R.string.discovery_action_jjwxc_gold),
+    NEWBOOK(R.string.discovery_action_newbook, R.string.discovery_action_jjwxc_finished),
+}
+
+internal fun jjwxcQuickActionTargetSlug(channel: String, actionName: String): String? = when (channel) {
+    "romance" -> when (actionName) {
+        "YUEPIAO" -> "romance-month"
+        "HOTSALES" -> "romance-gold-modern"
+        "NEWBOOK" -> "romance-finished-modern"
+        else -> null
+    }
+    "danmei" -> when (actionName) {
+        "YUEPIAO" -> "danmei-month"
+        "HOTSALES" -> "danmei-gold-urban"
+        "NEWBOOK" -> "danmei-finished-urban"
+        else -> null
+    }
+    else -> null
 }
 
 private data class BannerEntry(
@@ -124,20 +163,35 @@ internal fun DiscoveryScreen(
     LaunchedEffect(Unit) {
         vm.refreshIfStale()
     }
+    val selectedPlatform = uiState.selectedPlatform
+    val availablePlatforms = uiState.availablePlatforms
     val loaded = uiState.boards
-    val boards = loaded.orEmpty()
-    var channel by rememberSaveable { mutableStateOf(DiscoveryChannel.MALE) }
+    val boards = remember(loaded, selectedPlatform) {
+        loaded.orEmpty().filter { it.platform == selectedPlatform }
+    }
+    val platformChannels = remember(selectedPlatform) { channelsFor(selectedPlatform) }
+    var channel by rememberSaveable { mutableStateOf(defaultChannelFor(selectedPlatform)) }
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("") }
     var pickCategory by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf("") }
 
-    fun openDetail(book: RankedBook) {
-        val localBookId = uiState.matchedLocalBookIds[book.id]
-        onOpenBookDetail(localBookId, if (localBookId == null) book.id else null)
+    // Reset incompatible channel & filters when switching platforms.
+    LaunchedEffect(selectedPlatform) {
+        if (channel !in channelsFor(selectedPlatform)) {
+            channel = defaultChannelFor(selectedPlatform)
+        }
+        query = ""
+        category = ""
+        expanded = ""
     }
 
-    val all = remember(boards) { boards.flatMap { it.books }.distinctBy { it.id } }
+    fun openDetail(book: RankedBook) {
+        val localBookId = uiState.matchedLocalBookIds[book.compositeId]
+        onOpenBookDetail(localBookId, if (localBookId == null) book.compositeId else null)
+    }
+
+    val all = remember(boards) { boards.flatMap { it.books }.distinctBy { it.compositeId } }
     val sections = remember(boards, channel) {
         boards.filter {
             when (channel) {
@@ -145,6 +199,8 @@ internal fun DiscoveryScreen(
                 DiscoveryChannel.FEMALE -> it.channel == "female"
                 DiscoveryChannel.NEW -> it.slug.contains("new")
                 DiscoveryChannel.FINISHED -> true
+                DiscoveryChannel.ROMANCE -> it.channel == "romance"
+                DiscoveryChannel.DANMEI -> it.channel == "danmei"
             }
         }.map { board ->
             if (channel == DiscoveryChannel.FINISHED) {
@@ -308,13 +364,51 @@ internal fun DiscoveryScreen(
             }
         }
 
+        // 平台切换（仅在配置了晋江地址时显示）
+        if (availablePlatforms.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                availablePlatforms.forEach { platform ->
+                    val selected = platform == selectedPlatform
+                    val labelRes = if (platform == DiscoveryPlatform.JJWXC) {
+                        R.string.discovery_platform_jjwxc
+                    } else {
+                        R.string.discovery_platform_qidian
+                    }
+                    Surface(
+                        color = if (selected) colors.primary else tokens.cardSurface,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable {
+                                keyboardController?.hide()
+                                vm.selectPlatform(platform)
+                            },
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         // 频道 Tab
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
         ) {
-            DiscoveryChannel.entries.forEach { tab ->
+            platformChannels.forEach { tab ->
                 val active = !filtering && focused == null && channel == tab
                 Column(
                     Modifier
@@ -358,8 +452,27 @@ internal fun DiscoveryScreen(
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 10.dp),
             ) {
-            if (loaded == null) {
-                item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (uiState.isInitialLoading) {
+                item(key = "initial_loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            } else if (boards.isEmpty() && selectedPlatform == DiscoveryPlatform.JJWXC) {
+                item(key = "jjwxc_empty_offline") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.discovery_jjwxc_empty_offline),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                        Button(onClick = vm::refresh, enabled = !uiState.isRefreshing) {
+                            Text(stringResource(R.string.library_browse_retry))
+                        }
+                    }
+                }
             } else if (filtering || focused != null) {
                 item {
                     Row(
@@ -378,15 +491,8 @@ internal fun DiscoveryScreen(
                                 color = colors.onSurface,
                             )
                             focused?.let {
-                                val isHistorical = remember(it.date) {
-                                    DiscoveryBoardDatePolicy.isHistorical(it.date)
-                                }
                                 Text(
-                                    text = if (isHistorical) {
-                                        stringResource(R.string.discovery_board_date_historical, it.date)
-                                    } else {
-                                        stringResource(R.string.discovery_board_date, it.date)
-                                    },
+                                    text = formatFocusedBoardDateLabel(it),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
                                 )
@@ -449,12 +555,36 @@ internal fun DiscoveryScreen(
                 }
 
                 item(key = "quick_actions") {
+                    val channelKey = when (channel) {
+                        DiscoveryChannel.ROMANCE -> "romance"
+                        DiscoveryChannel.DANMEI -> "danmei"
+                        else -> ""
+                    }
+                    val sectionSlugs = remember(sections) { sections.map(BookBoard::slug).toSet() }
+                    val visibleQuickActions = remember(selectedPlatform, channelKey, sectionSlugs) {
+                        if (selectedPlatform == DiscoveryPlatform.JJWXC) {
+                            QuickAction.entries.filter { action ->
+                                action == QuickAction.CATEGORY ||
+                                    jjwxcQuickActionTargetSlug(channelKey, action.name) in sectionSlugs
+                            }
+                        } else {
+                            QuickAction.entries
+                        }
+                    }
                     QuickActionAndTickerCard(
+                        platform = selectedPlatform,
+                        actions = visibleQuickActions,
                         oneLinerBook = oneLiners.getOrNull(if (oneLiners.isEmpty()) 0 else tickerIndex % oneLiners.size),
                         onAction = { action ->
                             keyboardController?.hide()
                             if (action == QuickAction.CATEGORY) {
                                 pickCategory = true
+                            } else if (selectedPlatform == DiscoveryPlatform.JJWXC) {
+                                // Strictly stay within current channel; never fall back to another channel.
+                                val targetSlug = jjwxcQuickActionTargetSlug(channelKey, action.name)
+                                if (targetSlug != null && targetSlug in sectionSlugs) {
+                                    expanded = targetSlug
+                                }
                             } else {
                                 val keyword = when (action) {
                                     QuickAction.YUEPIAO -> "yuepiao"
@@ -500,15 +630,8 @@ internal fun DiscoveryScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = colors.onSurface,
                                 )
-                                val isHistorical = remember(board.date) {
-                                    DiscoveryBoardDatePolicy.isHistorical(board.date)
-                                }
                                 Text(
-                                    text = if (isHistorical) {
-                                        stringResource(R.string.discovery_board_date_compact_historical, board.date)
-                                    } else {
-                                        board.date
-                                    },
+                                    text = formatCompactBoardDateLabel(board),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
                                 )
@@ -728,6 +851,8 @@ private fun DiscoveryBannerPager(
 
 @Composable
 private fun QuickActionAndTickerCard(
+    platform: DiscoveryPlatform,
+    actions: List<QuickAction>,
     oneLinerBook: RankedBook?,
     onAction: (QuickAction) -> Unit,
     onOneLinerClick: (RankedBook) -> Unit,
@@ -745,7 +870,7 @@ private fun QuickActionAndTickerCard(
                 .padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            QuickAction.entries.forEach { action ->
+            actions.forEach { action ->
                 val tint = when (action) {
                     QuickAction.CATEGORY -> tokens.discoveryCategoryBadge
                     QuickAction.YUEPIAO -> tokens.discoveryYuepiaoBadge
@@ -762,7 +887,9 @@ private fun QuickActionAndTickerCard(
                 ) {
                     QuickActionArt(action, tint)
                     Text(
-                        text = stringResource(action.labelRes),
+                        text = stringResource(
+                            if (platform == DiscoveryPlatform.JJWXC) action.jjwxcLabelRes else action.qidianLabelRes,
+                        ),
                         fontSize = 12.sp,
                         color = colors.onSurface,
                     )
@@ -1029,10 +1156,39 @@ private fun firstSentence(intro: String): String {
 }
 
 @Composable
+private fun formatFocusedBoardDateLabel(board: BookBoard): String {
+    val isHistorical = remember(board.date) { DiscoveryBoardDatePolicy.isHistorical(board.date) }
+    val isFetched = board.dateMeaning == "fetched_date"
+    return when {
+        isFetched && isHistorical -> stringResource(R.string.discovery_board_fetched_date_historical, board.date)
+        isFetched -> stringResource(R.string.discovery_board_fetched_date, board.date)
+        isHistorical -> stringResource(R.string.discovery_board_date_historical, board.date)
+        else -> stringResource(R.string.discovery_board_date, board.date)
+    }
+}
+
+@Composable
+private fun formatCompactBoardDateLabel(board: BookBoard): String {
+    val isHistorical = remember(board.date) { DiscoveryBoardDatePolicy.isHistorical(board.date) }
+    val isFetched = board.dateMeaning == "fetched_date"
+    return when {
+        isFetched && isHistorical -> stringResource(R.string.discovery_board_fetched_compact_historical, board.date)
+        isFetched -> stringResource(R.string.discovery_board_fetched_date, board.date)
+        isHistorical -> stringResource(R.string.discovery_board_date_compact_historical, board.date)
+        else -> board.date
+    }
+}
+
+@Composable
 private fun coverModel(book: RankedBook): String {
-    val context = LocalContext.current
-    val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
-    return if ("${book.id}.jpg" in covers) "file:///android_asset/qidian/covers/${book.id}.jpg" else book.cover
+    if (book.platform == DiscoveryPlatform.QIDIAN) {
+        val context = LocalContext.current
+        val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
+        if ("${book.id}.jpg" in covers) {
+            return "file:///android_asset/qidian/covers/${book.id}.jpg"
+        }
+    }
+    return book.cover
 }
 
 @Composable

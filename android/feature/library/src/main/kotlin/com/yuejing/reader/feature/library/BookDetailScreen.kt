@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +66,8 @@ import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.BookReadingProgressState
+import com.yuejing.reader.core.model.DiscoveryPlatform
+import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import java.util.Locale
@@ -182,7 +186,7 @@ fun BookDetailScreen(
                 val rawIntro = shelfDetail?.intro ?: rankedDetail?.book?.intro?.takeIf { it.isNotBlank() }
                 val cleanedIntro = remember(rawIntro, title) { cleanIntro(rawIntro, title) }
                 val showSourceRow = (shelfDetail != null && shelfDetail.book.sourceType == SourceType.BOOK_SOURCE) ||
-                    (shelfDetail == null && rankedDetail != null)
+                    (shelfDetail == null && rankedDetail != null && rankedDetail.book.platform == DiscoveryPlatform.QIDIAN)
 
                 Box(
                     modifier = Modifier
@@ -224,6 +228,17 @@ fun BookDetailScreen(
                                     onOpenSourceSheet = vm::openSourceSheet,
                                     onRetrySearch = vm::retrySourceSearch,
                                 )
+                            }
+                        }
+
+                        if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {
+                            item(key = "ranked_extra_meta") {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    thickness = 0.5.dp,
+                                    color = tokens.divider,
+                                )
+                                DetailExtraRankedMetadataSection(book = rankedDetail.book)
                             }
                         }
 
@@ -587,4 +602,88 @@ private fun formatFileSize(bytes: Long): String {
     if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
     val mb = kb / 1024.0
     return String.format(Locale.US, "%.1f MB", mb)
+}
+
+private fun hasExtraRankedDetailMetadata(book: RankedBook): Boolean =
+    book.tags.isNotEmpty() ||
+        book.wordCountText.isNotBlank() ||
+        book.wordCount != null ||
+        book.favoriteCount != null ||
+        book.nutritionCount != null ||
+        book.protagonist.isNotBlank() ||
+        book.viewpoint.isNotBlank() ||
+        book.style.isNotBlank() ||
+        book.lastChapterUpdatedAt.isNotBlank()
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailExtraRankedMetadataSection(book: RankedBook) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val colors = MaterialTheme.colorScheme
+    val sep = stringResource(R.string.discovery_meta_separator)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.cardSurface)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val wordText = book.wordCountText.ifBlank {
+            book.wordCount?.let { count ->
+                if (count >= 10_000) String.format(Locale.US, "%.1f万字", count / 10_000.0) else "${count}字"
+            }.orEmpty()
+        }
+        val statsLine = listOfNotNull(
+            wordText.takeIf { it.isNotBlank() }?.let { "${stringResource(R.string.book_detail_word_count_label)} $it" },
+            book.favoriteCount?.let { "${stringResource(R.string.book_detail_favorite_label)} $it" },
+            book.nutritionCount?.let { "${stringResource(R.string.book_detail_nutrition_label)} $it" },
+        ).joinToString(sep)
+        if (statsLine.isNotBlank()) {
+            Text(
+                text = statsLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+
+        val infoLine = listOfNotNull(
+            book.protagonist.takeIf { it.isNotBlank() },
+            book.viewpoint.takeIf { it.isNotBlank() }?.let { "${stringResource(R.string.book_detail_viewpoint_label)}：$it" },
+            book.style.takeIf { it.isNotBlank() }?.let { "${stringResource(R.string.book_detail_style_label)}：$it" },
+        ).joinToString(sep)
+        if (infoLine.isNotBlank()) {
+            Text(
+                text = infoLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+
+        if (book.lastChapterUpdatedAt.isNotBlank()) {
+            Text(
+                text = "${stringResource(R.string.book_detail_last_updated_label)}：${book.lastChapterUpdatedAt}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+
+        if (book.tags.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                book.tags.take(12).forEach { tag ->
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.tagChipText,
+                        modifier = Modifier
+                            .background(tokens.tagChipBackground, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+    }
 }

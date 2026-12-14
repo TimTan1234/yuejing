@@ -25,6 +25,10 @@ from .models import (
 )
 
 USER_AGENT = "YueJingCatalog/1.0"
+MOBILE_USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+)
 DATA_SAVE_BOOK_RE = re.compile(r"^qidian:([0-9]+)$")
 UPDATED_AT_RE = re.compile(r"数据更新于\s*(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?")
 WORD_COUNT_RE = re.compile(r"^\d+(?:\.\d+)?万?字$")
@@ -49,21 +53,25 @@ class BoardSourceAdapter(ABC):
         """Fetch and map a single board into a BoardCandidate."""
 
 
-def _http_get_bounded(
+def _http_get_bytes_bounded(
     client: httpx.Client,
     url: str,
     *,
+    headers: dict[str, str] | None = None,
     max_retries: int = 2,
     backoff_seconds: float = 1.0,
     sleep_fn: Callable[[float], None] = time.sleep,
-) -> str:
-    """Perform a bounded-size GET with limited retries on transient failures only."""
+    before_request_fn: Callable[[], None] | None = None,
+) -> tuple[bytes, str | None]:
+    """Perform a bounded-size GET returning raw bytes and response encoding."""
     last_exc: Exception | None = None
     for attempt in range(max_retries + 1):
         try:
-            with client.stream("GET", url) as response:
+            if before_request_fn is not None:
+                before_request_fn()
+            with client.stream("GET", url, headers=headers) as response:
                 status = response.status_code
-                if status in (401, 403, 404, 410, 429):
+                if status in (202, 401, 403, 404, 410, 429):
                     raise SourceFetchError(f"HTTP {status} from {url}")
                 if status >= 500:
                     raise httpx.HTTPStatusError(
@@ -79,8 +87,7 @@ def _http_get_bounded(
                     if total > MAX_RESPONSE_BYTES:
                         raise SourceFetchError(f"response exceeds {MAX_RESPONSE_BYTES} bytes: {url}")
                     chunks.append(chunk)
-                encoding = response.encoding or "utf-8"
-                return b"".join(chunks).decode(encoding, errors="replace")
+                return b"".join(chunks), response.encoding
         except SourceFetchError:
             raise
         except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
@@ -94,6 +101,27 @@ def _http_get_bounded(
     raise SourceFetchError(f"request failed for {url}: {last_exc}")
 
 
+def _http_get_bounded(
+    client: httpx.Client,
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    max_retries: int = 2,
+    backoff_seconds: float = 1.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> str:
+    """Perform a bounded-size GET decoded as UTF-8 / declared response encoding."""
+    raw, encoding = _http_get_bytes_bounded(
+        client,
+        url,
+        headers=headers,
+        max_retries=max_retries,
+        backoff_seconds=backoff_seconds,
+        sleep_fn=sleep_fn,
+    )
+    return raw.decode(encoding or "utf-8", errors="replace")
+
+
 def _require_str(value: Any, *, field: str, slug: str, allow_empty: bool = True) -> str:
     if value is None and allow_empty:
         return ""
@@ -102,6 +130,207 @@ def _require_str(value: Any, *, field: str, slug: str, allow_empty: bool = True)
     if not allow_empty and not value.strip():
         raise SourceFetchError(f"empty {field} in {slug}")
     return value
+
+
+class QidianMobileAdapter(BoardSourceAdapter):
+    """Adapter for official Qidian mobile ranking pages (m.qidian.com/rank/yuepiao & hotsales)."""
+
+    name = "qidian-mobile"
+
+    def __init__(
+        self,
+        base_url: str = "https://m.qidian.com",
+        *,
+        max_retries: int = 2,
+        backoff_seconds: float = 1.0,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        now_fn: Callable[[], dt.datetime] = now_beijing,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.max_retries = max_retries
+        self.backoff_seconds = backoff_seconds
+        self.sleep_fn = sleep_fn
+        self.now_fn = now_fn
+
+    def supports(self, spec: BoardSpec) -> bool:
+        return spec.qidian_mobile_type in ("yuepiao", "hotsales")
+
+    def board_url(self, spec: BoardSpec) -> str:
+        if not self.supports(spec):
+            raise SourceFetchError(f"board {spec.slug} is not supported by {self.name}")
+        return f"{self.base_url}/rank/{spec.qidian_mobile_type}/"
+
+    def fetch_board(self, spec: BoardSpec, client: httpx.Client) -> BoardCandidate:
+        url = self.board_url(spec)
+        html = _http_get_bounded(
+            client,
+            url,
+            headers={"User-Agent": MOBILE_USER_AGENT},
+            max_retries=self.max_retries,
+            backoff_seconds=self.backoff_seconds,
+            sleep_fn=self.sleep_fn,
+        )
+        now_dt = self.now_fn()
+        return self.parse_html(spec, html, source_url=url, now_dt=now_dt)
+
+    def parse_html(
+        self,
+        spec: BoardSpec,
+        html: str,
+        *,
+        source_url: str,
+        now_dt: dt.datetime,
+    ) -> BoardCandidate:
+        if not isinstance(html, str) or not html.strip():
+            raise SourceFetchError(f"empty HTML response from {self.name} for {spec.slug}")
+        soup = BeautifulSoup(html, "html.parser")
+        script = soup.select_one("script#vite-plugin-ssr_pageContext")
+        if script is None or not script.string or not script.string.strip():
+            raise SourceFetchError(
+                f"missing script#vite-plugin-ssr_pageContext in {self.name} for {spec.slug}"
+            )
+
+        try:
+            payload = json.loads(script.string)
+        except json.JSONDecodeError as exc:
+            raise SourceFetchError(f"invalid SSR JSON in {self.name} for {spec.slug}: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise SourceFetchError(f"SSR payload is not an object in {self.name} for {spec.slug}")
+        page_ctx = payload.get("pageContext")
+        if not isinstance(page_ctx, dict):
+            raise SourceFetchError(f"missing pageContext in {self.name} for {spec.slug}")
+
+        route_params = page_ctx.get("routeParams")
+        if not isinstance(route_params, dict):
+            raise SourceFetchError(f"missing routeParams in {self.name} for {spec.slug}")
+        if route_params.get("pageType") != spec.qidian_mobile_type:
+            raise SourceFetchError(
+                f"pageType mismatch in {self.name} for {spec.slug}: "
+                f"expected {spec.qidian_mobile_type!r}, got {route_params.get('pageType')!r}"
+            )
+        if route_params.get("gender") != "male":
+            raise SourceFetchError(
+                f"routeParams gender mismatch in {self.name} for {spec.slug}: "
+                f"{route_params.get('gender')!r}"
+            )
+
+        page_props = page_ctx.get("pageProps")
+        page_data = page_props.get("pageData") if isinstance(page_props, dict) else None
+        if not isinstance(page_data, dict):
+            raise SourceFetchError(f"missing pageProps.pageData in {self.name} for {spec.slug}")
+
+        if page_data.get("gender") != "male":
+            raise SourceFetchError(
+                f"pageData gender mismatch in {self.name} for {spec.slug}: {page_data.get('gender')!r}"
+            )
+        if page_data.get("pageNum") != 1:
+            raise SourceFetchError(
+                f"pageNum is not 1 in {self.name} for {spec.slug}: {page_data.get('pageNum')!r}"
+            )
+
+        filters = page_data.get("filters")
+        if not isinstance(filters, list):
+            raise SourceFetchError(f"missing filters list in {self.name} for {spec.slug}")
+
+        self._verify_filters(spec, filters, now_dt=now_dt)
+
+        records = page_data.get("records")
+        if not isinstance(records, list) or len(records) < spec.expected_books:
+            raise SourceFetchError(
+                f"insufficient records in {self.name} for {spec.slug}: "
+                f"got {len(records) if isinstance(records, list) else type(records).__name__}"
+            )
+
+        books: list[BookEntry] = []
+        for idx, rec in enumerate(records[: spec.expected_books], start=1):
+            if not isinstance(rec, dict):
+                raise SourceFetchError(f"record #{idx} is not an object in {self.name} for {spec.slug}")
+            raw_bid = rec.get("bid")
+            bid = str(raw_bid).strip() if isinstance(raw_bid, (str, int)) and type(raw_bid) is not bool else ""
+            if not bid:
+                raise SourceFetchError(f"missing bid at record #{idx} in {self.name} for {spec.slug}")
+
+            rank_val = rec.get("rankNum")
+            if type(rank_val) is not int:
+                raise SourceFetchError(
+                    f"invalid rankNum at record #{idx} in {self.name} for {spec.slug}: {rank_val!r}"
+                )
+
+            title = _require_str(rec.get("bName"), field="bName", slug=spec.slug, allow_empty=False).strip()
+            author = _require_str(rec.get("bAuth"), field="bAuth", slug=spec.slug).strip()
+            sub_cat = _require_str(rec.get("subCat"), field="subCat", slug=spec.slug).strip()
+            cat = _require_str(rec.get("cat"), field="cat", slug=spec.slug).strip()
+            category = sub_cat or cat
+            intro = _require_str(rec.get("desc"), field="desc", slug=spec.slug).strip()
+            word_count_text = _require_str(rec.get("cnt"), field="cnt", slug=spec.slug).strip()
+            metric_text = _require_str(rec.get("rankCnt"), field="rankCnt", slug=spec.slug).strip()
+
+            books.append(
+                BookEntry(
+                    rank=rank_val,
+                    book_id=bid,
+                    title=title,
+                    author=author,
+                    category=category,
+                    status="",
+                    intro=intro,
+                    cover=f"{YUEWEN_COVER_PREFIX}qdbimg/349573/{bid}/150",
+                    url=f"{QIDIAN_BOOK_URL_PREFIX}{bid}/",
+                    metric_text=metric_text,
+                    word_count=word_count_text,
+                )
+            )
+
+        fetched_at = now_dt.isoformat()
+        board_date = now_dt.astimezone(BEIJING_TZ).date().isoformat()
+        return BoardCandidate(
+            slug=spec.slug,
+            name=spec.name,
+            channel=spec.channel,
+            metric=spec.metric,
+            board_date=board_date,
+            date_meaning="fetched_date",
+            source_name=self.name,
+            source_url=source_url,
+            source_updated_at="",
+            fetched_at=fetched_at,
+            books=tuple(books),
+            is_historical_baseline=False,
+        )
+
+    def _verify_filters(self, spec: BoardSpec, filters: list[Any], *, now_dt: dt.datetime) -> None:
+        selected_by_key: dict[str, dict[str, Any]] = {}
+        for f in filters:
+            if not isinstance(f, dict):
+                continue
+            key = f.get("key")
+            items = f.get("items")
+            sel_idx = f.get("selectedIndex")
+            if (
+                isinstance(key, str)
+                and isinstance(items, list)
+                and type(sel_idx) is int
+                and 0 <= sel_idx < len(items)
+                and isinstance(items[sel_idx], dict)
+            ):
+                selected_by_key[key] = items[sel_idx]
+
+        cat_sel = selected_by_key.get("catId")
+        if cat_sel is None or (cat_sel.get("value") != -1 and cat_sel.get("text") != "全站"):
+            raise SourceFetchError(
+                f"catId filter is not 全站 (-1) in {self.name} for {spec.slug}: {cat_sel!r}"
+            )
+
+        if spec.qidian_mobile_type == "yuepiao":
+            expected_ym = now_dt.astimezone(BEIJING_TZ).strftime("%Y%m")
+            ym_sel = selected_by_key.get("yearmonth")
+            ym_val = str(ym_sel.get("value") or "").strip() if ym_sel else ""
+            if ym_val != expected_ym:
+                raise SourceFetchError(
+                    f"yearmonth mismatch in {self.name} for {spec.slug}: "
+                    f"expected {expected_ym!r}, got {ym_val!r}"
+                )
 
 
 class ShuhuangRadarAdapter(BoardSourceAdapter):
@@ -155,7 +384,6 @@ class ShuhuangRadarAdapter(BoardSourceAdapter):
             raise SourceFetchError(f"empty HTML response for {spec.slug}")
         soup = BeautifulSoup(html, "html.parser")
 
-        # 1. Verify platform is Qidian
         platform_selected = soup.select_one("nav.platform-tabs a.selected, nav.platform-tabs a[aria-current]")
         if platform_selected is not None:
             href_attr = platform_selected.get("href")
@@ -164,7 +392,6 @@ class ShuhuangRadarAdapter(BoardSourceAdapter):
             if "起点" not in text and not href.startswith("/qidian/"):
                 raise SourceFetchError(f"unexpected platform tab for {spec.slug}: {text!r}")
 
-        # 2. Verify board heading & active filters
         h1 = soup.select_one("h1")
         h1_text = h1.get_text(strip=True) if h1 else ""
         expected_title = spec.shuhuang_expected_title or spec.name
@@ -186,7 +413,6 @@ class ShuhuangRadarAdapter(BoardSourceAdapter):
                 f"category filter is not '全部' for {spec.slug}: {active_filters!r}"
             )
 
-        # 3. Verify page 1 and parse source update time
         meta = soup.select_one(".ranking-results-meta")
         meta_text = meta.get_text(" ", strip=True) if meta else ""
         if "第 1 页" not in meta_text:
@@ -202,13 +428,12 @@ class ShuhuangRadarAdapter(BoardSourceAdapter):
         except ValueError as exc:
             raise SourceFetchError(f"unparseable source timestamp for {spec.slug}: {ts_match.group(0)!r}") from exc
 
-        # 4. Parse book rows
         rows = soup.select("article.book-row")
         if not rows:
             raise SourceFetchError(f"no book rows found for {spec.slug}")
 
         books: list[BookEntry] = []
-        for row in rows[:BOOKS_PER_BOARD]:
+        for row in rows[: spec.expected_books]:
             save_btn = row.select_one("[data-save-book]")
             raw_save_attr = save_btn.get("data-save-book") if save_btn else None
             raw_save = raw_save_attr.strip() if isinstance(raw_save_attr, str) else ""
@@ -412,7 +637,7 @@ class RankTrackerJsonAdapter(BoardSourceAdapter):
             raise SourceFetchError(f"missing or invalid 'books' array in {spec.slug}")
 
         books: list[BookEntry] = []
-        for idx, b in enumerate(raw_books[:BOOKS_PER_BOARD], start=1):
+        for idx, b in enumerate(raw_books[: spec.expected_books], start=1):
             if not isinstance(b, dict):
                 raise SourceFetchError(
                     f"invalid book entry at index {idx} in {spec.slug}: expected object"
@@ -459,13 +684,14 @@ class RankTrackerJsonAdapter(BoardSourceAdapter):
 
 
 class SourceRegistry:
-    """Maps each board slug to its configured upstream adapter (or None)."""
+    """Maps each board slug to an ordered priority list of upstream adapters."""
 
     def __init__(self, adapters: Iterable[BoardSourceAdapter]) -> None:
         self._adapters = list(adapters)
 
+    def adapters_for(self, spec: BoardSpec) -> list[BoardSourceAdapter]:
+        return [adapter for adapter in self._adapters if adapter.supports(spec)]
+
     def adapter_for(self, spec: BoardSpec) -> BoardSourceAdapter | None:
-        for adapter in self._adapters:
-            if adapter.supports(spec):
-                return adapter
-        return None
+        matched = self.adapters_for(spec)
+        return matched[0] if matched else None

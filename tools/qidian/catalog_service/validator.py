@@ -1,21 +1,19 @@
-"""Strict per-board and full-snapshot validation."""
+"""Strict per-board and full-snapshot validation (multi-platform aware)."""
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 from typing import Any
 
 from .models import (
     BEIJING_TZ,
-    BOARD_SLUGS,
-    BOARD_SPECS_BY_SLUG,
-    BOOKS_PER_BOARD,
     MAX_SNAPSHOT_BYTES,
-    QIDIAN_BOOK_URL_PREFIX,
-    YUEWEN_COVER_PREFIX,
+    QIDIAN_PLATFORM,
     BoardCandidate,
+    PlatformConfig,
     StoredBoardSnapshot,
     parse_iso_date,
 )
@@ -34,13 +32,7 @@ def parse_source_timestamp_utc(
     slug: str,
     strict: bool = True,
 ) -> dt.datetime | None:
-    """Parse an ISO-8601 timestamp and normalize to UTC.
-
-    - Empty string returns None.
-    - Naive timestamps (e.g. legacy baseline '2026-10-13T10:40:30') are interpreted as Beijing time.
-    - Timezone-aware timestamps are converted to UTC so cross-timezone comparisons are exact.
-    - Invalid strings raise ValidationError when strict=True, else return None.
-    """
+    """Parse an ISO-8601 timestamp and normalize to UTC."""
     if not value:
         return None
     if not isinstance(value, str):
@@ -59,10 +51,7 @@ def parse_source_timestamp_utc(
 
 
 def format_utc_sort_key(value: str, *, slug: str = "") -> str:
-    """Convert an ISO timestamp (aware or naive Beijing) into a fixed-width UTC sort key.
-
-    Returns 'YYYY-MM-DDTHH:MM:SSZ' for valid timestamps, or '' when empty/invalid.
-    """
+    """Convert an ISO timestamp (aware or naive Beijing) into a fixed-width UTC sort key."""
     parsed = parse_source_timestamp_utc(value, field_name="source_updated_at", slug=slug, strict=False)
     if parsed is None:
         return ""
@@ -75,12 +64,14 @@ def validate_board_candidate(
     today_beijing: dt.date,
     max_age_days: int | None,
     previous_snapshot: StoredBoardSnapshot | None = None,
+    previous_observed_at: str | None = None,
     check_freshness: bool = True,
+    platform_config: PlatformConfig = QIDIAN_PLATFORM,
 ) -> None:
-    """Validate structure, Qidian IDs, cover whitelist, freshness, and non-regression."""
-    spec = BOARD_SPECS_BY_SLUG.get(candidate.slug)
+    """Validate structure, platform book IDs, cover host whitelist, freshness, and non-regression."""
+    spec = platform_config.boards_by_slug.get(candidate.slug)
     if spec is None:
-        raise ValidationError(f"unknown board slug: {candidate.slug}")
+        raise ValidationError(f"unknown board slug for {platform_config.platform}: {candidate.slug}")
     if candidate.channel != spec.channel:
         raise ValidationError(
             f"channel mismatch for {candidate.slug}: expected {spec.channel}, got {candidate.channel}"
@@ -100,14 +91,13 @@ def validate_board_candidate(
             f"future board date for {candidate.slug}: {board_date} > {today_beijing}"
         )
 
-    if check_freshness and max_age_days is not None:
+    if check_freshness and max_age_days is not None and candidate.date_meaning != "fetched_date":
         cutoff = today_beijing - dt.timedelta(days=max_age_days)
         if board_date < cutoff:
             raise ValidationError(
                 f"stale board date for {candidate.slug}: {board_date} < {cutoff}"
             )
 
-    # Parse candidate timestamp strictly for new candidates; tolerate legacy baseline quirks only when check_freshness=False
     cand_ts_utc = parse_source_timestamp_utc(
         candidate.source_updated_at,
         field_name="source_updated_at",
@@ -130,9 +120,12 @@ def validate_board_candidate(
             )
             if prev_ts_utc is not None:
                 if cand_ts_utc is None:
+                    # Do not let a timestamp-less (e.g. fetched_date) candidate overwrite a same-day
+                    # snapshot that already has a real upstream sourceUpdatedAt.
                     if not previous_snapshot.is_historical_baseline:
                         raise ValidationError(
-                            f"missing source_updated_at for same-day update on {candidate.slug} "
+                            f"cannot overwrite same-day timestamped board {candidate.slug} "
+                            f"with candidate missing source_updated_at "
                             f"(previous: {previous_snapshot.source_updated_at})"
                         )
                 elif cand_ts_utc < prev_ts_utc:
@@ -140,10 +133,45 @@ def validate_board_candidate(
                         f"source_updated_at regressed for {candidate.slug}: "
                         f"{candidate.source_updated_at} < {previous_snapshot.source_updated_at}"
                     )
+            else:
+                # Previous snapshot has no source_updated_at (e.g. qidian-mobile fetched_date).
+                # Use the latest valid observation time (including unchanged refreshes) so an older
+                # backup source cannot overwrite a more recently confirmed official observation.
+                effective_prev_observed = previous_observed_at or previous_snapshot.fetched_at
+                prev_fetch_utc = parse_source_timestamp_utc(
+                    effective_prev_observed,
+                    field_name="previous observed_at",
+                    slug=candidate.slug,
+                    strict=False,
+                )
+                if cand_ts_utc is not None:
+                    if not previous_snapshot.is_historical_baseline:
+                        if prev_fetch_utc is None or cand_ts_utc < prev_fetch_utc:
+                            raise ValidationError(
+                                f"backup source_updated_at ({candidate.source_updated_at}) is older than "
+                                f"latest valid observation ({effective_prev_observed}) for {candidate.slug}"
+                            )
+                else:
+                    cand_fetch_utc = parse_source_timestamp_utc(
+                        candidate.fetched_at, field_name="fetched_at", slug=candidate.slug, strict=False
+                    )
+                    if cand_fetch_utc is not None and prev_fetch_utc is not None and cand_fetch_utc < prev_fetch_utc:
+                        raise ValidationError(
+                            f"fetched_at regressed for {candidate.slug}: "
+                            f"{candidate.fetched_at} < {effective_prev_observed}"
+                        )
+                    if (
+                        not previous_snapshot.is_historical_baseline
+                        and previous_snapshot.source_name != candidate.source_name
+                    ):
+                        raise ValidationError(
+                            f"same-day source switch without source_updated_at for {candidate.slug}: "
+                            f"{previous_snapshot.source_name} -> {candidate.source_name}"
+                        )
 
-    if len(candidate.books) != BOOKS_PER_BOARD:
+    if len(candidate.books) != spec.expected_books:
         raise ValidationError(
-            f"board {candidate.slug} must have exactly {BOOKS_PER_BOARD} books, got {len(candidate.books)}"
+            f"board {candidate.slug} must have exactly {spec.expected_books} books, got {len(candidate.books)}"
         )
 
     seen_ids: set[str] = set()
@@ -154,29 +182,36 @@ def validate_board_candidate(
             )
         if not isinstance(book.book_id, str) or not BOOK_ID_RE.fullmatch(book.book_id):
             raise ValidationError(
-                f"invalid Qidian book id in {candidate.slug} rank {expected_rank}: {book.book_id!r}"
+                f"invalid book id in {candidate.slug} rank {expected_rank}: {book.book_id!r}"
             )
         if book.book_id in seen_ids:
-            raise ValidationError(
-                f"duplicate book id in {candidate.slug}: {book.book_id}"
-            )
+            raise ValidationError(f"duplicate book id in {candidate.slug}: {book.book_id}")
         seen_ids.add(book.book_id)
 
         if not isinstance(book.title, str) or not book.title.strip():
-            raise ValidationError(
-                f"empty title in {candidate.slug} rank {expected_rank}"
-            )
+            raise ValidationError(f"empty title in {candidate.slug} rank {expected_rank}")
 
-        expected_url = f"{QIDIAN_BOOK_URL_PREFIX}{book.book_id}/"
+        expected_url = platform_config.format_book_url(book.book_id)
         if book.url != expected_url:
             raise ValidationError(
                 f"invalid official URL in {candidate.slug} rank {expected_rank}: {book.url!r}"
             )
 
-        if book.cover and not book.cover.startswith(YUEWEN_COVER_PREFIX):
+        if book.cover and not platform_config.is_allowed_cover_url(book.cover):
             raise ValidationError(
-                f"cover URL not in Yuewen HTTPS whitelist in {candidate.slug}: {book.cover!r}"
+                f"cover URL not in allowed HTTPS host whitelist for {platform_config.platform} "
+                f"in {candidate.slug}: {book.cover!r}"
             )
+
+        for int_name, int_val in (
+            ("wordCount", book.word_count_num),
+            ("favoriteCount", book.favorite_count),
+            ("nutritionCount", book.nutrition_count),
+        ):
+            if int_val is not None and (type(int_val) is not int or int_val < 0):
+                raise ValidationError(
+                    f"invalid {int_name} in {candidate.slug} rank {expected_rank}: {int_val!r}"
+                )
 
 
 def validate_serialized_snapshot(
@@ -185,6 +220,7 @@ def validate_serialized_snapshot(
     existing_snapshot: dict[str, Any] | None = None,
     *,
     allow_regression: bool = False,
+    platform_config: PlatformConfig = QIDIAN_PLATFORM,
 ) -> None:
     """Validate final catalog.json before atomic replacement."""
     if len(serialized_bytes) > MAX_SNAPSHOT_BYTES:
@@ -194,19 +230,42 @@ def validate_serialized_snapshot(
     if snapshot.get("version") != 1:
         raise ValidationError(f"unsupported snapshot version: {snapshot.get('version')!r}")
 
-    boards = snapshot.get("boards")
-    if not isinstance(boards, list) or len(boards) != len(BOARD_SLUGS):
-        raise ValidationError("snapshot must contain all 6 fixed boards")
+    snap_platform = snapshot.get("platform") or "qidian"
+    if snap_platform != platform_config.platform:
+        raise ValidationError(
+            f"snapshot platform mismatch: expected {platform_config.platform}, got {snap_platform!r}"
+        )
 
-    actual_slugs = tuple(b.get("slug") for b in boards)
-    if actual_slugs != BOARD_SLUGS:
-        raise ValidationError(f"unexpected board order or slugs: {actual_slugs}")
+    boards = snapshot.get("boards")
+    if not isinstance(boards, list) or not boards:
+        raise ValidationError("snapshot must contain a non-empty boards array")
+
+    actual_slugs = [b.get("slug") for b in boards]
+    if len(set(actual_slugs)) != len(actual_slugs):
+        raise ValidationError(f"duplicate board slugs in snapshot: {actual_slugs}")
+
+    allowed_order = {slug: idx for idx, slug in enumerate(platform_config.slugs)}
+    for slug in actual_slugs:
+        if slug not in allowed_order:
+            raise ValidationError(f"unexpected board slug for {platform_config.platform}: {slug!r}")
+
+    missing_required = [slug for slug in platform_config.required_slugs if slug not in actual_slugs]
+    if missing_required:
+        raise ValidationError(
+            f"snapshot missing required boards for {platform_config.platform}: {', '.join(missing_required)}"
+        )
+
+    indices = [allowed_order[slug] for slug in actual_slugs]
+    if indices != sorted(indices):
+        raise ValidationError(f"boards out of canonical order: {actual_slugs}")
 
     for board in boards:
+        slug = board["slug"]
+        spec = platform_config.boards_by_slug[slug]
         parse_iso_date(board["date"])
         books = board.get("books")
-        if not isinstance(books, list) or len(books) != BOOKS_PER_BOARD:
-            raise ValidationError(f"board {board.get('slug')} does not have {BOOKS_PER_BOARD} books")
+        if not isinstance(books, list) or len(books) != spec.expected_books:
+            raise ValidationError(f"board {slug} does not have {spec.expected_books} books")
 
     if existing_snapshot is not None and not allow_regression:
         old_boards = existing_snapshot.get("boards")
@@ -232,10 +291,9 @@ def validate_serialized_snapshot(
 
 def snapshot_payload_hash(snapshot: dict[str, Any]) -> str:
     """Hash stable content of a catalog.json (ignoring updatedAt) to detect no-op publishes."""
-    import hashlib
-
     stable = {
         "version": snapshot.get("version"),
+        "platform": snapshot.get("platform") or "qidian",
         "boards": snapshot.get("boards"),
     }
     raw = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")

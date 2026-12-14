@@ -1,4 +1,4 @@
-"""Build and atomically publish v1-compatible catalog.json snapshots."""
+"""Build and atomically publish v1-compatible catalog.json snapshots (multi-platform)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-from .models import BOARD_SLUGS, StoredBoardSnapshot
+from .models import QIDIAN_PLATFORM, PlatformConfig, StoredBoardSnapshot
 from .validator import (
     ValidationError,
     snapshot_payload_hash,
@@ -20,16 +20,24 @@ def build_catalog_snapshot(
     snapshots_by_slug: dict[str, StoredBoardSnapshot],
     *,
     published_at: str,
+    platform_config: PlatformConfig = QIDIAN_PLATFORM,
 ) -> dict[str, Any]:
-    """Assemble a v1 catalog.json dict from the latest active snapshot of each board."""
-    missing = [slug for slug in BOARD_SLUGS if slug not in snapshots_by_slug]
-    if missing:
-        raise ValidationError(f"cannot build snapshot; missing boards: {', '.join(missing)}")
+    """Assemble a v1 catalog.json dict from the latest active snapshot of available boards."""
+    missing_required = [
+        slug for slug in platform_config.required_slugs if slug not in snapshots_by_slug
+    ]
+    if missing_required:
+        raise ValidationError(
+            f"cannot build {platform_config.platform} snapshot; "
+            f"missing required boards: {', '.join(missing_required)}"
+        )
 
     boards_payload: list[dict[str, Any]] = []
     source_names: set[str] = set()
-    for slug in BOARD_SLUGS:
-        snap = snapshots_by_slug[slug]
+    for slug in platform_config.slugs:
+        snap = snapshots_by_slug.get(slug)
+        if snap is None:
+            continue
         source_names.add(snap.source_name)
         board_dict: dict[str, Any] = {
             "slug": snap.slug,
@@ -38,13 +46,14 @@ def build_catalog_snapshot(
             "metric": snap.metric,
             "date": snap.board_date,
             "books": [book.to_catalog_dict() for book in snap.books],
-            # Optional metadata safely ignored by older Android clients
             "source": snap.source_name,
             "sourceUrl": snap.source_url,
             "dateMeaning": snap.date_meaning,
         }
         if snap.source_updated_at:
             board_dict["sourceUpdatedAt"] = snap.source_updated_at
+        if snap.fetched_at:
+            board_dict["fetchedAt"] = snap.fetched_at
         if snap.is_historical_baseline:
             board_dict["isHistorical"] = True
         boards_payload.append(board_dict)
@@ -52,6 +61,7 @@ def build_catalog_snapshot(
     top_source = next(iter(source_names)) if len(source_names) == 1 else "mixed"
     return {
         "version": 1,
+        "platform": platform_config.platform,
         "updatedAt": published_at,
         "source": top_source,
         "boards": boards_payload,
@@ -102,6 +112,7 @@ def publish_snapshot_atomic(
     force: bool = False,
     allow_regression: bool = False,
     write_backup: bool = True,
+    platform_config: PlatformConfig = QIDIAN_PLATFORM,
 ) -> tuple[str, str]:
     """Atomically write catalog.json if changed.
 
@@ -124,6 +135,7 @@ def publish_snapshot_atomic(
         serialized,
         existing_snapshot=existing,
         allow_regression=allow_regression,
+        platform_config=platform_config,
     )
 
     if write_backup and output_path.exists():
@@ -136,15 +148,3 @@ def publish_snapshot_atomic(
 
     _write_bytes_atomic(output_path, serialized, prefix=".catalog-")
     return "published", new_hash
-
-
-def rollback_snapshot_from_file_backup(output_path: Path) -> Path:
-    """Fallback rollback: restore catalog.json.prev atomically when DB has no prior publish run."""
-    backup_path = output_path.with_name(output_path.name + ".prev")
-    if not backup_path.exists():
-        raise FileNotFoundError(f"backup snapshot not found: {backup_path}")
-    raw = backup_path.read_bytes()
-    parsed = json.loads(raw.decode("utf-8"))
-    validate_serialized_snapshot(parsed, raw, existing_snapshot=None, allow_regression=True)
-    _write_bytes_atomic(output_path, raw, prefix=".catalog-rollback-")
-    return output_path

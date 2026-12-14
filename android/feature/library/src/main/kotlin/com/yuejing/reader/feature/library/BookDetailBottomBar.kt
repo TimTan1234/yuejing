@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.BookReadingProgressState
+import com.yuejing.reader.core.model.DiscoveryPlatform
 
 @Composable
 internal fun DetailBottomBar(
@@ -160,34 +161,65 @@ internal fun DetailBottomBar(
 
                         else -> {
                             if (ranked != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        runCatching {
-                                            uriHandler.openUri("https://www.qidian.com/book/${ranked.book.id}/")
-                                        }.onFailure {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(R.string.discovery_open_url_failed),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        }
+                                val readOnSourceLabel = stringResource(
+                                    if (ranked.book.platform == DiscoveryPlatform.JJWXC) {
+                                        R.string.discovery_read_on_jjwxc
+                                    } else {
+                                        R.string.discovery_read_on_qidian
                                     },
+                                )
+                                val openOriginalSite = {
+                                    runCatching {
+                                        uriHandler.openUri(ranked.book.resolvedUrl)
+                                    }.onFailure {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.discovery_open_url_failed),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    Unit
+                                }
+                                if (ranked.book.platform == DiscoveryPlatform.JJWXC) {
+                                    Button(
+                                        onClick = openOriginalSite,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = YueJingSpacing.MinTouchTarget),
+                                    ) {
+                                        Text(readOnSourceLabel)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = openOriginalSite,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = YueJingSpacing.MinTouchTarget),
+                                    ) {
+                                        Text(readOnSourceLabel)
+                                    }
+                                    Button(
+                                        onClick = onRetrySearch,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = YueJingSpacing.MinTouchTarget),
+                                    ) {
+                                        Text(stringResource(R.string.library_browse_retry))
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = onRetrySearch,
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = YueJingSpacing.MinTouchTarget),
                                 ) {
-                                    Text(stringResource(R.string.discovery_view_source))
+                                    Text(stringResource(R.string.library_browse_retry))
                                 }
-                            }
-                            Button(
-                                onClick = onRetrySearch,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = YueJingSpacing.MinTouchTarget),
-                            ) {
-                                Text(stringResource(R.string.library_browse_retry))
                             }
                         }
                     }

@@ -606,104 +606,21 @@ class CatalogServiceTests(unittest.TestCase):
         published = json.loads(self.output_path.read_text(encoding="utf-8"))
         self.assertEqual(published["boards"][0]["books"][0]["id"], "1080000001")
 
-    # ---- Final bugfix #1: Legacy DB migration order & old index rebuild ----
-    def test_legacy_database_migrates_without_index_column_error(self) -> None:
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
-        conn.executescript(
-            """
-            CREATE TABLE books (
-                book_id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                author TEXT NOT NULL DEFAULT '',
-                category TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT '',
-                intro TEXT NOT NULL DEFAULT '',
-                cover TEXT NOT NULL DEFAULT '',
-                url TEXT NOT NULL,
-                word_count TEXT NOT NULL DEFAULT '',
-                metrics_json TEXT NOT NULL DEFAULT '{}',
-                first_seen_at TEXT NOT NULL,
-                last_seen_at TEXT NOT NULL
-            );
-            CREATE TABLE board_snapshots (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                board_slug TEXT NOT NULL,
-                board_name TEXT NOT NULL,
-                channel TEXT NOT NULL,
-                metric TEXT NOT NULL,
-                board_date TEXT NOT NULL,
-                date_meaning TEXT NOT NULL,
-                source_name TEXT NOT NULL,
-                source_url TEXT NOT NULL,
-                source_updated_at TEXT NOT NULL DEFAULT '',
-                fetched_at TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                is_historical_baseline INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(board_slug, board_date, source_updated_at, content_hash)
-            );
-            CREATE INDEX idx_board_snapshots_lookup
-                ON board_snapshots (board_slug, board_date DESC, source_updated_at DESC, id DESC);
-            CREATE TABLE board_rankings (
-                snapshot_id INTEGER NOT NULL,
-                rank INTEGER NOT NULL,
-                book_id TEXT NOT NULL,
-                title TEXT NOT NULL,
-                author TEXT NOT NULL DEFAULT '',
-                category TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT '',
-                intro TEXT NOT NULL DEFAULT '',
-                cover TEXT NOT NULL DEFAULT '',
-                url TEXT NOT NULL,
-                metric_text TEXT NOT NULL DEFAULT '',
-                word_count TEXT NOT NULL DEFAULT '',
-                metrics_json TEXT NOT NULL DEFAULT '{}',
-                PRIMARY KEY (snapshot_id, rank)
-            );
-            CREATE TABLE board_sync_state (
-                board_slug TEXT PRIMARY KEY,
-                last_attempt_at TEXT NOT NULL,
-                last_success_at TEXT,
-                last_status TEXT NOT NULL,
-                last_error TEXT NOT NULL DEFAULT '',
-                latest_snapshot_id INTEGER
-            );
-            CREATE TABLE publish_runs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                published_at TEXT NOT NULL,
-                snapshot_hash TEXT NOT NULL,
-                output_path TEXT NOT NULL,
-                status TEXT NOT NULL,
-                summary_json TEXT NOT NULL
-            );
-            INSERT INTO board_snapshots (
-                board_slug, board_name, channel, metric, board_date, date_meaning,
-                source_name, source_url, source_updated_at, fetched_at, content_hash, is_historical_baseline
-            ) VALUES (
-                'hotsales', '畅销榜', 'male', '畅销指数', '2026-12-13', 'source_updated_date',
-                'shuhuang-radar', 'https://shuhuang.lzys.cc/', '2026-12-13T09:30:00+08:00',
-                '2026-12-13T10:00:00+08:00', 'legacyhash', 0
-            );
-            """
-        )
-        conn.commit()
-        conn.close()
-
-        # Opening legacy DB must succeed, preserve existing row, backfill UTC key, and rebuild index.
+    # ---- Fresh database schema initialization ----
+    def test_fresh_database_initializes_final_schema_and_lookup_index(self) -> None:
         with CatalogDatabase(self.db_path) as db:
-            row = db.conn.execute(
-                "SELECT status, source_updated_at_utc FROM board_snapshots WHERE content_hash = 'legacyhash'"
-            ).fetchone()
-            self.assertEqual(row["status"], "active")
-            self.assertEqual(row["source_updated_at_utc"], "2026-12-13T01:30:00Z")
             idx_cols = [
                 r["name"]
                 for r in db.conn.execute("PRAGMA index_info(idx_board_snapshots_lookup)").fetchall()
             ]
             self.assertEqual(
                 idx_cols,
-                ["board_slug", "status", "board_date", "source_updated_at_utc", "id"],
+                ["board_slug", "status", "board_date", "source_updated_at_utc", "fetched_at_utc", "id"],
             )
+            ddl = db.conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'board_snapshots'"
+            ).fetchone()["sql"]
+            self.assertNotIn("UNIQUE", ddl.upper())
 
     # ---- Final bugfix #2: Cross-timezone UTC sorting & same-day metadata freshness ----
     def test_cross_timezone_utc_sorting_and_same_day_book_metadata_guard(self) -> None:

@@ -12,6 +12,7 @@ android {
     defaultConfig {
         minSdk = 26
         resValue("string", "catalog_endpoint", providers.gradleProperty("catalogUrl").orElse("").get())
+        resValue("string", "jjwxc_catalog_endpoint", providers.gradleProperty("jjwxcCatalogUrl").orElse("").get())
         resValue("string", "qidian_cover_lookup_endpoint", providers.gradleProperty("coverLookupUrl").orElse("").get())
     }
     compileOptions {

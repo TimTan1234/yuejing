@@ -1,4 +1,4 @@
-"""CLI entry point for the Qidian discovery catalog service."""
+"""CLI entry point for the Qidian & JJWXC discovery catalog sync service."""
 
 from __future__ import annotations
 
@@ -8,29 +8,41 @@ import logging
 import os
 from pathlib import Path
 import sys
+from typing import Any
 from urllib.parse import urlsplit
 
-from .adapters import RankTrackerJsonAdapter, ShuhuangRadarAdapter, SourceRegistry
+from .adapters import (
+    QidianMobileAdapter,
+    RankTrackerJsonAdapter,
+    ShuhuangRadarAdapter,
+    SourceRegistry,
+)
 from .db import CatalogDatabase
+from .jjwxc import JjwxcDetailEnricher, JjwxcRankingAdapter, JjwxcRateLimiter
 from .models import (
     EXIT_LOCK_CONFLICT,
     EXIT_OK,
     EXIT_PUBLISH_OR_INCOMPLETE,
     EXIT_USAGE_ERROR,
+    PLATFORMS_BY_NAME,
+    PlatformConfig,
 )
 from .service import CatalogSyncService, LockConflictError
 
 BUNDLED_ASSET_RELPATH = Path("android/app/src/main/assets/qidian/catalog.json")
 
 
-def discover_default_baseline(module_file: Path | None = None) -> Path | None:
+def discover_default_baseline(
+    module_file: Path | None = None,
+    *,
+    platform: str = "qidian",
+) -> Path | None:
     """Safely locate a default baseline catalog.json without assuming fixed parent depth.
 
-    Priority:
-      1. QIDIAN_BASELINE_PATH environment variable (if set and non-empty).
-      2. Walk ancestor directories safely looking for the repository's bundled asset.
-      3. Return None if neither exists (e.g. inside a Docker container without env override).
+    JJWXC never uses Qidian's bundled baseline.
     """
+    if platform != "qidian":
+        return None
     env_val = os.environ.get("QIDIAN_BASELINE_PATH", "").strip()
     if env_val:
         return Path(env_val)
@@ -42,17 +54,67 @@ def discover_default_baseline(module_file: Path | None = None) -> Path | None:
     return None
 
 
-def _default_db_path() -> Path:
-    return Path(os.environ.get("QIDIAN_DB_PATH", "/data/db/catalog.db"))
+def _default_platform() -> str:
+    val = os.environ.get("CATALOG_PLATFORM", "qidian").strip().lower()
+    return val if val in PLATFORMS_BY_NAME else "qidian"
 
 
-def _default_output_path() -> Path:
-    return Path(os.environ.get("QIDIAN_OUTPUT_PATH", "/data/public/catalog.json"))
+def resolve_platform_paths(
+    platform: str,
+    *,
+    db_arg: Path | None = None,
+    output_arg: Path | None = None,
+    lock_arg: Path | None = None,
+) -> tuple[Path, Path, Path]:
+    """Resolve db, output, and lock paths isolated by platform.
+
+    JJWXC never inherits QIDIAN_* environment variables.
+    """
+    if platform == "jjwxc":
+        db_path = db_arg or Path(
+            os.environ.get("CATALOG_DB_PATH")
+            or os.environ.get("JJWXC_DB_PATH")
+            or "/data/jjwxc/db/catalog.db"
+        )
+        output_path = output_arg or Path(
+            os.environ.get("CATALOG_OUTPUT_PATH")
+            or os.environ.get("JJWXC_OUTPUT_PATH")
+            or "/data/jjwxc/public/catalog.json"
+        )
+        lock_env = (
+            os.environ.get("CATALOG_LOCK_PATH")
+            or os.environ.get("JJWXC_LOCK_PATH")
+            or ""
+        ).strip()
+        lock_path = lock_arg or (Path(lock_env) if lock_env else db_path.with_suffix(".lock"))
+        return db_path, output_path, lock_path
+
+    # Qidian (preserves existing Phase 1 defaults & QIDIAN_* env vars)
+    db_path = db_arg or Path(
+        os.environ.get("CATALOG_DB_PATH")
+        or os.environ.get("QIDIAN_DB_PATH")
+        or "/data/db/catalog.db"
+    )
+    output_path = output_arg or Path(
+        os.environ.get("CATALOG_OUTPUT_PATH")
+        or os.environ.get("QIDIAN_OUTPUT_PATH")
+        or "/data/public/catalog.json"
+    )
+    lock_env = (
+        os.environ.get("CATALOG_LOCK_PATH")
+        or os.environ.get("QIDIAN_LOCK_PATH")
+        or ""
+    ).strip()
+    lock_path = lock_arg or (Path(lock_env) if lock_env else db_path.with_suffix(".lock"))
+    return db_path, output_path, lock_path
 
 
-def _default_lock_path() -> Path | None:
-    raw = os.environ.get("QIDIAN_LOCK_PATH", "").strip()
-    return Path(raw) if raw else None
+def _resolve_source_base(platform: str, source_base_arg: str | None) -> str | None:
+    if source_base_arg:
+        return source_base_arg
+    if platform == "jjwxc":
+        return os.environ.get("JJWXC_SOURCE_BASE") or None
+    return os.environ.get("QIDIAN_SOURCE_BASE") or None
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -71,17 +133,37 @@ def _validate_https_url(url: str, flag_name: str) -> str:
     return url.rstrip("/")
 
 
-def _build_registry(source: str, source_base: str | None) -> SourceRegistry:
-    if source == "shuhuang":
+def _build_sources(
+    platform_config: PlatformConfig,
+    source: str | None,
+    source_base: str | None,
+) -> tuple[SourceRegistry, Any | None]:
+    if platform_config.platform == "jjwxc":
+        resolved_source = source or "jjwxc"
+        if resolved_source not in ("jjwxc", "auto"):
+            raise ValueError(f"unsupported source {resolved_source!r} for platform jjwxc")
+        base = _validate_https_url(source_base or "https://www.jjwxc.net", "--source-base")
+        shared_limiter = JjwxcRateLimiter(min_interval_seconds=1.0)
+        return (
+            SourceRegistry([JjwxcRankingAdapter(base_url=base, rate_limiter=shared_limiter)]),
+            JjwxcDetailEnricher(rate_limiter=shared_limiter),
+        )
+
+    # Qidian platform
+    resolved_source = source or os.environ.get("QIDIAN_SOURCE", "auto")
+    if resolved_source == "auto":
+        shuhuang_base = _validate_https_url(source_base or "https://shuhuang.lzys.cc", "--source-base")
+        return SourceRegistry([QidianMobileAdapter(), ShuhuangRadarAdapter(base_url=shuhuang_base)]), None
+    if resolved_source == "shuhuang":
         base = _validate_https_url(source_base or "https://shuhuang.lzys.cc", "--source-base")
-        return SourceRegistry([ShuhuangRadarAdapter(base_url=base)])
-    if source == "ranktracker":
+        return SourceRegistry([ShuhuangRadarAdapter(base_url=base)]), None
+    if resolved_source == "ranktracker":
         base = _validate_https_url(
             source_base or "https://siweimidu.github.io/QiDianRankTracker",
             "--source-base",
         )
-        return SourceRegistry([RankTrackerJsonAdapter(base_url=base)])
-    raise ValueError(f"unsupported source: {source}")
+        return SourceRegistry([RankTrackerJsonAdapter(base_url=base)]), None
+    raise ValueError(f"unsupported source {resolved_source!r} for platform qidian")
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -89,19 +171,31 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print("--max-age-days must be between 0 and 365", file=sys.stderr)
         return EXIT_USAGE_ERROR
 
+    platform_config = PLATFORMS_BY_NAME[args.platform]
+    resolved_source_base = _resolve_source_base(args.platform, args.source_base)
     try:
-        registry = _build_registry(args.source, args.source_base)
+        registry, detail_enricher = _build_sources(platform_config, args.source, resolved_source_base)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE_ERROR
 
-    lock_path = args.lock_file or _default_lock_path() or args.db.with_suffix(".lock")
-    baseline_path = args.baseline if args.baseline and str(args.baseline) != "" else None
+    db_path, output_path, lock_path = resolve_platform_paths(
+        args.platform,
+        db_arg=args.db,
+        output_arg=args.output,
+        lock_arg=args.lock_file,
+    )
+    if args.baseline is not None:
+        baseline_path = args.baseline if str(args.baseline) != "" else None
+    else:
+        baseline_path = discover_default_baseline(platform=platform_config.platform)
 
     service = CatalogSyncService(
-        db_path=args.db,
-        output_path=args.output,
+        db_path=db_path,
+        output_path=output_path,
         registry=registry,
+        platform_config=platform_config,
+        detail_enricher=detail_enricher,
         baseline_path=baseline_path,
         lock_path=lock_path,
         max_age_days=args.max_age_days,
@@ -115,6 +209,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             print(
                 json.dumps(
                     {
+                        "platform": platform_config.platform,
                         "overallStatus": "lock_conflict",
                         "exitCode": EXIT_LOCK_CONFLICT,
                         "error": str(exc),
@@ -131,6 +226,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
+                    "platform": report.platform,
                     "startedAt": report.started_at,
                     "finishedAt": report.finished_at,
                     "overallStatus": report.overall_status,
@@ -155,12 +251,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
         )
     else:
         print(
-            f"Run status: {report.overall_status} (publish={report.publish_status}) -> {report.output_path}"
+            f"[{report.platform}] Run status: {report.overall_status} "
+            f"(publish={report.publish_status}) -> {report.output_path}"
         )
         for r in report.board_results:
             extra = f" ({r.message})" if r.message else ""
             print(
-                f"  - {r.slug:16s} status={r.status:19s} date={r.board_date or '-':10s} "
+                f"  - {r.slug:24s} status={r.status:19s} date={r.board_date or '-':10s} "
                 f"source={r.source_name or '-'}{extra}"
             )
         if report.error:
@@ -170,20 +267,22 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_status(args: argparse.Namespace) -> int:
-    if not args.db.exists():
-        print(f"Database not found: {args.db}", file=sys.stderr)
+    db_path, _, _ = resolve_platform_paths(args.platform, db_arg=args.db)
+    if not db_path.exists():
+        print(f"Database not found: {db_path}", file=sys.stderr)
         return EXIT_PUBLISH_OR_INCOMPLETE
-    with CatalogDatabase(args.db) as db:
+    platform_config = PLATFORMS_BY_NAME[args.platform]
+    with CatalogDatabase(db_path, platform_config=platform_config) as db:
         rows = db.get_status_summary()
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=2))
         return EXIT_OK
     print(
-        f"{'BOARD':16s} {'DATE':10s} {'ACTIVE':6s} {'QUAR':4s} {'STATUS':19s} {'SOURCE':16s} {'LAST_ERROR'}"
+        f"{'BOARD':24s} {'DATE':10s} {'ACTIVE':6s} {'QUAR':4s} {'STATUS':19s} {'SOURCE':16s} {'LAST_ERROR'}"
     )
     for r in rows:
         print(
-            f"{r['slug']:16s} {(r['board_date'] or '-'):10s} {r['versions']:<6d} "
+            f"{r['slug']:24s} {(r['board_date'] or '-'):10s} {r['versions']:<6d} "
             f"{r['quarantined_versions']:<4d} {r['last_status']:19s} "
             f"{(r['source_name'] or '-'):16s} {r['last_error']}"
         )
@@ -191,11 +290,18 @@ def _cmd_status(args: argparse.Namespace) -> int:
 
 
 def _cmd_rollback(args: argparse.Namespace) -> int:
-    lock_path = args.lock_file or _default_lock_path() or args.db.with_suffix(".lock")
+    platform_config = PLATFORMS_BY_NAME[args.platform]
+    db_path, output_path, lock_path = resolve_platform_paths(
+        args.platform,
+        db_arg=args.db,
+        output_arg=args.output,
+        lock_arg=args.lock_file,
+    )
     service = CatalogSyncService(
-        db_path=args.db,
-        output_path=args.output,
+        db_path=db_path,
+        output_path=output_path,
         registry=SourceRegistry([]),
+        platform_config=platform_config,
         lock_path=lock_path,
     )
     try:
@@ -205,6 +311,7 @@ def _cmd_rollback(args: argparse.Namespace) -> int:
             print(
                 json.dumps(
                     {
+                        "platform": platform_config.platform,
                         "status": "lock_conflict",
                         "exitCode": EXIT_LOCK_CONFLICT,
                         "error": str(exc),
@@ -221,6 +328,7 @@ def _cmd_rollback(args: argparse.Namespace) -> int:
             print(
                 json.dumps(
                     {
+                        "platform": platform_config.platform,
                         "status": "failed",
                         "exitCode": EXIT_PUBLISH_OR_INCOMPLETE,
                         "error": str(exc),
@@ -237,13 +345,13 @@ def _cmd_rollback(args: argparse.Namespace) -> int:
         print(
             json.dumps(
                 {
+                    "platform": platform_config.platform,
                     "status": "rolled_back",
                     "exitCode": EXIT_OK,
                     "rolledBackAt": report.rolled_back_at,
                     "outputPath": report.output_path,
                     "quarantinedSnapshotIds": list(report.quarantined_snapshot_ids),
                     "restoredBoardDates": report.restored_board_dates,
-                    "usedFileBackupFallback": report.used_file_backup_fallback,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -251,60 +359,65 @@ def _cmd_rollback(args: argparse.Namespace) -> int:
         )
     else:
         print(
-            f"Rolled back {report.output_path} "
+            f"[{platform_config.platform}] Rolled back {report.output_path} "
             f"(quarantined snapshots: {list(report.quarantined_snapshot_ids)})"
         )
     return EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
-    default_db = _default_db_path()
-    default_output = _default_output_path()
-    default_lock = _default_lock_path()
-    default_baseline = discover_default_baseline()
+    default_platform = _default_platform()
 
     parser = argparse.ArgumentParser(
         prog="sync_catalog.py",
-        description="Qidian discovery ranking sync & snapshot publisher (Phase 1A).",
+        description="Qidian & JJWXC discovery ranking sync & snapshot publisher.",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
     sub = parser.add_subparsers(dest="command")
 
     run_p = sub.add_parser("run", help="Run one sync and publish cycle")
-    run_p.add_argument("--db", type=Path, default=default_db, help="SQLite database path")
-    run_p.add_argument("--output", type=Path, default=default_output, help="Published catalog.json path")
+    run_p.add_argument(
+        "--platform",
+        choices=("qidian", "jjwxc"),
+        default=default_platform,
+        help="Target platform (default: qidian or CATALOG_PLATFORM)",
+    )
+    run_p.add_argument("--db", type=Path, default=None, help="SQLite database path (defaults per platform)")
+    run_p.add_argument("--output", type=Path, default=None, help="Published catalog.json path (defaults per platform)")
     run_p.add_argument(
         "--baseline",
         type=Path,
-        default=default_baseline,
-        help="Read-only bundled catalog.json used only to bootstrap missing boards",
+        default=None,
+        help="Read-only bundled catalog.json used only to bootstrap missing boards (Qidian only by default)",
     )
-    run_p.add_argument("--lock-file", type=Path, default=default_lock, help="Exclusive lock file path")
+    run_p.add_argument("--lock-file", type=Path, default=None, help="Exclusive lock file path (defaults per platform)")
     run_p.add_argument(
         "--source",
-        choices=("shuhuang", "ranktracker"),
-        default=os.environ.get("QIDIAN_SOURCE", "shuhuang"),
-        help="Upstream adapter (default: shuhuang)",
+        choices=("auto", "shuhuang", "ranktracker", "jjwxc"),
+        default=None,
+        help="Upstream adapter (default: auto for qidian, jjwxc for jjwxc)",
     )
-    run_p.add_argument("--source-base", default=os.environ.get("QIDIAN_SOURCE_BASE"), help="Override HTTPS source base URL")
+    run_p.add_argument("--source-base", default=None, help="Override HTTPS source base URL")
     run_p.add_argument(
         "--max-age-days",
         type=int,
         default=int(os.environ.get("QIDIAN_MAX_AGE_DAYS", "2")),
-        help="Reject new boards older than N Beijing calendar days (default: 2)",
+        help="Reject new dated boards older than N Beijing calendar days (default: 2)",
     )
     run_p.add_argument("--timeout", type=float, default=20.0, help="HTTP timeout in seconds")
     run_p.add_argument("--force-publish", action="store_true", help="Rewrite catalog.json even if board content is unchanged")
     run_p.add_argument("--json", action="store_true", help="Print machine-readable JSON summary")
 
     status_p = sub.add_parser("status", help="Show per-board sync status from SQLite")
-    status_p.add_argument("--db", type=Path, default=default_db, help="SQLite database path")
+    status_p.add_argument("--platform", choices=("qidian", "jjwxc"), default=default_platform)
+    status_p.add_argument("--db", type=Path, default=None, help="SQLite database path (defaults per platform)")
     status_p.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
     rb_p = sub.add_parser("rollback", help="Roll back to previous published version and quarantine bad snapshots")
-    rb_p.add_argument("--db", type=Path, default=default_db, help="SQLite database path")
-    rb_p.add_argument("--output", type=Path, default=default_output, help="Published catalog.json path")
-    rb_p.add_argument("--lock-file", type=Path, default=default_lock, help="Exclusive lock file path")
+    rb_p.add_argument("--platform", choices=("qidian", "jjwxc"), default=default_platform)
+    rb_p.add_argument("--db", type=Path, default=None, help="SQLite database path (defaults per platform)")
+    rb_p.add_argument("--output", type=Path, default=None, help="Published catalog.json path (defaults per platform)")
+    rb_p.add_argument("--lock-file", type=Path, default=None, help="Exclusive lock file path (defaults per platform)")
     rb_p.add_argument("--reason", default="manual rollback", help="Reason recorded on quarantined snapshots")
     rb_p.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 

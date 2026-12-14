@@ -8,9 +8,10 @@ import sqlite3
 from typing import Any
 
 from .models import (
-    BOARD_SLUGS,
+    QIDIAN_PLATFORM,
     BoardCandidate,
     BookEntry,
+    PlatformConfig,
     StoredBoardSnapshot,
 )
 from .validator import format_utc_sort_key
@@ -35,7 +36,9 @@ CREATE TABLE IF NOT EXISTS books (
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
     metadata_board_date TEXT NOT NULL DEFAULT '',
-    metadata_updated_utc TEXT NOT NULL DEFAULT ''
+    metadata_updated_utc TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    detail_fetched_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS board_snapshots (
@@ -51,13 +54,19 @@ CREATE TABLE IF NOT EXISTS board_snapshots (
     source_updated_at TEXT NOT NULL DEFAULT '',
     source_updated_at_utc TEXT NOT NULL DEFAULT '',
     fetched_at TEXT NOT NULL,
+    fetched_at_utc TEXT NOT NULL DEFAULT '',
     content_hash TEXT NOT NULL,
     is_historical_baseline INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     quarantined_at TEXT NOT NULL DEFAULT '',
-    quarantine_reason TEXT NOT NULL DEFAULT '',
-    UNIQUE(board_slug, board_date, source_updated_at, content_hash)
+    quarantine_reason TEXT NOT NULL DEFAULT ''
 );
+
+CREATE INDEX IF NOT EXISTS idx_board_snapshots_lookup
+    ON board_snapshots (
+        board_slug, status, board_date DESC,
+        source_updated_at_utc DESC, fetched_at_utc DESC, id DESC
+    );
 
 CREATE TABLE IF NOT EXISTS board_rankings (
     snapshot_id INTEGER NOT NULL REFERENCES board_snapshots(id) ON DELETE CASCADE,
@@ -73,6 +82,7 @@ CREATE TABLE IF NOT EXISTS board_rankings (
     metric_text TEXT NOT NULL DEFAULT '',
     word_count TEXT NOT NULL DEFAULT '',
     metrics_json TEXT NOT NULL DEFAULT '{}',
+    detail_json TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (snapshot_id, rank)
 );
 
@@ -99,75 +109,57 @@ CREATE TABLE IF NOT EXISTS publish_runs (
 );
 """
 
-EXPECTED_LOOKUP_INDEX_COLS = [
-    "board_slug",
-    "status",
-    "board_date",
-    "source_updated_at_utc",
-    "id",
-]
+
+def _book_from_row(row: sqlite3.Row) -> BookEntry:
+    raw_detail = row["detail_json"] if "detail_json" in row.keys() and row["detail_json"] else "{}"
+    try:
+        detail = json.loads(raw_detail)
+        if not isinstance(detail, dict):
+            detail = {}
+    except ValueError:
+        detail = {}
+    raw_tags = detail.get("tags")
+    tags = tuple(str(t) for t in raw_tags if isinstance(t, str) and t.strip()) if isinstance(raw_tags, list) else ()
+    word_count_text = str(row["word_count"] or detail.get("wordCountText") or "")
+    return BookEntry(
+        rank=int(row["rank"]),
+        book_id=str(row["book_id"]),
+        title=str(row["title"]),
+        author=str(row["author"]),
+        category=str(row["category"]),
+        status=str(row["status"]),
+        intro=str(row["intro"]),
+        cover=str(row["cover"]),
+        url=str(row["url"]),
+        metric_text=str(row["metric_text"]),
+        word_count=word_count_text,
+        metrics=json.loads(row["metrics_json"]) if row["metrics_json"] else {},
+        word_count_num=detail.get("wordCount") if type(detail.get("wordCount")) is int else None,
+        favorite_count=detail.get("favoriteCount") if type(detail.get("favoriteCount")) is int else None,
+        nutrition_count=detail.get("nutritionCount") if type(detail.get("nutritionCount")) is int else None,
+        tags=tags,
+        protagonist=str(detail.get("protagonist") or ""),
+        viewpoint=str(detail.get("viewpoint") or ""),
+        style=str(detail.get("style") or ""),
+        last_chapter_updated_at=str(detail.get("lastChapterUpdatedAt") or ""),
+    )
 
 
 class CatalogDatabase:
-    """Transactional SQLite store for Qidian discovery rankings and history."""
+    """Transactional SQLite store for discovery rankings, book details, and history."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self,
+        db_path: Path,
+        *,
+        platform_config: PlatformConfig = QIDIAN_PLATFORM,
+    ) -> None:
         self.db_path = db_path
+        self.platform_config = platform_config
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA_SQL)
-        self._migrate_schema()
-
-    def _migrate_schema(self) -> None:
-        """Idempotently add missing columns, backfill UTC keys, and update lookup index."""
-        with self.conn:
-            # 1. Ensure all migrated columns exist before creating dependent indexes.
-            self._ensure_column("books", "metadata_board_date", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column("books", "metadata_updated_utc", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column("board_snapshots", "source_updated_at_utc", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column("board_snapshots", "status", "TEXT NOT NULL DEFAULT 'active'")
-            self._ensure_column("board_snapshots", "quarantined_at", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column("board_snapshots", "quarantine_reason", "TEXT NOT NULL DEFAULT ''")
-            self._ensure_column("publish_runs", "board_snapshot_ids_json", "TEXT NOT NULL DEFAULT '{}'")
-
-            # 2. Backfill UTC sort key for existing snapshots that have source_updated_at.
-            rows_to_backfill = self.conn.execute(
-                """
-                SELECT id, board_slug, source_updated_at
-                FROM board_snapshots
-                WHERE source_updated_at != '' AND source_updated_at_utc = ''
-                """
-            ).fetchall()
-            for r in rows_to_backfill:
-                utc_key = format_utc_sort_key(str(r["source_updated_at"]), slug=str(r["board_slug"]))
-                if utc_key:
-                    self.conn.execute(
-                        "UPDATE board_snapshots SET source_updated_at_utc = ? WHERE id = ?",
-                        (utc_key, int(r["id"])),
-                    )
-
-            # 3. Rebuild idx_board_snapshots_lookup if missing or using an outdated column list.
-            existing_cols = [
-                row["name"]
-                for row in self.conn.execute("PRAGMA index_info(idx_board_snapshots_lookup)").fetchall()
-            ]
-            if existing_cols != EXPECTED_LOOKUP_INDEX_COLS:
-                self.conn.execute("DROP INDEX IF EXISTS idx_board_snapshots_lookup")
-                self.conn.execute(
-                    """
-                    CREATE INDEX idx_board_snapshots_lookup
-                        ON board_snapshots (board_slug, status, board_date DESC, source_updated_at_utc DESC, id DESC)
-                    """
-                )
-
-    def _ensure_column(self, table: str, column: str, ddl_type: str) -> None:
-        cols = {
-            row["name"]
-            for row in self.conn.execute(f"PRAGMA table_info({table})").fetchall()
-        }
-        if column not in cols:
-            self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
 
     def close(self) -> None:
         self.conn.close()
@@ -177,6 +169,89 @@ class CatalogDatabase:
 
     def __exit__(self, *args: object) -> None:
         self.close()
+
+    def get_book_record(self, book_id: str) -> dict[str, Any] | None:
+        """Read cached book metadata and detail payload for a single work ID."""
+        row = self.conn.execute("SELECT * FROM books WHERE book_id = ?", (book_id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            detail = json.loads(row["detail_json"]) if row["detail_json"] else {}
+            if not isinstance(detail, dict):
+                detail = {}
+        except ValueError:
+            detail = {}
+        return {
+            "book_id": str(row["book_id"]),
+            "title": str(row["title"]),
+            "author": str(row["author"]),
+            "category": str(row["category"]),
+            "status": str(row["status"]),
+            "intro": str(row["intro"]),
+            "cover": str(row["cover"]),
+            "url": str(row["url"]),
+            "word_count": str(row["word_count"]),
+            "detail": detail,
+            "detail_fetched_at": str(row["detail_fetched_at"] or ""),
+        }
+
+    def save_book_detail(
+        self,
+        *,
+        book_id: str,
+        title: str,
+        author: str,
+        category: str,
+        status: str,
+        intro: str,
+        cover: str,
+        url: str,
+        word_count: str,
+        detail: dict[str, Any],
+        fetched_at: str,
+    ) -> None:
+        """Persist a successfully fetched per-book detail record (e.g. JJWXC novelbasicinfo)."""
+        detail_json = json.dumps(detail, ensure_ascii=False, sort_keys=True)
+        with self.conn:
+            self.conn.execute(
+                """
+                INSERT INTO books (
+                    book_id, title, author, category, status, intro, cover, url,
+                    word_count, metrics_json, first_seen_at, last_seen_at,
+                    metadata_board_date, metadata_updated_utc, detail_json, detail_fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, '', '', ?, ?)
+                ON CONFLICT(book_id) DO UPDATE SET
+                    title = CASE WHEN excluded.title != '' THEN excluded.title ELSE books.title END,
+                    author = CASE WHEN excluded.author != '' THEN excluded.author ELSE books.author END,
+                    category = CASE WHEN excluded.category != '' THEN excluded.category ELSE books.category END,
+                    status = CASE WHEN excluded.status != '' THEN excluded.status ELSE books.status END,
+                    intro = CASE WHEN excluded.intro != '' THEN excluded.intro ELSE books.intro END,
+                    cover = CASE WHEN excluded.cover != '' THEN excluded.cover ELSE books.cover END,
+                    url = CASE WHEN excluded.url != '' THEN excluded.url ELSE books.url END,
+                    word_count = CASE WHEN excluded.word_count != '' THEN excluded.word_count ELSE books.word_count END,
+                    detail_json = excluded.detail_json,
+                    detail_fetched_at = excluded.detail_fetched_at,
+                    last_seen_at = CASE
+                        WHEN excluded.last_seen_at > books.last_seen_at THEN excluded.last_seen_at
+                        ELSE books.last_seen_at
+                    END
+                """,
+                (
+                    book_id,
+                    title,
+                    author,
+                    category,
+                    status,
+                    intro,
+                    cover,
+                    url,
+                    word_count,
+                    fetched_at,
+                    fetched_at,
+                    detail_json,
+                    fetched_at,
+                ),
+            )
 
     def get_snapshot_by_id(self, snapshot_id: int) -> StoredBoardSnapshot | None:
         row = self.conn.execute(
@@ -188,13 +263,13 @@ class CatalogDatabase:
         return self._hydrate_snapshot(row)
 
     def get_latest_snapshot(self, board_slug: str) -> StoredBoardSnapshot | None:
-        """Return the latest ACTIVE (non-quarantined) snapshot ordered by date and UTC time."""
+        """Return the latest ACTIVE (non-quarantined) snapshot ordered by date, UTC source time, and UTC fetch time."""
         row = self.conn.execute(
             """
             SELECT *
             FROM board_snapshots
             WHERE board_slug = ? AND status = 'active'
-            ORDER BY board_date DESC, source_updated_at_utc DESC, id DESC
+            ORDER BY board_date DESC, source_updated_at_utc DESC, fetched_at_utc DESC, id DESC
             LIMIT 1
             """,
             (board_slug,),
@@ -203,9 +278,37 @@ class CatalogDatabase:
             return None
         return self._hydrate_snapshot(row)
 
+    def get_latest_observed_at(self, board_slug: str, snapshot: StoredBoardSnapshot | None) -> str | None:
+        """Return the latest valid observation timestamp for the current active snapshot.
+
+        Reuses board_sync_state.last_success_at (which updates on both 'updated' and 'unchanged',
+        and never updates on 'failed'), falling back to snapshot.fetched_at.
+        """
+        if snapshot is None:
+            return None
+        row = self.conn.execute(
+            """
+            SELECT last_success_at, latest_snapshot_id
+            FROM board_sync_state
+            WHERE board_slug = ?
+            """,
+            (board_slug,),
+        ).fetchone()
+        if (
+            row is not None
+            and row["latest_snapshot_id"] == snapshot.snapshot_id
+            and row["last_success_at"]
+        ):
+            state_ts = str(row["last_success_at"])
+            state_utc = format_utc_sort_key(state_ts, slug=board_slug)
+            snap_utc = format_utc_sort_key(snapshot.fetched_at, slug=board_slug)
+            if state_utc and (not snap_utc or state_utc >= snap_utc):
+                return state_ts
+        return snapshot.fetched_at
+
     def get_all_latest_snapshots(self) -> dict[str, StoredBoardSnapshot]:
         result: dict[str, StoredBoardSnapshot] = {}
-        for slug in BOARD_SLUGS:
+        for slug in self.platform_config.slugs:
             snap = self.get_latest_snapshot(slug)
             if snap is not None:
                 result[slug] = snap
@@ -226,16 +329,21 @@ class CatalogDatabase:
           - 'quarantined': matches a quarantined snapshot; not re-activated
         """
         content_hash = candidate.content_hash()
+        legacy_hash = candidate.legacy_v1_content_hash()
         source_updated_utc = format_utc_sort_key(candidate.source_updated_at, slug=candidate.slug)
+        fetched_utc = format_utc_sort_key(candidate.fetched_at, slug=candidate.slug)
         with self.conn:
-            existing = self.conn.execute(
+            # 1. Check quarantine first (matching both current and Phase 1 legacy content hashes).
+            quarantined = self.conn.execute(
                 """
-                SELECT *
+                SELECT id, quarantine_reason
                 FROM board_snapshots
                 WHERE board_slug = ?
                   AND board_date = ?
+                  AND status = 'quarantined'
                   AND (source_updated_at = ? OR (source_updated_at_utc != '' AND source_updated_at_utc = ?))
-                  AND content_hash = ?
+                  AND content_hash IN (?, ?)
+                ORDER BY id DESC
                 LIMIT 1
                 """,
                 (
@@ -244,53 +352,78 @@ class CatalogDatabase:
                     candidate.source_updated_at,
                     source_updated_utc,
                     content_hash,
+                    legacy_hash,
                 ),
             ).fetchone()
-
-            if existing is not None:
-                if existing["status"] == "quarantined":
-                    active = self.get_latest_snapshot(candidate.slug)
-                    self._upsert_sync_state(
-                        board_slug=candidate.slug,
-                        attempt_at=attempt_at,
-                        success_at=None,
-                        status="skipped_quarantined",
-                        error=f"candidate matches quarantined snapshot #{existing['id']} ({existing['quarantine_reason']})",
-                        latest_snapshot_id=active.snapshot_id if active else None,
-                    )
-                    return "quarantined", active
-
-                snapshot_id = int(existing["id"])
-                for book in candidate.books:
-                    self.conn.execute(
-                        """
-                        UPDATE books
-                        SET last_seen_at = CASE
-                            WHEN ? > last_seen_at THEN ?
-                            ELSE last_seen_at
-                        END
-                        WHERE book_id = ?
-                        """,
-                        (candidate.fetched_at, candidate.fetched_at, book.book_id),
-                    )
+            if quarantined is not None:
+                active = self.get_latest_snapshot(candidate.slug)
                 self._upsert_sync_state(
                     board_slug=candidate.slug,
                     attempt_at=attempt_at,
-                    success_at=attempt_at,
-                    status="unchanged",
-                    error="",
-                    latest_snapshot_id=snapshot_id,
+                    success_at=None,
+                    status="skipped_quarantined",
+                    error=f"candidate matches quarantined snapshot #{quarantined['id']} ({quarantined['quarantine_reason']})",
+                    latest_snapshot_id=active.snapshot_id if active else None,
                 )
-                return "unchanged", self._hydrate_snapshot(existing)
+                return "quarantined", active
+
+            # 2. Check consecutive duplicate ONLY against the current latest active snapshot.
+            # This deduplicates A -> A while allowing A -> B -> A to record and publish the latest A!
+            latest = self.get_latest_snapshot(candidate.slug)
+            if latest is not None and latest.board_date == candidate.board_date:
+                latest_src_utc = format_utc_sort_key(latest.source_updated_at, slug=latest.slug)
+                same_source_time = (
+                    latest.source_updated_at == candidate.source_updated_at
+                    or (bool(source_updated_utc) and latest_src_utc == source_updated_utc)
+                )
+                # Also treat Phase 1 legacy hash match as unchanged when no non-wordCountText detail changed.
+                has_phase2_details = any(
+                    (
+                        b.word_count_num is not None
+                        or b.favorite_count is not None
+                        or b.nutrition_count is not None
+                        or bool(b.tags)
+                        or bool(b.protagonist)
+                        or bool(b.viewpoint)
+                        or bool(b.style)
+                        or bool(b.last_chapter_updated_at)
+                    )
+                    for b in candidate.books
+                )
+                same_content = latest.content_hash == content_hash or (
+                    not has_phase2_details and latest.content_hash == legacy_hash
+                )
+                if same_source_time and same_content:
+                    for book in candidate.books:
+                        self.conn.execute(
+                            """
+                            UPDATE books
+                            SET last_seen_at = CASE
+                                WHEN ? > last_seen_at THEN ?
+                                ELSE last_seen_at
+                            END
+                            WHERE book_id = ?
+                            """,
+                            (candidate.fetched_at, candidate.fetched_at, book.book_id),
+                        )
+                    self._upsert_sync_state(
+                        board_slug=candidate.slug,
+                        attempt_at=attempt_at,
+                        success_at=attempt_at,
+                        status="unchanged",
+                        error="",
+                        latest_snapshot_id=latest.snapshot_id,
+                    )
+                    return "unchanged", latest
 
             cursor = self.conn.execute(
                 """
                 INSERT INTO board_snapshots (
                     board_slug, board_name, channel, metric,
                     board_date, date_meaning, source_name, source_url,
-                    source_updated_at, source_updated_at_utc, fetched_at, content_hash,
-                    is_historical_baseline, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
+                    source_updated_at, source_updated_at_utc, fetched_at, fetched_at_utc,
+                    content_hash, is_historical_baseline, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
                 """,
                 (
                     candidate.slug,
@@ -304,13 +437,14 @@ class CatalogDatabase:
                     candidate.source_updated_at,
                     source_updated_utc,
                     candidate.fetched_at,
+                    fetched_utc,
                     content_hash,
                     1 if candidate.is_historical_baseline else 0,
                 ),
             )
             snapshot_id = int(cursor.lastrowid)
 
-            # Metadata freshness condition: newer board_date, or same board_date with newer/equal UTC timestamp.
+            meta_utc_key = source_updated_utc or fetched_utc
             is_newer_meta = (
                 "(excluded.metadata_board_date > books.metadata_board_date "
                 "OR (excluded.metadata_board_date = books.metadata_board_date "
@@ -318,13 +452,14 @@ class CatalogDatabase:
             )
             for book in candidate.books:
                 metrics_json = json.dumps(book.metrics, ensure_ascii=False, sort_keys=True)
+                detail_json = json.dumps(book.detail_dict(), ensure_ascii=False, sort_keys=True)
                 self.conn.execute(
                     f"""
                     INSERT INTO books (
                         book_id, title, author, category, status, intro, cover, url,
                         word_count, metrics_json, first_seen_at, last_seen_at,
-                        metadata_board_date, metadata_updated_utc
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        metadata_board_date, metadata_updated_utc, detail_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(book_id) DO UPDATE SET
                         title = CASE
                             WHEN {is_newer_meta} THEN excluded.title
@@ -359,6 +494,10 @@ class CatalogDatabase:
                             WHEN {is_newer_meta} AND excluded.metrics_json != '{{}}' THEN excluded.metrics_json
                             ELSE books.metrics_json
                         END,
+                        detail_json = CASE
+                            WHEN {is_newer_meta} AND excluded.detail_json != '{{}}' THEN excluded.detail_json
+                            ELSE books.detail_json
+                        END,
                         metadata_board_date = CASE
                             WHEN {is_newer_meta} THEN excluded.metadata_board_date
                             ELSE books.metadata_board_date
@@ -386,15 +525,16 @@ class CatalogDatabase:
                         candidate.fetched_at,
                         candidate.fetched_at,
                         candidate.board_date,
-                        source_updated_utc,
+                        meta_utc_key,
+                        detail_json,
                     ),
                 )
                 self.conn.execute(
                     """
                     INSERT INTO board_rankings (
                         snapshot_id, rank, book_id, title, author, category, status,
-                        intro, cover, url, metric_text, word_count, metrics_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        intro, cover, url, metric_text, word_count, metrics_json, detail_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         snapshot_id,
@@ -410,6 +550,7 @@ class CatalogDatabase:
                         book.metric_text,
                         book.word_count,
                         metrics_json,
+                        detail_json,
                     ),
                 )
 
@@ -481,8 +622,16 @@ class CatalogDatabase:
             )
             return int(cur.lastrowid)
 
+    def _is_valid_snapshot_id_map(self, ids: Any) -> bool:
+        if not isinstance(ids, dict) or not ids:
+            return False
+        allowed = set(self.platform_config.slugs)
+        required = set(self.platform_config.required_slugs)
+        keys = set(ids.keys())
+        return keys.issubset(allowed) and required.issubset(keys)
+
     def get_recent_effective_publish_runs(self, limit: int = 10) -> list[dict[str, Any]]:
-        """Return recent published/rolled_back runs that carry full board_snapshot_ids."""
+        """Return recent published/rolled_back runs carrying valid board_snapshot_ids for this platform."""
         rows = self.conn.execute(
             """
             SELECT *
@@ -500,7 +649,7 @@ class CatalogDatabase:
                 ids = json.loads(r["board_snapshot_ids_json"])
             except ValueError:
                 continue
-            if isinstance(ids, dict) and all(slug in ids for slug in BOARD_SLUGS):
+            if self._is_valid_snapshot_id_map(ids):
                 result.append(
                     {
                         "id": int(r["id"]),
@@ -529,7 +678,7 @@ class CatalogDatabase:
             ids = json.loads(row["board_snapshot_ids_json"])
         except ValueError:
             return None
-        if not isinstance(ids, dict) or not all(slug in ids for slug in BOARD_SLUGS):
+        if not self._is_valid_snapshot_id_map(ids):
             return None
         return {
             "id": int(row["id"]),
@@ -562,13 +711,24 @@ class CatalogDatabase:
                     (rolled_back_at, reason, snap_id),
                 )
             for slug, restored_id in restored_snapshot_ids.items():
-                self._upsert_sync_state(
-                    board_slug=slug,
-                    attempt_at=rolled_back_at,
-                    success_at=None,
-                    status="rolled_back",
-                    error="",
-                    latest_snapshot_id=restored_id,
+                restored_row = self.conn.execute(
+                    "SELECT fetched_at FROM board_snapshots WHERE id = ?",
+                    (restored_id,),
+                ).fetchone()
+                restored_fetched_at = str(restored_row["fetched_at"]) if restored_row else None
+                self.conn.execute(
+                    """
+                    INSERT INTO board_sync_state (
+                        board_slug, last_attempt_at, last_success_at, last_status, last_error, latest_snapshot_id
+                    ) VALUES (?, ?, ?, 'rolled_back', '', ?)
+                    ON CONFLICT(board_slug) DO UPDATE SET
+                        last_attempt_at = excluded.last_attempt_at,
+                        last_success_at = excluded.last_success_at,
+                        last_status = 'rolled_back',
+                        last_error = '',
+                        latest_snapshot_id = excluded.latest_snapshot_id
+                    """,
+                    (slug, rolled_back_at, restored_fetched_at, restored_id),
                 )
             cur = self.conn.execute(
                 """
@@ -628,7 +788,7 @@ class CatalogDatabase:
 
     def get_status_summary(self) -> list[dict[str, Any]]:
         summary: list[dict[str, Any]] = []
-        for slug in BOARD_SLUGS:
+        for slug in self.platform_config.slugs:
             snap = self.get_latest_snapshot(slug)
             state = self.conn.execute(
                 "SELECT * FROM board_sync_state WHERE board_slug = ?", (slug,)
@@ -647,8 +807,10 @@ class CatalogDatabase:
                 {
                     "slug": slug,
                     "board_date": snap.board_date if snap else None,
+                    "date_meaning": snap.date_meaning if snap else None,
                     "source_name": snap.source_name if snap else None,
                     "source_updated_at": snap.source_updated_at if snap else None,
+                    "fetched_at": snap.fetched_at if snap else None,
                     "is_historical_baseline": snap.is_historical_baseline if snap else None,
                     "versions": int(count_row["active_cnt"] or 0) if count_row else 0,
                     "quarantined_versions": int(count_row["quarantined_cnt"] or 0) if count_row else 0,
@@ -695,23 +857,7 @@ class CatalogDatabase:
             """,
             (row["id"],),
         ).fetchall()
-        books = tuple(
-            BookEntry(
-                rank=int(r["rank"]),
-                book_id=str(r["book_id"]),
-                title=str(r["title"]),
-                author=str(r["author"]),
-                category=str(r["category"]),
-                status=str(r["status"]),
-                intro=str(r["intro"]),
-                cover=str(r["cover"]),
-                url=str(r["url"]),
-                metric_text=str(r["metric_text"]),
-                word_count=str(r["word_count"]),
-                metrics=json.loads(r["metrics_json"]) if r["metrics_json"] else {},
-            )
-            for r in ranking_rows
-        )
+        books = tuple(_book_from_row(r) for r in ranking_rows)
         return StoredBoardSnapshot(
             snapshot_id=int(row["id"]),
             slug=str(row["board_slug"]),

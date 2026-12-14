@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
+import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.ShelfBookDetail
 import java.io.File
 
@@ -185,13 +186,14 @@ internal fun resolveDetailCoverModel(
         return null
     }
     if (rankedDetail != null) {
-        val id = rankedDetail.book.id
-        val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
-        return if ("$id.jpg" in covers) {
-            "file:///android_asset/qidian/covers/$id.jpg"
-        } else {
-            rankedDetail.book.cover.takeIf { it.isNotBlank() }
+        if (rankedDetail.book.platform == DiscoveryPlatform.QIDIAN) {
+            val id = rankedDetail.book.id
+            val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
+            if ("$id.jpg" in covers) {
+                return "file:///android_asset/qidian/covers/$id.jpg"
+            }
         }
+        return rankedDetail.book.cover.takeIf { it.isNotBlank() }
     }
     return null
 }

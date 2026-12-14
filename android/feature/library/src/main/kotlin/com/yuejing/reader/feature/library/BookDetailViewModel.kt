@@ -8,6 +8,7 @@ import com.yuejing.reader.core.data.BookDetailRepository
 import com.yuejing.reader.core.data.DiscoveryRepository
 import com.yuejing.reader.core.data.OnlineBookRepository
 import com.yuejing.reader.core.data.onlineBookKey
+import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.OnlineSearchGroup
 import com.yuejing.reader.core.model.OnlineSearchHit
 import com.yuejing.reader.core.model.RankedBook
@@ -86,14 +87,9 @@ internal class BookDetailViewModel @Inject constructor(
 
             val rankedId = route.rankedBookId
             if (!rankedId.isNullOrBlank()) {
-                val boards = discoveryRepository.observeBoards().first()
-                var found: RankedBookDetail? = null
-                for (board in boards) {
-                    val hit = board.books.firstOrNull { it.id == rankedId }
-                    if (hit != null) {
-                        found = RankedBookDetail(book = hit, boardName = board.name)
-                        break
-                    }
+                val hitPair = discoveryRepository.findRankedBook(rankedId)
+                val found = hitPair?.let { (board, book) ->
+                    RankedBookDetail(book = book, boardName = board.name)
                 }
                 _uiState.update {
                     it.copy(
@@ -101,7 +97,8 @@ internal class BookDetailViewModel @Inject constructor(
                         rankedDetail = found,
                     )
                 }
-                if (found != null) {
+                // Only auto-search book sources for Qidian; JJWXC remote details keep original-site reading entry.
+                if (found != null && found.book.platform == DiscoveryPlatform.QIDIAN) {
                     startAutoSourceSearch(found.book)
                 }
             } else {

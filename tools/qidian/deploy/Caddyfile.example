@@ -1,16 +1,30 @@
-# Example Caddyfile for serving ONLY the public Qidian catalog snapshot over HTTPS.
-# Database, lock files, logs, and .prev backups are never mounted or exposed.
+# Example Caddyfile for serving ONLY the two public catalog snapshots over HTTPS.
+# Databases, lock files, logs, directories, and .prev backups are never exposed.
 
 {$QIDIAN_DOMAIN:books.example.com} {
     encode gzip zstd
 
-    @catalog {
+    @qidian_catalog {
         method GET HEAD
         path /qidian/catalog.json
     }
 
-    handle @catalog {
+    handle @qidian_catalog {
         root * /srv/qidian/public
+        rewrite * /catalog.json
+        header Content-Type "application/json; charset=utf-8"
+        header Cache-Control "public, max-age=300"
+        header X-Content-Type-Options "nosniff"
+        file_server
+    }
+
+    @jjwxc_catalog {
+        method GET HEAD
+        path /jjwxc/catalog.json
+    }
+
+    handle @jjwxc_catalog {
+        root * /srv/jjwxc/public
         rewrite * /catalog.json
         header Content-Type "application/json; charset=utf-8"
         header Cache-Control "public, max-age=300"

@@ -1,5 +1,6 @@
 package com.yuejing.reader.core.data
 
+import com.yuejing.reader.core.model.DiscoveryPlatform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -468,16 +469,144 @@ class DiscoveryRepositoryTest {
     fun decodesGeneratedServerCatalogSnapshotWhenProvided() {
         val path = System.getenv("TEST_CATALOG_PATH") ?: return
         val text = java.io.File(path).readText(Charsets.UTF_8)
-        val boards = DiscoveryCatalogDecoder.decodeBoards(text, todayBeijing = beijingToday)
+        val today = LocalDate.now(DiscoveryCatalogDecoder.BEIJING_ZONE)
+        val boards = DiscoveryCatalogDecoder.decodeBoards(text, todayBeijing = today, platform = DiscoveryPlatform.QIDIAN)
         assertEquals(6, boards.size)
         assertEquals(120, boards.sumOf { it.books.size })
         assertEquals("2026-10-13", boards.first { it.slug == "female-newsign" }.date)
     }
 
+    @Test
+    fun decodesGeneratedJjwxcCatalogSnapshotWhenProvided() {
+        val path = System.getenv("TEST_JJWXC_CATALOG_PATH") ?: return
+        val text = java.io.File(path).readText(Charsets.UTF_8)
+        val today = LocalDate.now(DiscoveryCatalogDecoder.BEIJING_ZONE)
+        val boards = DiscoveryCatalogDecoder.decodeBoards(text, todayBeijing = today, platform = DiscoveryPlatform.JJWXC)
+        assertTrue(boards.size >= 2)
+        assertTrue(boards.any { it.slug == "romance-month" })
+        assertTrue(boards.any { it.slug == "danmei-month" })
+        assertTrue(boards.all { it.platform == DiscoveryPlatform.JJWXC })
+    }
+
+    @Test
+    fun decodesJjwxcSnapshotWithOptionalBoardsAndDetailFieldsAndStripsUntrustedCovers() {
+        val jjwxcJson = jjwxcSnapshotJson(
+            slugs = listOf("romance-month", "danmei-month", "romance-gold-modern"),
+            date = "2026-12-13",
+        )
+        val boards = DiscoveryCatalogDecoder.decodeBoards(
+            jjwxcJson,
+            todayBeijing = beijingToday,
+            platform = DiscoveryPlatform.JJWXC,
+        )
+        assertEquals(3, boards.size)
+        val first = boards.first().books.first()
+        assertEquals(DiscoveryPlatform.JJWXC, first.platform)
+        assertEquals("https://www.jjwxc.net/onebook.php?novelid=123", first.resolvedUrl)
+        assertEquals("https://i9-static.jjwxc.net/covers/123.jpeg", first.cover)
+        assertEquals(listOf("甜文", "HE"), first.tags)
+        assertEquals(12345, first.favoriteCount)
+        assertEquals(678, first.nutritionCount)
+        assertEquals("女主", first.viewpoint)
+
+        // Missing platform field must be rejected for JJWXC
+        val missingPlatform = jjwxcJson.replace("\"platform\":\"jjwxc\",", "")
+        assertFailsWith<IllegalArgumentException> {
+            DiscoveryCatalogDecoder.decodeBoards(missingPlatform, todayBeijing = beijingToday, platform = DiscoveryPlatform.JJWXC)
+        }
+    }
+
+    @Test
+    fun separatesSameNumericIdAcrossPlatformsAndFallsBackWhenJjwxcUnconfigured() = runBlocking {
+        val qidianStore = FakeSnapshotStore(
+            cached = snapshotJson(date = "2026-12-13", idBase = 122).toByteArray(), // rank 1 -> id "123"
+            lastModified = fixedNowMillis,
+            bundled = snapshotJson(date = "2026-10-13", idBase = 122).toByteArray(),
+        )
+        val jjwxcStore = FakeSnapshotStore(
+            cached = jjwxcSnapshotJson(date = "2026-12-13").toByteArray(), // rank 1 -> id "123"
+            lastModified = fixedNowMillis,
+            bundled = null,
+        )
+        val prefStore = FakePreferenceStore(savedId = "jjwxc")
+        val client = mockHttpClient { jsonResponse(it.request(), 500, "") }
+
+        // Both platforms configured -> same numeric ID "123" does not collide!
+        val repoDual = DiscoveryRepository(
+            stores = mapOf(DiscoveryPlatform.QIDIAN to qidianStore, DiscoveryPlatform.JJWXC to jjwxcStore),
+            httpClient = client,
+            endpointProviders = mapOf(
+                DiscoveryPlatform.QIDIAN to { "https://example.com/qidian/catalog.json" },
+                DiscoveryPlatform.JJWXC to { "https://example.com/jjwxc/catalog.json" },
+            ),
+            preferenceStore = prefStore,
+            clock = { fixedNowMillis },
+        )
+        assertEquals(listOf(DiscoveryPlatform.QIDIAN, DiscoveryPlatform.JJWXC), repoDual.availablePlatforms())
+        assertEquals(DiscoveryPlatform.JJWXC, repoDual.readSavedPlatform())
+
+        val qidianHit = repoDual.findRankedBook("qidian:123")
+        val jjwxcHit = repoDual.findRankedBook("jjwxc:123")
+        val legacyHit = repoDual.findRankedBook("123")
+        assertEquals(DiscoveryPlatform.QIDIAN, qidianHit?.second?.platform)
+        assertEquals("https://www.qidian.com/book/123/", qidianHit?.second?.resolvedUrl)
+        assertEquals(DiscoveryPlatform.JJWXC, jjwxcHit?.second?.platform)
+        assertEquals("https://www.jjwxc.net/onebook.php?novelid=123", jjwxcHit?.second?.resolvedUrl)
+        assertEquals(DiscoveryPlatform.QIDIAN, legacyHit?.second?.platform)
+
+        // When JJWXC endpoint is unconfigured, saved "jjwxc" preference falls back to QIDIAN
+        val repoQidianOnly = DiscoveryRepository(
+            stores = mapOf(DiscoveryPlatform.QIDIAN to qidianStore, DiscoveryPlatform.JJWXC to jjwxcStore),
+            httpClient = client,
+            endpointProviders = mapOf(
+                DiscoveryPlatform.QIDIAN to { "https://example.com/qidian/catalog.json" },
+                DiscoveryPlatform.JJWXC to { "" },
+            ),
+            preferenceStore = prefStore,
+            clock = { fixedNowMillis },
+        )
+        assertEquals(listOf(DiscoveryPlatform.QIDIAN), repoQidianOnly.availablePlatforms())
+        assertEquals(DiscoveryPlatform.QIDIAN, repoQidianOnly.readSavedPlatform())
+    }
+
+    @Test
+    fun jjwxcWithoutBundledOrCacheStartsEmptyOfflineAndLoadsWhenOnline() = runBlocking {
+        val jjwxcStore = FakeSnapshotStore(cached = null, lastModified = 0L, bundled = null)
+        var calls = 0
+        val client = mockHttpClient {
+            calls++
+            if (calls == 1) {
+                throw IOException("offline")
+            } else {
+                jsonResponse(it.request(), 200, jjwxcSnapshotJson(date = "2026-12-13"))
+            }
+        }
+        val repo = DiscoveryRepository(
+            stores = mapOf(DiscoveryPlatform.JJWXC to jjwxcStore),
+            httpClient = client,
+            endpointProviders = mapOf(DiscoveryPlatform.JJWXC to { "https://example.com/jjwxc/catalog.json" }),
+            clock = { fixedNowMillis },
+        )
+
+        assertTrue(repo.observeBoards(DiscoveryPlatform.JJWXC).first().isEmpty())
+        assertEquals(DiscoveryRefreshOutcome.FAILED, repo.refresh(force = false, platform = DiscoveryPlatform.JJWXC))
+        assertTrue(repo.observeBoards(DiscoveryPlatform.JJWXC).first().isEmpty())
+
+        assertEquals(DiscoveryRefreshOutcome.UPDATED, repo.refresh(force = true, platform = DiscoveryPlatform.JJWXC))
+        assertEquals(2, repo.observeBoards(DiscoveryPlatform.JJWXC).first().size)
+    }
+
+    private class FakePreferenceStore(var savedId: String? = null) : DiscoveryPlatformPreferenceStore {
+        override fun readSelectedPlatformId(): String? = savedId
+        override fun writeSelectedPlatformId(id: String) {
+            savedId = id
+        }
+    }
+
     private class FakeSnapshotStore(
         var cached: ByteArray?,
         var lastModified: Long,
-        private val bundled: ByteArray,
+        private val bundled: ByteArray?,
     ) : DiscoverySnapshotStore {
         var writtenSnapshot: ByteArray? = null
         var deletedCount: Int = 0
@@ -496,7 +625,7 @@ class DiscoveryRepositoryTest {
             deletedCount++
         }
 
-        override fun readBundled(): ByteArray = bundled
+        override fun readBundled(): ByteArray? = bundled
     }
 
     private fun mockHttpClient(handler: (Interceptor.Chain) -> Response): OkHttpClient =
@@ -513,10 +642,26 @@ class DiscoveryRepositoryTest {
             .body(body.toResponseBody("application/json".toMediaType()))
             .build()
 
-    private fun defaultBooksJson(count: Int = 20, extraBookField: String = ""): String =
+    private fun defaultBooksJson(count: Int = 20, extraBookField: String = "", idBase: Int = 1000): String =
         (1..count).joinToString(",") { i ->
-            """{"rank":$i,"id":"${1000 + i}","title":"测试书名$i","author":"测试作者$i","category":"玄幻","status":"连载","intro":"简介$i",$extraBookField"cover":"https://bookcover.yuewen.com/cover$i.jpg"}"""
+            """{"rank":$i,"id":"${idBase + i}","title":"测试书名$i","author":"测试作者$i","category":"玄幻","status":"连载","intro":"简介$i",$extraBookField"cover":"https://bookcover.yuewen.com/cover$i.jpg"}"""
         }
+
+    private fun jjwxcSnapshotJson(
+        slugs: List<String> = listOf("romance-month", "danmei-month"),
+        date: String = "2026-12-13",
+    ): String {
+        val boardsJson = slugs.mapIndexed { index, slug ->
+            val channel = if (slug.startsWith("danmei")) "danmei" else "romance"
+            val books = (1..20).joinToString(",") { i ->
+                val id = if (i == 1) "123" else "${8000000 + index * 100 + i}"
+                val cover = if (i == 1) "https://i9-static.jjwxc.net/covers/123.jpeg" else "https://evil.example.com/x.jpg"
+                """{"rank":$i,"id":"$id","title":"晋江书$i","author":"晋江作者$i","category":"现代言情","status":"连载","intro":"晋江简介$i","cover":"$cover","url":"https://www.jjwxc.net/onebook.php?novelid=$id","wordCount":120000,"wordCountText":"12.0万字","favoriteCount":12345,"nutritionCount":678,"tags":["甜文","HE"],"protagonist":"主角：甲","viewpoint":"女主","style":"轻松","lastChapterUpdatedAt":"2026-12-13 10:00:00"}"""
+            }
+            """{"slug":"$slug","name":"晋江榜$index","channel":"$channel","date":"$date","dateMeaning":"fetched_date","fetchedAt":"${date}T10:00:00+08:00","books":[$books]}"""
+        }.joinToString(",")
+        return """{"version":1,"platform":"jjwxc","updatedAt":"${date}T10:00:00+08:00","source":"jjwxc-topten","boards":[$boardsJson]}"""
+    }
 
     private fun snapshotJson(
         version: Int = 1,
@@ -535,6 +680,7 @@ class DiscoveryRepositoryTest {
         extraBoardField: String = "",
         extraBookField: String = "",
         firstBoardBooksJson: String? = null,
+        idBase: Int = 1000,
     ): String {
         val boardsJson = slugs.mapIndexed { index, slug ->
             val channel = channelOverride[slug] ?: if (slug.startsWith("female-")) "female" else "male"
@@ -542,7 +688,7 @@ class DiscoveryRepositoryTest {
             val books = if (index == 0 && firstBoardBooksJson != null) {
                 firstBoardBooksJson
             } else {
-                defaultBooksJson(20, extraBookField)
+                defaultBooksJson(20, extraBookField, idBase)
             }
             """{"slug":"$slug","name":"榜单$index","channel":"$channel","date":"$boardDate",$extraBoardField"books":[$books]}"""
         }.joinToString(",")

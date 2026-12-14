@@ -1,14 +1,15 @@
-"""Main orchestration service: bootstrap, per-board sync, rollback, and atomic publish."""
+"""Main orchestration service: bootstrap, multi-adapter per-board sync, detail enrichment, rollback, and publish."""
 
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 import datetime as dt
 import fcntl
 import json
 import logging
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 
 import httpx
 
@@ -19,16 +20,14 @@ from .adapters import (
 )
 from .db import CatalogDatabase
 from .models import (
-    BOARD_SLUGS,
-    BOARD_SPECS,
-    BOARD_SPECS_BY_SLUG,
     EXIT_ALL_SOURCES_FAILED,
     EXIT_OK,
     EXIT_PUBLISH_OR_INCOMPLETE,
-    QIDIAN_BOOK_URL_PREFIX,
+    QIDIAN_PLATFORM,
     BoardCandidate,
     BoardSyncResult,
     BookEntry,
+    PlatformConfig,
     RollbackReport,
     SyncRunReport,
     now_beijing,
@@ -69,13 +68,23 @@ def parse_snapshot_file_to_candidates(
     imported_at: str,
     is_historical_baseline: bool,
     default_source_name: str,
+    platform_config: PlatformConfig = QIDIAN_PLATFORM,
 ) -> dict[str, BoardCandidate]:
-    """Parse an existing v1 catalog.json (published or bundled) into per-board candidates."""
+    """Parse an existing v1 catalog.json (published or bundled) into per-board candidates.
+
+    Does NOT copy top-level updatedAt into sourceUpdatedAt when a board lacks an upstream timestamp,
+    and preserves board-level fetchedAt so restoring an old file never makes an old board look newer.
+    """
     data = json.loads(snapshot_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("version") != 1:
         raise ValidationError(f"invalid v1 catalog file: {snapshot_path}")
+    file_platform = str(data.get("platform") or "qidian")
+    if file_platform != platform_config.platform:
+        raise ValidationError(
+            f"catalog platform mismatch in {snapshot_path}: expected {platform_config.platform}, got {file_platform}"
+        )
+
     top_source = str(data.get("source") or default_source_name)
-    top_updated = str(data.get("updatedAt") or "")
     raw_boards = data.get("boards")
     if not isinstance(raw_boards, list):
         raise ValidationError(f"missing boards array in {snapshot_path}")
@@ -85,7 +94,7 @@ def parse_snapshot_file_to_candidates(
         if not isinstance(raw_board, dict):
             continue
         slug = str(raw_board.get("slug") or "")
-        spec = BOARD_SPECS_BY_SLUG.get(slug)
+        spec = platform_config.boards_by_slug.get(slug)
         if spec is None:
             continue
         raw_books = raw_board.get("books")
@@ -97,7 +106,13 @@ def parse_snapshot_file_to_candidates(
             if not isinstance(item, dict):
                 continue
             book_id = str(item.get("id") or "")
-            url = str(item.get("url") or (f"{QIDIAN_BOOK_URL_PREFIX}{book_id}/" if book_id else ""))
+            url = str(item.get("url") or (platform_config.format_book_url(book_id) if book_id else ""))
+            raw_tags = item.get("tags")
+            tags = (
+                tuple(str(t) for t in raw_tags if isinstance(t, str) and t.strip())
+                if isinstance(raw_tags, list)
+                else ()
+            )
             books.append(
                 BookEntry(
                     rank=item.get("rank"),
@@ -110,12 +125,23 @@ def parse_snapshot_file_to_candidates(
                     cover=str(item.get("cover") or ""),
                     url=url,
                     metric_text=str(item.get("metricText") or ""),
+                    word_count=str(item.get("wordCountText") or ""),
+                    word_count_num=item.get("wordCount") if type(item.get("wordCount")) is int else None,
+                    favorite_count=item.get("favoriteCount") if type(item.get("favoriteCount")) is int else None,
+                    nutrition_count=item.get("nutritionCount") if type(item.get("nutritionCount")) is int else None,
+                    tags=tags,
+                    protagonist=str(item.get("protagonist") or ""),
+                    viewpoint=str(item.get("viewpoint") or ""),
+                    style=str(item.get("style") or ""),
+                    last_chapter_updated_at=str(item.get("lastChapterUpdatedAt") or ""),
                 )
             )
 
         board_source = str(raw_board.get("source") or top_source)
         board_source_url = str(raw_board.get("sourceUrl") or top_source)
-        board_updated_at = str(raw_board.get("sourceUpdatedAt") or top_updated)
+        # Never fabricate sourceUpdatedAt from top-level updatedAt!
+        board_updated_at = str(raw_board.get("sourceUpdatedAt") or "")
+        board_fetched_at = str(raw_board.get("fetchedAt") or imported_at)
         date_meaning = str(
             raw_board.get("dateMeaning")
             or ("baseline_historical" if is_historical_baseline else "board_period")
@@ -132,7 +158,7 @@ def parse_snapshot_file_to_candidates(
             source_name=board_source,
             source_url=board_source_url,
             source_updated_at=board_updated_at,
-            fetched_at=imported_at,
+            fetched_at=board_fetched_at,
             books=tuple(books),
             is_historical_baseline=is_hist,
         )
@@ -140,7 +166,7 @@ def parse_snapshot_file_to_candidates(
 
 
 class CatalogSyncService:
-    """Executes bootstrap -> fetch -> validate -> store -> publish and rollback cycles."""
+    """Executes bootstrap -> fetch -> validate -> enrich -> store -> publish and rollback cycles."""
 
     def __init__(
         self,
@@ -148,6 +174,8 @@ class CatalogSyncService:
         db_path: Path,
         output_path: Path,
         registry: SourceRegistry,
+        platform_config: PlatformConfig = QIDIAN_PLATFORM,
+        detail_enricher: Any | None = None,
         baseline_path: Path | None = None,
         lock_path: Path | None = None,
         max_age_days: int = 2,
@@ -159,6 +187,8 @@ class CatalogSyncService:
         self.db_path = db_path
         self.output_path = output_path
         self.registry = registry
+        self.platform_config = platform_config
+        self.detail_enricher = detail_enricher
         self.baseline_path = baseline_path
         self.lock_path = lock_path or db_path.with_suffix(".lock")
         self.max_age_days = max_age_days
@@ -172,7 +202,7 @@ class CatalogSyncService:
             return self._run_locked()
 
     def rollback(self, *, reason: str = "manual rollback") -> RollbackReport:
-        """Roll back to the previous published version, quarantining the bad snapshots in SQLite."""
+        """Roll back to the previous published version, quarantining bad snapshots in SQLite."""
         with file_lock(self.lock_path):
             return self._rollback_locked(reason=reason)
 
@@ -193,13 +223,18 @@ class CatalogSyncService:
                 "pending rollback references missing snapshots in database; manual recovery required"
             )
         typed_restored = {slug: snap for slug, snap in restored_map.items() if snap is not None}
-        snapshot = build_catalog_snapshot(typed_restored, published_at=completed_at)
+        snapshot = build_catalog_snapshot(
+            typed_restored,
+            published_at=completed_at,
+            platform_config=self.platform_config,
+        )
         _, payload_hash = publish_snapshot_atomic(
             self.output_path,
             snapshot,
             force=True,
             allow_regression=True,
             write_backup=False,
+            platform_config=self.platform_config,
         )
         db.complete_rollback_run(
             pending["id"],
@@ -207,7 +242,8 @@ class CatalogSyncService:
             completed_at=completed_at,
         )
         logger.info(
-            "rollback_pending_recovered run_id=%s output=%s hash=%s",
+            "rollback_pending_recovered platform=%s run_id=%s output=%s hash=%s",
+            self.platform_config.platform,
             pending["id"],
             self.output_path,
             payload_hash[:12],
@@ -223,8 +259,7 @@ class CatalogSyncService:
                 "(restore catalog.json.prev if available)"
             )
 
-        with CatalogDatabase(self.db_path) as db:
-            # 1. If a previous rollback crashed before finishing file write, complete it first.
+        with CatalogDatabase(self.db_path, platform_config=self.platform_config) as db:
             recovered_dates = self._complete_pending_rollback(db, completed_at=rolled_back_at)
             if recovered_dates is not None:
                 return RollbackReport(
@@ -257,10 +292,11 @@ class CatalogSyncService:
 
             target_ids = target_run["board_snapshot_ids"]
             to_quarantine = [
-                cur_id for slug, cur_id in current_ids.items() if cur_id != target_ids[slug]
+                cur_id
+                for slug, cur_id in current_ids.items()
+                if target_ids.get(slug) != cur_id
             ]
 
-            # 2. Quarantine bad snapshots AND record rollback_pending in one atomic DB transaction.
             pending_run_id = db.begin_rollback_transaction(
                 snapshot_ids_to_quarantine=to_quarantine,
                 restored_snapshot_ids=target_ids,
@@ -270,31 +306,33 @@ class CatalogSyncService:
                 restored_from_run_id=target_run["id"],
             )
 
-            restored_map = {
-                slug: db.get_snapshot_by_id(sid)
-                for slug, sid in target_ids.items()
-            }
+            restored_map = {slug: db.get_snapshot_by_id(sid) for slug, sid in target_ids.items()}
             if any(v is None for v in restored_map.values()):
                 raise RuntimeError("restored snapshot missing from database")
 
             typed_restored = {slug: snap for slug, snap in restored_map.items() if snap is not None}
-            snapshot = build_catalog_snapshot(typed_restored, published_at=rolled_back_at)
+            snapshot = build_catalog_snapshot(
+                typed_restored,
+                published_at=rolled_back_at,
+                platform_config=self.platform_config,
+            )
             _, payload_hash = publish_snapshot_atomic(
                 self.output_path,
                 snapshot,
                 force=True,
                 allow_regression=True,
                 write_backup=False,
+                platform_config=self.platform_config,
             )
 
-            # 3. Clear rollback_pending once catalog.json is safely replaced on disk.
             db.complete_rollback_run(
                 pending_run_id,
                 snapshot_hash=payload_hash,
                 completed_at=self.now_fn().isoformat(),
             )
             logger.info(
-                "rollback_completed output=%s quarantined=%s restored_run=%s",
+                "rollback_completed platform=%s output=%s quarantined=%s restored_run=%s",
+                self.platform_config.platform,
                 self.output_path,
                 to_quarantine,
                 target_run["id"],
@@ -311,15 +349,18 @@ class CatalogSyncService:
         started_at = started_dt.isoformat()
         today_beijing = started_dt.date()
 
-        with CatalogDatabase(self.db_path) as db:
+        with CatalogDatabase(self.db_path, platform_config=self.platform_config) as db:
             # Step 0: Complete any interrupted rollback before syncing/publishing.
             self._complete_pending_rollback(db, completed_at=started_at)
 
-            # Step 1: Bootstrap any missing boards from existing published file first, then bundled baseline.
+            # Step 1: Bootstrap any missing boards from existing published file first, then optional baseline.
             self._bootstrap_missing_boards(db, today_beijing=today_beijing, imported_at=started_at)
 
-            # Step 2: Fetch and validate each board independently
-            board_results: list[BoardSyncResult] = []
+            # Step 2: Fetch & validate each board independently (with per-board adapter priority fallback).
+            board_results_by_slug: dict[str, BoardSyncResult] = {}
+            validated_candidates: list[BoardCandidate] = []
+            attempt_times: dict[str, str] = {}
+
             client_cm = (
                 self._external_client
                 if self._external_client is not None
@@ -331,31 +372,61 @@ class CatalogSyncService:
             )
             should_close = self._external_client is None
             try:
-                for spec in BOARD_SPECS:
-                    res = self._sync_single_board(
+                for spec in self.platform_config.boards:
+                    attempt_at = self.now_fn().isoformat()
+                    attempt_times[spec.slug] = attempt_at
+                    candidate, immediate_result = self._fetch_and_validate_single_board(
                         db=db,
                         spec_slug=spec.slug,
                         client=client_cm,
                         today_beijing=today_beijing,
+                        attempt_at=attempt_at,
                     )
-                    board_results.append(res)
+                    if candidate is not None:
+                        validated_candidates.append(candidate)
+                    else:
+                        assert immediate_result is not None
+                        board_results_by_slug[spec.slug] = immediate_result
+
+                # Step 2.5: Enrich validated candidates (e.g. JJWXC per-book detail API) BEFORE saving.
+                if self.detail_enricher is not None and validated_candidates:
+                    validated_candidates = self.detail_enricher.enrich_candidates(
+                        validated_candidates,
+                        db=db,
+                        client=client_cm,
+                    )
             finally:
                 if should_close:
                     client_cm.close()
 
-            # Compute configured-source failure stats (female-newsign without adapter does NOT count as failure)
+            # Step 2.6: Persist validated (and enriched) candidates per board.
+            for candidate in validated_candidates:
+                res = self._persist_candidate(
+                    db=db,
+                    candidate=candidate,
+                    attempt_at=attempt_times[candidate.slug],
+                )
+                board_results_by_slug[candidate.slug] = res
+
+            board_results = [board_results_by_slug[spec.slug] for spec in self.platform_config.boards]
+
             configured_results = [r for r in board_results if r.status != "retained_no_source"]
             failed_count = sum(1 for r in configured_results if r.status == "failed")
             all_sources_failed = len(configured_results) > 0 and failed_count == len(configured_results)
             partial_failure = 0 < failed_count < len(configured_results)
 
-            # Step 3: Merge latest active snapshots from SQLite and publish atomically
+            # Step 3: Merge latest active snapshots from SQLite and publish atomically.
             latest_map = db.get_all_latest_snapshots()
-            missing = [slug for slug in BOARD_SLUGS if slug not in latest_map]
+            missing_required = [
+                slug for slug in self.platform_config.required_slugs if slug not in latest_map
+            ]
             finished_at = self.now_fn().isoformat()
 
-            if missing:
-                err_msg = f"incomplete catalog; missing boards without baseline: {', '.join(missing)}"
+            if missing_required:
+                err_msg = (
+                    f"incomplete {self.platform_config.platform} catalog; "
+                    f"missing required boards: {', '.join(missing_required)}"
+                )
                 logger.error("publish_skipped_incomplete: %s", err_msg)
                 db.record_publish_run(
                     published_at=finished_at,
@@ -363,7 +434,8 @@ class CatalogSyncService:
                     output_path=str(self.output_path),
                     status="skipped_incomplete",
                     summary={
-                        "missing": missing,
+                        "platform": self.platform_config.platform,
+                        "missing": missing_required,
                         "boards": {r.slug: r.status for r in board_results},
                     },
                 )
@@ -375,19 +447,26 @@ class CatalogSyncService:
                     exit_code=EXIT_PUBLISH_OR_INCOMPLETE,
                     output_path=str(self.output_path),
                     board_results=tuple(board_results),
+                    platform=self.platform_config.platform,
                     error=err_msg,
                 )
 
             try:
-                snapshot = build_catalog_snapshot(latest_map, published_at=finished_at)
+                snapshot = build_catalog_snapshot(
+                    latest_map,
+                    published_at=finished_at,
+                    platform_config=self.platform_config,
+                )
                 pub_status, payload_hash = publish_snapshot_atomic(
                     self.output_path,
                     snapshot,
                     force=self.force_publish,
+                    platform_config=self.platform_config,
                 )
                 logger.info(
-                    "publish_%s: output=%s hash=%s",
+                    "publish_%s: platform=%s output=%s hash=%s",
                     pub_status,
+                    self.platform_config.platform,
                     self.output_path,
                     payload_hash[:12],
                 )
@@ -398,10 +477,11 @@ class CatalogSyncService:
                     output_path=str(self.output_path),
                     status=pub_status,
                     summary={
+                        "platform": self.platform_config.platform,
                         "boards": {
                             r.slug: {"status": r.status, "date": r.board_date}
                             for r in board_results
-                        }
+                        },
                     },
                     board_snapshot_ids=snapshot_ids if pub_status == "published" else {},
                 )
@@ -427,6 +507,7 @@ class CatalogSyncService:
                     exit_code=exit_code,
                     output_path=str(self.output_path),
                     board_results=tuple(board_results),
+                    platform=self.platform_config.platform,
                     error="all configured upstream sources failed; retained existing snapshot" if all_sources_failed else "",
                 )
             except (OSError, ValidationError, ValueError) as exc:
@@ -436,7 +517,7 @@ class CatalogSyncService:
                     snapshot_hash="",
                     output_path=str(self.output_path),
                     status="failed",
-                    summary={"error": str(exc)},
+                    summary={"platform": self.platform_config.platform, "error": str(exc)},
                 )
                 return SyncRunReport(
                     started_at=started_at,
@@ -446,6 +527,7 @@ class CatalogSyncService:
                     exit_code=EXIT_PUBLISH_OR_INCOMPLETE,
                     output_path=str(self.output_path),
                     board_results=tuple(board_results),
+                    platform=self.platform_config.platform,
                     error=str(exc),
                 )
 
@@ -457,7 +539,7 @@ class CatalogSyncService:
         imported_at: str,
     ) -> None:
         existing_in_db = db.get_all_latest_snapshots()
-        if len(existing_in_db) == len(BOARD_SLUGS):
+        if len(existing_in_db) == len(self.platform_config.slugs):
             return
 
         bootstrap_sources: list[tuple[Path, bool, str]] = []
@@ -473,12 +555,13 @@ class CatalogSyncService:
                     imported_at=imported_at,
                     is_historical_baseline=is_historical,
                     default_source_name=default_source,
+                    platform_config=self.platform_config,
                 )
             except (OSError, ValidationError, ValueError) as exc:
                 logger.warning("bootstrap_source_unreadable path=%s error=%s", path, exc)
                 continue
 
-            for slug in BOARD_SLUGS:
+            for slug in self.platform_config.slugs:
                 if db.get_latest_snapshot(slug) is not None:
                     continue
                 cand = candidates.get(slug)
@@ -491,6 +574,7 @@ class CatalogSyncService:
                         max_age_days=None,
                         previous_snapshot=None,
                         check_freshness=False,
+                        platform_config=self.platform_config,
                     )
                     db.save_board_candidate(
                         cand,
@@ -498,7 +582,8 @@ class CatalogSyncService:
                         status_on_new="baseline_imported",
                     )
                     logger.info(
-                        "baseline_imported slug=%s date=%s source=%s",
+                        "baseline_imported platform=%s slug=%s date=%s source=%s",
+                        self.platform_config.platform,
                         slug,
                         cand.board_date,
                         cand.source_name,
@@ -506,20 +591,49 @@ class CatalogSyncService:
                 except (ValidationError, ValueError) as exc:
                     logger.warning("baseline_invalid slug=%s path=%s error=%s", slug, path, exc)
 
-    def _sync_single_board(
+    def _supplement_missing_book_fields(
+        self,
+        db: CatalogDatabase,
+        candidate: BoardCandidate,
+    ) -> BoardCandidate:
+        """Supplement blank status/cover from cached books by exact book_id (never changing rankings)."""
+        updated_books: list[BookEntry] = []
+        changed = False
+        for book in candidate.books:
+            if book.status and book.cover:
+                updated_books.append(book)
+                continue
+            cached = db.get_book_record(book.book_id)
+            if cached is None:
+                updated_books.append(book)
+                continue
+            new_status = book.status or str(cached.get("status") or "")
+            cached_cover = str(cached.get("cover") or "")
+            new_cover = book.cover or (
+                cached_cover if self.platform_config.is_allowed_cover_url(cached_cover) else ""
+            )
+            if new_status != book.status or new_cover != book.cover:
+                changed = True
+                updated_books.append(replace(book, status=new_status, cover=new_cover))
+            else:
+                updated_books.append(book)
+        return replace(candidate, books=tuple(updated_books)) if changed else candidate
+
+    def _fetch_and_validate_single_board(
         self,
         *,
         db: CatalogDatabase,
         spec_slug: str,
         client: httpx.Client,
         today_beijing: dt.date,
-    ) -> BoardSyncResult:
-        spec = BOARD_SPECS_BY_SLUG[spec_slug]
-        attempt_at = self.now_fn().isoformat()
+        attempt_at: str,
+    ) -> tuple[BoardCandidate | None, BoardSyncResult | None]:
+        spec = self.platform_config.boards_by_slug[spec_slug]
         previous = db.get_latest_snapshot(spec_slug)
-        adapter = self.registry.adapter_for(spec)
+        previous_observed_at = db.get_latest_observed_at(spec_slug, previous)
+        adapters = self.registry.adapters_for(spec)
 
-        if adapter is None:
+        if not adapters:
             db.record_board_status(
                 board_slug=spec_slug,
                 attempt_at=attempt_at,
@@ -528,11 +642,12 @@ class CatalogSyncService:
                 latest_snapshot_id=previous.snapshot_id if previous else None,
             )
             logger.info(
-                "board_retained_no_source slug=%s date=%s",
+                "board_retained_no_source platform=%s slug=%s date=%s",
+                self.platform_config.platform,
                 spec_slug,
                 previous.board_date if previous else None,
             )
-            return BoardSyncResult(
+            return None, BoardSyncResult(
                 slug=spec_slug,
                 status="retained_no_source",
                 board_date=previous.board_date if previous else None,
@@ -540,69 +655,104 @@ class CatalogSyncService:
                 message="no upstream source configured; retained existing board",
             )
 
-        try:
-            candidate = adapter.fetch_board(spec, client)
-            validate_board_candidate(
-                candidate,
-                today_beijing=today_beijing,
-                max_age_days=self.max_age_days,
-                previous_snapshot=previous,
-                check_freshness=True,
-            )
-            save_outcome, stored = db.save_board_candidate(
-                candidate,
-                attempt_at=attempt_at,
-                status_on_new="updated",
-            )
-            if save_outcome == "quarantined":
+        errors: list[str] = []
+        for adapter in adapters:
+            try:
+                candidate = adapter.fetch_board(spec, client)
+                if self.platform_config.platform == "qidian":
+                    candidate = self._supplement_missing_book_fields(db, candidate)
+                validate_board_candidate(
+                    candidate,
+                    today_beijing=today_beijing,
+                    max_age_days=self.max_age_days,
+                    previous_snapshot=previous,
+                    previous_observed_at=previous_observed_at,
+                    check_freshness=True,
+                    platform_config=self.platform_config,
+                )
+                if errors:
+                    logger.info(
+                        "board_fallback_succeeded platform=%s slug=%s winner=%s prior_rejections=%s",
+                        self.platform_config.platform,
+                        spec_slug,
+                        adapter.name,
+                        "; ".join(errors),
+                    )
+                return candidate, None
+            except (SourceFetchError, ValidationError) as exc:
+                reason = f"{adapter.name}: {exc}"
+                errors.append(reason)
                 logger.warning(
-                    "board_skipped_quarantined slug=%s retained_date=%s source=%s",
+                    "board_source_rejected platform=%s slug=%s source=%s reason=%s",
+                    self.platform_config.platform,
                     spec_slug,
-                    stored.board_date if stored else None,
                     adapter.name,
+                    exc,
                 )
-                return BoardSyncResult(
-                    slug=spec_slug,
-                    status="skipped_quarantined",
-                    board_date=stored.board_date if stored else None,
-                    source_name=stored.source_name if stored else None,
-                    message="upstream returned a previously quarantined version; retained rolled-back board",
-                )
-            status = "updated" if save_outcome == "inserted" else "unchanged"
-            logger.info(
-                "board_%s slug=%s date=%s source=%s updated_at=%s",
-                status,
-                spec_slug,
+
+        combined_err = "; ".join(errors)
+        db.record_board_status(
+            board_slug=spec_slug,
+            attempt_at=attempt_at,
+            status="failed",
+            error=combined_err,
+            latest_snapshot_id=previous.snapshot_id if previous else None,
+        )
+        logger.warning(
+            "board_failed_retained_old platform=%s slug=%s retained_date=%s reason=%s",
+            self.platform_config.platform,
+            spec_slug,
+            previous.board_date if previous else None,
+            combined_err,
+        )
+        return None, BoardSyncResult(
+            slug=spec_slug,
+            status="failed",
+            board_date=previous.board_date if previous else None,
+            source_name=previous.source_name if previous else None,
+            message=combined_err,
+        )
+
+    def _persist_candidate(
+        self,
+        *,
+        db: CatalogDatabase,
+        candidate: BoardCandidate,
+        attempt_at: str,
+    ) -> BoardSyncResult:
+        save_outcome, stored = db.save_board_candidate(
+            candidate,
+            attempt_at=attempt_at,
+            status_on_new="updated",
+        )
+        if save_outcome == "quarantined":
+            logger.warning(
+                "board_skipped_quarantined platform=%s slug=%s retained_date=%s source=%s",
+                self.platform_config.platform,
+                candidate.slug,
                 stored.board_date if stored else None,
-                stored.source_name if stored else None,
-                stored.source_updated_at if stored else "",
+                candidate.source_name,
             )
             return BoardSyncResult(
-                slug=spec_slug,
-                status=status,
+                slug=candidate.slug,
+                status="skipped_quarantined",
                 board_date=stored.board_date if stored else None,
                 source_name=stored.source_name if stored else None,
+                message="upstream returned a previously quarantined version; retained rolled-back board",
             )
-        except (SourceFetchError, ValidationError) as exc:
-            err_msg = str(exc)
-            db.record_board_status(
-                board_slug=spec_slug,
-                attempt_at=attempt_at,
-                status="failed",
-                error=err_msg,
-                latest_snapshot_id=previous.snapshot_id if previous else None,
-            )
-            logger.warning(
-                "board_failed_retained_old slug=%s source=%s retained_date=%s reason=%s",
-                spec_slug,
-                adapter.name,
-                previous.board_date if previous else None,
-                err_msg,
-            )
-            return BoardSyncResult(
-                slug=spec_slug,
-                status="failed",
-                board_date=previous.board_date if previous else None,
-                source_name=previous.source_name if previous else None,
-                message=err_msg,
-            )
+        status = "updated" if save_outcome == "inserted" else "unchanged"
+        logger.info(
+            "board_%s platform=%s slug=%s date=%s source=%s updated_at=%s",
+            status,
+            self.platform_config.platform,
+            candidate.slug,
+            stored.board_date if stored else None,
+            stored.source_name if stored else None,
+            stored.source_updated_at if stored else "",
+        )
+        return BoardSyncResult(
+            slug=candidate.slug,
+            status=status,
+            board_date=stored.board_date if stored else None,
+            source_name=stored.source_name if stored else None,
+        )
