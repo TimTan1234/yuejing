@@ -1,6 +1,6 @@
 # projectmem - android-book
 
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-15_
 
 ## Project purpose
 Replace this placeholder with a concise description of what this project does, who it serves, and the main technologies or runtime assumptions.
@@ -25,7 +25,6 @@ Replace this placeholder with a concise description of what this project does, w
 - CURL page turn always uses a vertical crease (CurlCorner.MIDDLE) for drags and taps, matching the reference app; finger height ignored. Back of the page: bg overlay 0xCC (faint mirrored text) plus a fold-local light gradient (dim free edge, bright before crease) and an edge shadow cast on the... [android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/curl/CurlRenderer.kt]
 
 ## Notes
-- New feature: feat(ui): M3.5 storefront, shelf drawer and book detail page (Gemini) [android/app/src/main/java/com/yuejing/reader/YueJingApp.kt]
 - New feature: feat(bookshelf): original anime-style reading wallpaper for the shelf header [android/feature/bookshelf/src/main/res/drawable-nodpi/shelf_reading_wallpaper.webp]
 - New feature: feat(ui): 阅境东方幻想主题、精选与书架改版及目录定位 [android/app/src/main/java/com/yuejing/reader/MainActivity.kt]
 - New feature: feat(android): 阅境 UI 2.0、书源与进度修复及 GitHub Actions APK 构建 [android/app/src/main/java/com/yuejing/reader/YueJingApp.kt]
@@ -35,11 +34,12 @@ Replace this placeholder with a concise description of what this project does, w
 - gotcha: no java on PATH on dev box; use JAVA_HOME=/home/tim/opt/jdk17. core:source is a JVM module, so run :core:source:test (testDebugUnitTest does not exist there). [android/core/source/build.gradle.kts]
 - gotcha: OnlineBookRepository tests with several sources need CoroutineScope(SupervisorJob() + Dispatchers.IO); a plain Job lets one failing source cancel the others ("请求已中断"), silently dropping doneSources. [android/core/data/src/test/kotlin/com/yuejing/reader/core/data/OnlineExactSearchTest.kt]
 - gotcha: local builds need catalogUrl/jjwxcCatalogUrl gradle properties (now in ~/.gradle/gradle.properties on dev box). Without them jjwxc_catalog_endpoint is empty, so the 起点/晋江 platform switch is hidden and qidian falls back to bundled data. CI injects them from repo vars. [android/core/data/build.gradle.kts:15]
+- New feature: feat(android): 支持自定义 JSON 主题配置并合入 UI 2.2、书源校验与书评更新 [android/app/src/main/java/com/yuejing/reader/MainActivity.kt]
 
 ## Key files
 - `android/app/src/main/java/com/yuejing/reader/YueJingApp.kt`
-- `android/core/data/build.gradle.kts`
 - `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/OnlineBookRepository.kt`
+- `android/core/data/build.gradle.kts`
 - `android/feature/bookshelf/src/main/kotlin/com/yuejing/reader/feature/bookshelf/BookshelfGrid.kt`
 - `android/core/designsystem/src/main/kotlin/com/yuejing/reader/core/designsystem/theme/Theme.kt`
 - `docs/02-reader-typography-engine.md`
@@ -47,16 +47,16 @@ Replace this placeholder with a concise description of what this project does, w
 - `android/app/src/main/AndroidManifest.xml`
 - `android/core/designsystem/src/main/kotlin/com/yuejing/reader/core/designsystem/theme/Color.kt`
 - `android/feature/bookshelf/src/main/kotlin/com/yuejing/reader/feature/bookshelf/BookCover.kt`
+- `.github/workflows/android-debug.yml`
 - `docs/01-product-and-architecture.md`
 - `android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/ReaderCanvasView.kt`
 - `android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/ReaderViewModel.kt`
-- `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/ReaderRepository.kt`
 - `android/core/database/src/main/kotlin/com/yuejing/reader/core/database/Daos.kt`
+- `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/ReaderRepository.kt`
+- `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/BookImportRepository.kt`
 - `android/core/database/src/main/kotlin/com/yuejing/reader/core/database/Entities.kt`
 - `android/core/data/src/test/kotlin/com/yuejing/reader/core/data/OnlineBookTest.kt`
-- `.github/workflows/android-debug.yml`
-- `android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/ReaderScrollView.kt`
-- `android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/PageRenderer.kt`
+- `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/BookDetailRepository.kt`
 
 ## Open questions
 - None logged yet.
