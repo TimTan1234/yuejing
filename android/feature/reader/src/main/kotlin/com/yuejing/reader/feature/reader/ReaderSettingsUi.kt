@@ -5,6 +5,7 @@ import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import com.yuejing.reader.core.designsystem.theme.YueJingColors
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -89,6 +90,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +103,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -802,19 +806,23 @@ internal fun ReaderSettingsBottomSheet(
     viewportWidthDp: Float,
     fontImportError: String?,
     colors: ReaderPanelColors,
+    windowBrightness: Float,
+    onWindowBrightnessChange: (Float) -> Unit,
     onDismiss: () -> Unit,
     onSelectMarginStop: (Float?) -> Unit,
     onSelectLineHeightStop: (Float) -> Unit,
+    onFinishTypographyChange: () -> Unit,
     onSelectFont: (String) -> Unit,
     onImportFonts: (List<Uri>) -> Unit,
     onDeleteFont: (String) -> Unit,
     onDismissFontError: () -> Unit,
     onStepFontSize: (Float) -> Unit,
     onSelectTheme: (ReaderColorPreset) -> Unit,
-    onSelectPageTurnMode: (PageTurnMode) -> Unit,
     onOpenMoreSettings: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     var fontToDelete by remember { mutableStateOf<ReaderFont?>(null) }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
@@ -847,6 +855,8 @@ internal fun ReaderSettingsBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.background,
+        scrimColor = Color.Transparent,
+        modifier = Modifier.heightIn(max = screenHeight * (if (showAdvanced) 0.70f else 0.45f)),
     ) {
         ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
         YueJingBottomSheetScaffold(
@@ -861,35 +871,10 @@ internal fun ReaderSettingsBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // 1. 边距 | 行距 并排 5 档分档滑块
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    CapsuleStepSlider(
-                        title = stringResource(R.string.reader_settings_margin),
-                        leftLabel = stringResource(R.string.reader_settings_margin_narrow),
-                        rightLabel = stringResource(R.string.reader_settings_margin_wide),
-                        stepCount = MARGIN_STOPS_DP.size,
-                        selectedIndex = marginStopIndex,
-                        colors = colors,
-                        onSelectIndex = { idx -> onSelectMarginStop(MARGIN_STOPS_DP[idx]) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    CapsuleStepSlider(
-                        title = stringResource(R.string.reader_settings_line_height),
-                        leftLabel = stringResource(R.string.reader_settings_line_height_small),
-                        rightLabel = stringResource(R.string.reader_settings_line_height_large),
-                        stepCount = LINE_HEIGHT_STOPS.size,
-                        selectedIndex = lineHeightStopIndex,
-                        colors = colors,
-                        onSelectIndex = { idx -> onSelectLineHeightStop(LINE_HEIGHT_STOPS[idx]) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                ReaderBrightnessControl(windowBrightness, onWindowBrightnessChange, colors)
 
                 // 3. 字号：A−、当前值、A+（步进 0.5sp，14–32sp）
                 Row(
@@ -983,6 +968,33 @@ internal fun ReaderSettingsBottomSheet(
                     }
                 }
 
+
+                CapsuleStepSlider(
+                    title = stringResource(R.string.reader_settings_line_height),
+                    leftLabel = stringResource(R.string.reader_settings_line_height_small),
+                    rightLabel = stringResource(R.string.reader_settings_line_height_large),
+                    stepCount = LINE_HEIGHT_STOPS.size,
+                    selectedIndex = lineHeightStopIndex,
+                    colors = colors,
+                    onSelectIndex = { idx -> onSelectLineHeightStop(LINE_HEIGHT_STOPS[idx]) },
+                    onSelectionFinished = onFinishTypographyChange,
+                )
+
+                TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                    Text(stringResource(if (showAdvanced) R.string.reader_settings_collapse
+                        else R.string.reader_settings_expand), color = colors.accent)
+                }
+                if (showAdvanced) {
+                CapsuleStepSlider(
+                    title = stringResource(R.string.reader_settings_margin),
+                    leftLabel = stringResource(R.string.reader_settings_margin_narrow),
+                    rightLabel = stringResource(R.string.reader_settings_margin_wide),
+                    stepCount = MARGIN_STOPS_DP.size,
+                    selectedIndex = marginStopIndex,
+                    colors = colors,
+                    onSelectIndex = { idx -> onSelectMarginStop(MARGIN_STOPS_DP[idx]) },
+                    onSelectionFinished = onFinishTypographyChange,
+                )
 
                 // 2. 字体两列圆角卡片网格（末尾为「＋ 导入字体」）
                 if (fontImportError != null) {
@@ -1110,43 +1122,6 @@ internal fun ReaderSettingsBottomSheet(
                     }
                 }
 
-                // 5. 翻页：覆盖、上下滚动、仿真 全部启用
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_page_turn),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.width(52.dp),
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PageTurnOptionChip(
-                            label = stringResource(R.string.reader_settings_page_turn_cover),
-                            selected = settings.pageTurnMode == PageTurnMode.COVER,
-                            colors = colors,
-                            onClick = { onSelectPageTurnMode(PageTurnMode.COVER) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        PageTurnOptionChip(
-                            label = stringResource(R.string.reader_settings_page_turn_scroll),
-                            selected = settings.pageTurnMode == PageTurnMode.SCROLL,
-                            colors = colors,
-                            onClick = { onSelectPageTurnMode(PageTurnMode.SCROLL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        PageTurnOptionChip(
-                            label = stringResource(R.string.reader_settings_page_turn_curl),
-                            selected = settings.pageTurnMode == PageTurnMode.CURL,
-                            colors = colors,
-                            onClick = { onSelectPageTurnMode(PageTurnMode.CURL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
                 }
 
                 HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
@@ -1217,6 +1192,105 @@ internal fun ReaderSettingsBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReaderPageTurnBottomSheet(
+    mode: PageTurnMode,
+    colors: ReaderPanelColors,
+    onDismiss: () -> Unit,
+    onSelectPageTurnMode: (PageTurnMode) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.background,
+        scrimColor = Color.Transparent,
+    ) {
+        ModalBottomSheetSystemBarsEffect(colors.background)
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.reader_settings_page_turn), onDismiss = onDismiss,
+            containerColor = colors.background, contentColor = colors.text,
+            secondaryContentColor = colors.secondaryText, dividerColor = colors.divider,
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                // 5. 翻页：覆盖、上下滚动、仿真 全部启用
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.reader_settings_page_turn),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.secondaryText,
+                        modifier = Modifier.width(52.dp),
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PageTurnOptionChip(
+                            label = stringResource(R.string.reader_settings_page_turn_cover),
+                            selected = mode == PageTurnMode.COVER,
+                            colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.COVER) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        PageTurnOptionChip(
+                            label = stringResource(R.string.reader_settings_page_turn_scroll),
+                            selected = mode == PageTurnMode.SCROLL,
+                            colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.SCROLL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        PageTurnOptionChip(
+                            label = stringResource(R.string.reader_settings_page_turn_curl),
+                            selected = mode == PageTurnMode.CURL,
+                            colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.CURL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderBrightnessControl(
+    brightness: Float,
+    onChange: (Float) -> Unit,
+    colors: ReaderPanelColors,
+) {
+    val context = LocalContext.current
+    val systemBrightness = remember(context) {
+        runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+        }.getOrDefault(0.55f).coerceIn(0.05f, 1f)
+    }
+    var manualBrightness by rememberSaveable { mutableFloatStateOf(
+        if (brightness >= 0f) brightness else systemBrightness,
+    ) }
+    val followingSystem = brightness < 0f
+    Column {
+        SettingSwitchRow(
+            label = stringResource(R.string.reader_brightness_system), checked = followingSystem,
+            colors = colors,
+            onCheckedChange = { checked -> onChange(if (checked) -1f else manualBrightness) },
+        )
+        SettingSliderRow(
+            label = stringResource(R.string.reader_brightness),
+            valueText = if (followingSystem) stringResource(R.string.reader_brightness_auto)
+                else "${(brightness * 100).roundToInt()}%",
+            value = if (followingSystem) manualBrightness else brightness,
+            valueRange = 0.05f..1f, steps = 0, colors = colors,
+            onValueChange = { value -> manualBrightness = value; onChange(value) },
+            onValueChangeFinished = { onChange(manualBrightness) },
+        )
+    }
+}
+
 private sealed interface FontGridCell {
     data class FontItem(val font: ReaderFont) : FontGridCell
     data object ImportAction : FontGridCell
@@ -1235,8 +1309,10 @@ private fun CapsuleStepSlider(
     colors: ReaderPanelColors,
     onSelectIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onSelectionFinished: () -> Unit = {},
 ) {
     val currentOnSelect by rememberUpdatedState(onSelectIndex)
+    val currentOnFinish by rememberUpdatedState(onSelectionFinished)
     val density = LocalDensity.current
     val maxStep = (stepCount - 1).coerceAtLeast(1)
     val clampedIndex = selectedIndex.coerceIn(0, maxStep)
@@ -1259,6 +1335,7 @@ private fun CapsuleStepSlider(
                 val newIndex = target.roundToInt().coerceIn(0, maxStep)
                 if (newIndex != clampedIndex) {
                     currentOnSelect(newIndex)
+                    currentOnFinish()
                     true
                 } else {
                     false
@@ -1305,11 +1382,14 @@ private fun CapsuleStepSlider(
                     .pointerInput(stepCount, trackWidthPx) {
                         detectTapGestures { offset ->
                             currentOnSelect(indexForX(offset.x))
+                            currentOnFinish()
                         }
                     }
                     .pointerInput(stepCount, trackWidthPx) {
                         var lastDispatched = -1
                         detectHorizontalDragGestures(
+                            onDragEnd = { currentOnFinish() },
+                            onDragCancel = { currentOnFinish() },
                             onDragStart = { offset ->
                                 val idx = indexForX(offset.x)
                                 lastDispatched = idx
@@ -1419,8 +1499,9 @@ private fun PageTurnOptionChip(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MoreSettingsOverlay(
+internal fun ReaderMoreSettingsBottomSheet(
     settings: ReaderSettings,
     isCurrentFontVariable: Boolean,
     viewportWidthDp: Float,
@@ -1450,14 +1531,22 @@ internal fun MoreSettingsOverlay(
         mutableFloatStateOf(settings.fontWeight.toFloat())
     }
 
-    FullScreenPanelScaffold(
-        title = stringResource(R.string.reader_more_title),
-        colors = colors,
-        onBack = onBack,
+    ModalBottomSheet(
+        onDismissRequest = onBack,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.background,
+        scrimColor = Color.Transparent,
+        modifier = Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.60f),
     ) {
+        ModalBottomSheetSystemBarsEffect(colors.background)
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.reader_more_title), onDismiss = onBack,
+            containerColor = colors.background, contentColor = colors.text,
+            secondaryContentColor = colors.secondaryText, dividerColor = colors.divider,
+        ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -1646,6 +1735,7 @@ internal fun MoreSettingsOverlay(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+        }
         }
     }
 }

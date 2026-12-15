@@ -1270,6 +1270,7 @@ internal fun ModalBottomSheetSystemBarsEffect(
     val view = LocalView.current
     val sheetIsLight = sheetBackground.luminance() > 0.5f
     val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+    ReaderWindowBrightnessEffect(dialogWindow)
 
     DisposableEffect(dialogWindow, view, sheetIsLight) {
         val window = dialogWindow ?: return@DisposableEffect onDispose {}

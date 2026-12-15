@@ -22,7 +22,6 @@
 
     <!-- 设置半屏面板 -->
     <string name="reader_settings_title">文字设置</string>
-    <string name="reader_settings_collapse">收起</string>
     <string name="reader_settings_margin">边距</string>
     <string name="reader_settings_margin_narrow">窄</string>
     <string name="reader_settings_margin_wide">宽</string>
@@ -34,6 +33,12 @@
     <string name="reader_settings_font_increase">A+</string>
     <string name="reader_settings_font">字体</string>
     <string name="reader_settings_theme">主题</string>
+    <string name="reader_brightness">窗口亮度</string>
+    <string name="reader_brightness_system">跟随系统亮度</string>
+    <string name="reader_brightness_auto">自动</string>
+    <string name="reader_settings_expand">更多排版</string>
+    <string name="reader_settings_collapse">收起排版</string>
+    <string name="reader_relayout_failed">排版更新失败，已保留当前阅读位置。</string>
     <string name="reader_settings_page_turn">翻页</string>
     <string name="reader_settings_page_turn_cover">覆盖</string>
     <string name="reader_settings_page_turn_scroll">上下滚动</string>

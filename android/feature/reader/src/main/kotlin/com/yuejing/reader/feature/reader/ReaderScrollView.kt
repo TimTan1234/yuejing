@@ -72,7 +72,7 @@ internal class ReaderScrollView(
     var onToggleMenu: (() -> Unit)? = null
     var onNeedPreloadPrev: ((firstLoadedChapterIndex: Int) -> Unit)? = null
     var onNeedPreloadNext: ((lastLoadedChapterIndex: Int) -> Unit)? = null
-    var onScrollSettled: ((chapterIndex: Int, anchorRawOffset: Int, viewportEndOffset: Int, progressPercent: Float, finished: Boolean) -> Unit)? = null
+    var onScrollSettled: ((chapterIndex: Int, anchorRawOffset: Int, viewportEndOffset: Int, progressPercent: Float, finished: Boolean, restoredProgrammatically: Boolean) -> Unit)? = null
     var onLongPressSelect: ((chapterIndex: Int, rawOffset: Int) -> Unit)? = null
     var onSelectionDragUpdate: ((chapterIndex: Int, startOffset: Int, endOffset: Int) -> Unit)? = null
     var onClearSelection: (() -> Unit)? = null
@@ -177,7 +177,7 @@ internal class ReaderScrollView(
             stopMotion()
             applyJumpTarget(newSnapshot, jump)
             checkPreloadThresholds()
-            reportSettled()
+            reportSettled(restoredProgrammatically = true)
         } else if (anchorChapterIndex >= 0) {
             val newIdx = newSnapshot.chapters.indexOfFirst { it.chapterIndex == anchorChapterIndex }
             if (newIdx in chapterTops.indices) {
@@ -765,7 +765,12 @@ internal class ReaderScrollView(
         }
     }
 
-    private fun reportSettled() {
+    fun pauseForOverlay() {
+        stopMotion()
+        reportSettled()
+    }
+
+    private fun reportSettled(restoredProgrammatically: Boolean = false) {
         val snap = snapshot ?: return
         val geom = cachedGeometry ?: return
         if (snap.chapters.isEmpty()) return
@@ -809,7 +814,7 @@ internal class ReaderScrollView(
         val finished = snap.chapters.last().chapterIndex == snap.totalChapters - 1 &&
             scrollOffsetY + geom.contentHeightPx >= totalDocHeight - 2f
 
-        onScrollSettled?.invoke(foundChapterIndex, foundRawOffset, viewportEndOffset, progressPercent, finished)
+        onScrollSettled?.invoke(foundChapterIndex, foundRawOffset, viewportEndOffset, progressPercent, finished, restoredProgrammatically)
     }
 
     private fun findTopChapterListIndex(

@@ -26,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,9 +61,23 @@ fun ReaderScreen(
 ) {
     val viewModel: ReaderViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalReaderBrightness provides uiState.windowBrightness) {
+        ReaderContent(viewModel, uiState, onBack, modifier)
+    }
+}
+
+@Composable
+private fun ReaderContent(
+    viewModel: ReaderViewModel,
+    uiState: ReaderUiState,
+    onBack: () -> Unit,
+    modifier: Modifier,
+) {
     val brandName = stringResource(R.string.reader_brand_name)
     val copiedToastText = stringResource(R.string.reader_copied)
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    ReaderWindowBrightnessEffect(activity?.window)
 
     val panelColors = remember(uiState.settings.colorPreset) {
         ReaderPanelColors.from(uiState.settings.colorPreset)
@@ -73,6 +88,12 @@ fun ReaderScreen(
     var canvasViewRef by remember { mutableStateOf<ReaderCanvasView?>(null) }
     var scrollViewRef by remember { mutableStateOf<ReaderScrollView?>(null) }
     var selectionBounds by remember { mutableStateOf<SelectionAnchorBounds?>(null) }
+    val openPanel: (ReaderPanel) -> Unit = { panel ->
+        if (uiState.activePanel == ReaderPanel.NONE && uiState.isMenuVisible) {
+            scrollViewRef?.pauseForOverlay()
+        }
+        viewModel.openPanel(panel)
+    }
 
     ImmersiveSystemBarsEffect(
         showSystemBars = uiState.isAnyOverlayOpen,
@@ -300,6 +321,24 @@ fun ReaderScreen(
         }
 
         val errorMessage = uiState.errorMessage
+        if (errorMessage != null && hasRenderedContent) {
+            androidx.compose.material3.Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
+                color = panelColors.surfaceElevated,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                shadowElevation = 4.dp,
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.reader_relayout_failed), color = panelColors.text)
+                    androidx.compose.material3.TextButton(onClick = viewModel::retry) {
+                        Text(stringResource(R.string.reader_retry), color = panelColors.accent)
+                    }
+                }
+            }
+        }
         if (errorMessage != null && !hasRenderedContent) {
             Box(
                 modifier = Modifier
@@ -361,30 +400,10 @@ fun ReaderScreen(
                 onPrevChapter = viewModel::prevChapter,
                 onNextChapter = viewModel::nextChapter,
                 onJumpToChapter = viewModel::jumpToChapter,
-                onOpenToc = { viewModel.openPanel(ReaderPanel.TOC) },
+                onOpenToc = { openPanel(ReaderPanel.TOC) },
                 onToggleDayNight = viewModel::toggleDayNight,
-                onOpenPageTurn = { viewModel.openPanel(ReaderPanel.SETTINGS) },
-                onOpenSettings = { viewModel.openPanel(ReaderPanel.SETTINGS) },
-            )
-        }
-
-        // 全屏覆盖层：「更多设置」
-        AnimatedVisibility(
-            visible = uiState.activePanel == ReaderPanel.MORE_SETTINGS,
-            enter = fadeIn() + slideInVertically { it / 6 },
-            exit = fadeOut() + slideOutVertically { it / 6 },
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            MoreSettingsOverlay(
-                settings = uiState.settings,
-                isCurrentFontVariable = uiState.isCurrentFontVariable,
-                viewportWidthDp = uiState.viewportWidthDp,
-                colors = panelColors,
-                onBack = { viewModel.navigateBackPanel() },
-                onUpdateThrottled = viewModel::updateSettingsThrottled,
-                onUpdateImmediate = viewModel::updateSettingsImmediate,
-                onOpenTapZones = { viewModel.openPanel(ReaderPanel.TAP_ZONES) },
-                onResetTypography = viewModel::resetTypography,
+                onOpenPageTurn = { openPanel(ReaderPanel.PAGE_TURN) },
+                onOpenSettings = { openPanel(ReaderPanel.SETTINGS) },
             )
         }
 
@@ -434,6 +453,28 @@ fun ReaderScreen(
         }
     }
 
+    if (uiState.activePanel == ReaderPanel.MORE_SETTINGS) {
+        ReaderMoreSettingsBottomSheet(
+            settings = uiState.settings,
+            isCurrentFontVariable = uiState.isCurrentFontVariable,
+            viewportWidthDp = uiState.viewportWidthDp,
+            colors = panelColors,
+            onBack = { viewModel.navigateBackPanel() },
+            onUpdateThrottled = viewModel::updateSettingsThrottled,
+            onUpdateImmediate = viewModel::updateSettingsImmediate,
+            onOpenTapZones = { openPanel(ReaderPanel.TAP_ZONES) },
+            onResetTypography = viewModel::resetTypography,
+        )
+    }
+    if (uiState.activePanel == ReaderPanel.PAGE_TURN) {
+        ReaderPageTurnBottomSheet(
+            mode = uiState.settings.pageTurnMode,
+            colors = panelColors,
+            onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
+            onSelectPageTurnMode = viewModel::selectPageTurnMode,
+        )
+    }
+
     // 半屏面板：「文字设置」
     if (uiState.activePanel == ReaderPanel.SETTINGS) {
         ReaderSettingsBottomSheet(
@@ -443,21 +484,23 @@ fun ReaderScreen(
             viewportWidthDp = uiState.viewportWidthDp,
             fontImportError = uiState.fontImportError,
             colors = panelColors,
+            windowBrightness = uiState.windowBrightness,
+            onWindowBrightnessChange = viewModel::setWindowBrightness,
             onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
             onSelectMarginStop = { marginDp ->
-                viewModel.updateSettingsImmediate { it.copy(horizontalMarginDp = marginDp) }
+                viewModel.updateSettingsThrottled { it.copy(horizontalMarginDp = marginDp) }
             },
             onSelectLineHeightStop = { lineHeight ->
-                viewModel.updateSettingsImmediate { it.copy(lineHeightMultiplier = lineHeight) }
+                viewModel.updateSettingsThrottled { it.copy(lineHeightMultiplier = lineHeight) }
             },
+            onFinishTypographyChange = viewModel::commitPendingSettings,
             onSelectFont = viewModel::selectFont,
             onImportFonts = viewModel::importFonts,
             onDeleteFont = viewModel::deleteFont,
             onDismissFontError = viewModel::clearFontImportError,
             onStepFontSize = viewModel::stepFontSize,
             onSelectTheme = viewModel::selectColorPreset,
-            onSelectPageTurnMode = viewModel::selectPageTurnMode,
-            onOpenMoreSettings = { viewModel.openPanel(ReaderPanel.MORE_SETTINGS) },
+            onOpenMoreSettings = { openPanel(ReaderPanel.MORE_SETTINGS) },
         )
     }
 

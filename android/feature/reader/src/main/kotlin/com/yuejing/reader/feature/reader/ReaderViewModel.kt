@@ -69,6 +69,7 @@ internal enum class ReaderPanel {
     NONE,
     TOC,
     SETTINGS,
+    PAGE_TURN,
     MORE_SETTINGS,
     TAP_ZONES,
     SEARCH,
@@ -81,6 +82,7 @@ internal data class ReaderUiState(
     val chapters: List<Chapter> = emptyList(),
     val currentChapterIndex: Int = 0,
     val settings: ReaderSettings = ReaderSettings(),
+    val windowBrightness: Float = -1f,
     val pageTriple: ReaderPageTriple? = null,
     val scrollSnapshot: ReaderScrollSnapshot? = null,
     val isMenuVisible: Boolean = false,
@@ -147,7 +149,9 @@ internal class ReaderViewModel @Inject constructor(
     private val initialCharOffset: Int? = route.charOffset
     val fontManager = ReaderFontManager(appContext)
 
-    private val _uiState = MutableStateFlow(ReaderUiState())
+    private val _uiState = MutableStateFlow(ReaderUiState(
+        windowBrightness = normalizeReaderBrightness(savedStateHandle[KEY_WINDOW_BRIGHTNESS] ?: -1f),
+    ))
     val uiState: StateFlow<ReaderUiState> = _uiState.asStateFlow()
 
     private var readerBook: ReaderBook? = null
@@ -166,7 +170,7 @@ internal class ReaderViewModel @Inject constructor(
 
     private val chapterLayouts = LinkedHashMap<Int, ChapterLayout>()
     private val chapterBlocks = LinkedHashMap<Int, List<ContentBlock>>()
-    private val loadingChapters = ConcurrentHashMap.newKeySet<Int>()
+    private val loadingChapters = ConcurrentHashMap.newKeySet<LayoutRequestKey>()
 
     private var bookmarksCache: List<Bookmark> = emptyList()
     private var highlightsCache: List<HighlightNote> = emptyList()
@@ -410,22 +414,14 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     private fun hasLayoutRelevantChange(old: ReaderSettings, new: ReaderSettings): Boolean {
-        return old.fontSizeSp != new.fontSizeSp ||
-            old.lineHeightMultiplier != new.lineHeightMultiplier ||
-            old.paragraphSpacingEm != new.paragraphSpacingEm ||
-            old.letterSpacingEm != new.letterSpacingEm ||
-            old.horizontalMarginDp != new.horizontalMarginDp ||
-            old.firstLineIndent != new.firstLineIndent ||
-            old.justify != new.justify ||
-            old.punctuationCompression != new.punctuationCompression ||
-            old.fontWeight != new.fontWeight ||
-            old.fontId != new.fontId ||
-            (old.pageTurnMode == PageTurnMode.SCROLL) != (new.pageTurnMode == PageTurnMode.SCROLL)
+        return old.forTypesetting() != new.forTypesetting()
     }
 
     fun retry() {
         if (readerBook == null) {
             openBook()
+        } else if (_uiState.value.pageTriple != null || _uiState.value.scrollSnapshot != null) {
+            relayoutFromCurrentPosition()
         } else {
             ensureChapterReadyAndPreload(targetChapter = currentChapterIndex, jumpToLastPage = false)
         }
@@ -519,6 +515,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun onReaderStopped() {
+        commitPendingSettings()
         if (isResumed) {
             tickReadingTimer(flushIfThresholdReached = false)
             isResumed = false
@@ -578,6 +575,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun openPanel(panel: ReaderPanel) {
+        commitPendingSettings()
         _uiState.update {
             it.copy(
                 activePanel = panel,
@@ -588,6 +586,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun navigateBackPanel(): Boolean {
+        commitPendingSettings()
         val state = _uiState.value
         if (state.editingHighlight != null) {
             dismissHighlightEditor()
@@ -616,7 +615,7 @@ internal class ReaderViewModel @Inject constructor(
                 }
                 true
             }
-            ReaderPanel.SETTINGS, ReaderPanel.TOC -> {
+            ReaderPanel.SETTINGS, ReaderPanel.PAGE_TURN, ReaderPanel.TOC -> {
                 _uiState.update { it.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false) }
                 true
             }
@@ -637,6 +636,12 @@ internal class ReaderViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun setWindowBrightness(value: Float) {
+        val brightness = normalizeReaderBrightness(value)
+        savedStateHandle[KEY_WINDOW_BRIGHTNESS] = brightness
+        _uiState.update { it.copy(windowBrightness = brightness) }
     }
 
     fun updateSettingsImmediate(transform: (ReaderSettings) -> ReaderSettings) {
@@ -660,6 +665,12 @@ internal class ReaderViewModel @Inject constructor(
                 flushPendingSettings()
             }
         }
+    }
+
+    fun commitPendingSettings() {
+        throttledSettingsJob?.cancel()
+        throttledSettingsJob = null
+        flushPendingSettings()
     }
 
     private fun flushPendingSettings() {
@@ -763,10 +774,15 @@ internal class ReaderViewModel @Inject constructor(
         viewportEndOffset: Int,
         progressPercent: Float,
         finished: Boolean,
+        restoredProgrammatically: Boolean,
     ) {
         val chapterChanged = chapterIndex != currentChapterIndex
+        val settled = settledReaderAnchor(
+            anchorRawOffset?.let { ReaderAnchor(currentChapterIndex, it) },
+            chapterIndex, rawOffset, restoredProgrammatically,
+        )
         currentChapterIndex = chapterIndex
-        anchorRawOffset = rawOffset
+        anchorRawOffset = settled.rawOffset
         scrollViewportEndOffset = viewportEndOffset
         scrollProgressPercent = progressPercent
         scrollFinished = finished
@@ -1206,7 +1222,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     private fun ensureChapterAtOffsetAndPreload(targetChapter: Int, rawOffset: Int) {
-        val key = lastLayoutKey ?: LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings)
+        val key = lastLayoutKey ?: LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings.forTypesetting())
         val existing = chapterLayouts[targetChapter]
         if (existing != null) {
             currentPageIndex = existing.pageIndexForOffset(rawOffset).coerceIn(0, existing.pages.lastIndex)
@@ -1430,7 +1446,7 @@ internal class ReaderViewModel @Inject constructor(
         val book = readerBook ?: return
         if (book.chapters.isEmpty() || viewportWidthPx <= 0 || viewportHeightPx <= 0) return
 
-        val key = LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings)
+        val key = LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings.forTypesetting())
         val layoutConfigChanged = key != lastLayoutKey
         if (layoutConfigChanged) {
             chapterLayouts.clear()
@@ -1438,10 +1454,13 @@ internal class ReaderViewModel @Inject constructor(
             lastLayoutKey = key
         }
 
+        val chapterToLayout = currentChapterIndex
         layoutJob?.cancel()
         layoutJob = viewModelScope.launch {
-            val layout = getOrLayoutChapter(currentChapterIndex, key)
-            if (layout != null) {
+            val layout = getOrLayoutChapter(chapterToLayout, key)
+            if (layout != null && lastLayoutKey == key && currentChapterIndex == chapterToLayout &&
+                currentSettings.forTypesetting() == key.settings
+            ) {
                 val offset = anchorRawOffset
                 currentPageIndex = if (offset != null) {
                     layout.pageIndexForOffset(offset).coerceIn(0, layout.pages.lastIndex)
@@ -1450,23 +1469,23 @@ internal class ReaderViewModel @Inject constructor(
                 }
                 // Keep the original anchor: re-anchoring to the page start would drift back one page per relayout.
                 if (anchorRawOffset == null) anchorRawOffset = layout.pages[currentPageIndex].rawStart
-                pruneCacheAround(currentChapterIndex)
+                pruneCacheAround(chapterToLayout)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         errorMessage = null,
-                        currentChapterIndex = currentChapterIndex,
+                        currentChapterIndex = chapterToLayout,
                     )
                 }
                 emitDisplayState(jumpScrollToAnchor = true)
                 scheduleSaveProgress()
-                preloadAdjacentChapters(currentChapterIndex, key)
+                preloadAdjacentChapters(chapterToLayout, key)
             }
         }
     }
 
     private fun ensureChapterReadyAndPreload(targetChapter: Int, jumpToLastPage: Boolean) {
-        val key = lastLayoutKey ?: LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings)
+        val key = lastLayoutKey ?: LayoutConfigKey(viewportWidthPx, viewportHeightPx, currentSettings.forTypesetting())
         val existing = chapterLayouts[targetChapter]
         if (existing != null) {
             currentPageIndex = if (jumpToLastPage) existing.pages.lastIndex else 0
@@ -1521,10 +1540,12 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun getOrLayoutChapter(chapterIndex: Int, key: LayoutConfigKey): ChapterLayout? {
+        if (lastLayoutKey != key) return null
         chapterLayouts[chapterIndex]?.let { return it }
         val book = readerBook ?: return null
         if (chapterIndex !in book.chapters.indices) return null
-        if (!loadingChapters.add(chapterIndex)) return chapterLayouts[chapterIndex]
+        val requestKey = LayoutRequestKey(chapterIndex, key)
+        if (!loadingChapters.add(requestKey)) return chapterLayouts[chapterIndex]
 
         return try {
             val blocks = readerRepository.loadChapter(bookId, chapterIndex)
@@ -1544,11 +1565,11 @@ internal class ReaderViewModel @Inject constructor(
                 chapterLayouts[chapterIndex] = layout
                 chapterBlocks[chapterIndex] = blocks
             }
-            layout
+            if (lastLayoutKey == key) layout else null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (chapterIndex == currentChapterIndex) {
+            if (lastLayoutKey == key && chapterIndex == currentChapterIndex) {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -1558,7 +1579,7 @@ internal class ReaderViewModel @Inject constructor(
             }
             null
         } finally {
-            loadingChapters.remove(chapterIndex)
+            loadingChapters.remove(requestKey)
         }
     }
 
@@ -1883,6 +1904,8 @@ internal class ReaderViewModel @Inject constructor(
         val settings: ReaderSettings,
     )
 
+    private data class LayoutRequestKey(val chapterIndex: Int, val config: LayoutConfigKey)
+
     private data class ProgressSnapshot(
         val chapterIndex: Int,
         val charOffset: Int,
@@ -1899,5 +1922,6 @@ internal class ReaderViewModel @Inject constructor(
         const val IDLE_TIMEOUT_MS = 3L * 60L * 1_000L
         const val FLUSH_INTERVAL_SECONDS = 30L
         const val KEY_EDITING_HIGHLIGHT_ID = "editing_highlight_id"
+        const val KEY_WINDOW_BRIGHTNESS = "reader_window_brightness"
     }
 }
