@@ -20,21 +20,26 @@ internal class CurlRenderer(density: Float) {
     private val matrixValues = FloatArray(9).apply { this[8] = 1f }
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = density.coerceAtLeast(1f)
-        strokeJoin = Paint.Join.ROUND
-    }
-
     private val nextShadowWidth = (24f * density).coerceAtLeast(1f)
-    private val backShadowWidth = (8f * density).coerceAtLeast(1f)
+    private val edgeShadowWidth = (14f * density).coerceAtLeast(1f)
     private val maxEdgeBow = 12f * density
     private val nextShadowPaint = Paint().apply {
         shader = LinearGradient(0f, 0f, nextShadowWidth, 0f, 0x72000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
     }
-    private val backShadowPaint = Paint().apply {
-        shader = LinearGradient(0f, 0f, -backShadowWidth, 0f, 0x50000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+    // Shadow the lifted free edge casts on the still-flat part of the page.
+    private val edgeShadowPaint = Paint().apply {
+        shader = LinearGradient(0f, 0f, -edgeShadowWidth, 0f, 0x48000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+    }
+
+    // Light across the back, in fold-local units: x = -1 is the free edge, x = 0 the crease.
+    // Dim at the edge, brightest just before the crease, then rolling off over it like a bent sheet.
+    private val backLightPaint = Paint().apply {
+        shader = LinearGradient(
+            -1f, 0f, 0f, 0f,
+            intArrayOf(0x38000000, 0x0affffff, 0x30ffffff, 0x14ffffff),
+            floatArrayOf(0f, 0.3f, 0.85f, 1f),
+            Shader.TileMode.CLAMP,
+        )
     }
 
     fun draw(canvas: Canvas, current: Bitmap, under: Bitmap, geometry: CurlGeometry, backgroundArgb: Int) {
@@ -75,17 +80,23 @@ internal class CurlRenderer(density: Float) {
             canvas.restoreToCount(frontSave)
         }
 
+        // Distance from the crease to the free edge of the turned paper.
+        val backDepth = maxOf(1f, nx * (sx - geometry.cornerX) + ny * (sy - geometry.cornerY))
+        edgeShadowPaint.alpha = shadowAlpha
+        drawShadow(canvas, -backDepth - edgeShadowWidth, -backDepth, span, edgeShadowPaint)
+
         val backCount = geometry.backPolygon(xs, ys)
         if (backCount > 0) {
             buildBackPath(backCount, geometry, strength)
             val backSave = canvas.save()
             canvas.clipPath(backPath)
             canvas.drawBitmap(current, reflection, bitmapPaint)
-            canvas.drawColor((backgroundArgb and 0x00ffffff) or 0xd9000000.toInt())
-            backShadowPaint.alpha = shadowAlpha
-            drawShadow(canvas, -backShadowWidth, 0f, span, backShadowPaint)
-            highlightPaint.alpha = (80f * strength).toInt()
-            canvas.drawPath(backPath, highlightPaint)
+            // Text shows through faintly, as on the back of a thin sheet.
+            canvas.drawColor((backgroundArgb and 0x00ffffff) or 0xcc000000.toInt())
+            backLightPaint.alpha = shadowAlpha
+            canvas.concat(shadowTransform)
+            canvas.scale(backDepth, 1f)
+            canvas.drawRect(-1f, -span, 0f, span, backLightPaint)
             canvas.restoreToCount(backSave)
         }
         canvas.restoreToCount(pageSave)

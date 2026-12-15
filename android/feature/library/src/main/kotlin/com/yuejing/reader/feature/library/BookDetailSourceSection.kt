@@ -1,20 +1,25 @@
 package com.yuejing.reader.feature.library
 
+import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
@@ -37,19 +42,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yuejing.reader.core.designsystem.component.YueJingBottomSheetScaffold
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.OnlineSearchGroup
 import com.yuejing.reader.core.model.OnlineSearchHit
+import com.yuejing.reader.core.model.OnlineSearchState
+import com.yuejing.reader.core.model.SourceType
 
 @Composable
 internal fun DetailBookSourceRow(
     uiState: BookDetailUiState,
     onOpenSourceSheet: () -> Unit,
+    onOpenChangeSource: () -> Unit,
     onRetrySearch: () -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
@@ -69,12 +81,19 @@ internal fun DetailBookSourceRow(
             shelfDetail != null -> {
                 val sourceName = shelfDetail.sourceName?.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.book_detail_format_book_source)
+                val canChangeSource = shelfDetail.book.sourceType == SourceType.BOOK_SOURCE
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = YueJingSpacing.MinTouchTarget)
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { sourceNameExpanded = !sourceNameExpanded },
+                        .clickable {
+                            if (canChangeSource) {
+                                onOpenChangeSource()
+                            } else {
+                                sourceNameExpanded = !sourceNameExpanded
+                            }
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -94,6 +113,25 @@ internal fun DetailBookSourceRow(
                             .weight(1f)
                             .animateContentSize(),
                     )
+                    if (canChangeSource) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.book_detail_change_source),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -201,7 +239,14 @@ internal fun DetailBookSourceRow(
                         color = colors.onSurface,
                     )
                     Text(
-                        text = stringResource(R.string.book_detail_no_sources),
+                        text = stringResource(
+                            when (uiState.sourceSearchOutcome) {
+                                SourceSearchOutcome.SEARCH_FAILED -> R.string.book_detail_source_search_failed
+                                SourceSearchOutcome.NO_SOURCES -> R.string.book_detail_enable_sources_first
+                                SourceSearchOutcome.ALL_REQUESTS_FAILED -> R.string.book_detail_all_sources_failed
+                                SourceSearchOutcome.SEARCHING, SourceSearchOutcome.NO_MATCH -> R.string.book_detail_no_match
+                            },
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -216,6 +261,23 @@ internal fun DetailBookSourceRow(
                         )
                     }
                 }
+            }
+        }
+        val ranked = uiState.rankedDetail?.book
+        if (uiState.originalSiteInSourceRow && ranked != null) {
+            val uriHandler = LocalUriHandler.current
+            val context = LocalContext.current
+            TextButton(
+                onClick = {
+                    runCatching { uriHandler.openUri(ranked.resolvedUrl) }.onFailure {
+                        Toast.makeText(context, context.getString(R.string.discovery_open_url_failed), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .heightIn(min = YueJingSpacing.MinTouchTarget),
+            ) {
+                Text(text = stringResource(R.string.discovery_read_on_jjwxc), color = colors.primary)
             }
         }
     }
@@ -244,54 +306,108 @@ internal fun DetailSourcePickerSheet(
         sheetState = sheetState,
         containerColor = tokens.cardSurface,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.online_detail_sources_title, group.hits.size),
+            onDismiss = onDismiss,
+            containerColor = tokens.cardSurface,
+            footer = {
+                if (isAdding) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    )
+                }
+                val fontScale = LocalDensity.current.fontScale
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stackButtons = maxWidth < 340.dp || fontScale >= 1.3f
+                    val addBtn: @Composable (Modifier) -> Unit = { mod ->
+                        OutlinedButton(
+                            onClick = onConfirmAdd,
+                            enabled = canConfirm,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = mod.heightIn(min = YueJingSpacing.MinTouchTarget),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.online_detail_add_to_shelf),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    val readBtn: @Composable (Modifier) -> Unit = { mod ->
+                        Button(
+                            onClick = onStartReading,
+                            enabled = canConfirm,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = mod.heightIn(min = YueJingSpacing.MinTouchTarget),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.online_detail_start_reading),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (stackButtons) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            addBtn(Modifier.fillMaxWidth())
+                            readBtn(Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            addBtn(Modifier.weight(1f))
+                            readBtn(Modifier.weight(1f))
+                        }
+                    }
+                }
+            },
         ) {
-            Text(
-                text = stringResource(R.string.online_detail_sources_title, group.hits.size),
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.onSurface,
-            )
-            if (selectedHitMissing) {
-                Text(
-                    text = stringResource(R.string.book_detail_source_invalid),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.error,
-                )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 260.dp)
-                    .verticalScroll(rememberScrollState()),
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                group.hits.forEach { hit ->
+                if (selectedHitMissing) {
+                    item(key = "invalid_notice") {
+                        Text(
+                            text = stringResource(R.string.book_detail_source_invalid),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                }
+                items(group.hits, key = { "${it.sourceId}::${it.bookUrl}" }) { hit ->
                     val isSelected = activeKey != null && hit.sourceKey() == activeKey
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = YueJingSpacing.MinTouchTarget)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !isAdding) { onSelectHit(hit) }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                            .selectable(
+                                selected = isSelected,
+                                enabled = !isAdding,
+                                role = Role.RadioButton,
+                                onClick = { onSelectHit(hit) },
+                            )
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
                             selected = isSelected,
-                            onClick = if (isAdding) null else {
-                                { onSelectHit(hit) }
-                            },
+                            onClick = null,
                             enabled = !isAdding,
                         )
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = 4.dp),
+                                .padding(start = 8.dp),
                         ) {
                             Text(
                                 text = hit.sourceName,
@@ -314,32 +430,163 @@ internal fun DetailSourcePickerSheet(
                             }
                         }
                     }
+                    HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
                 }
             }
-            if (isAdding) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onConfirmAdd,
-                    enabled = canConfirm,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = YueJingSpacing.MinTouchTarget),
-                ) {
-                    Text(stringResource(R.string.online_detail_add_to_shelf))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DetailChangeSourceSheet(
+    searchState: OnlineSearchState,
+    currentSourceId: String?,
+    isChanging: Boolean,
+    errorMessage: String?,
+    onSelectHit: (OnlineSearchHit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val tokens = YueJingThemeTokens.extendedColors
+    val colors = MaterialTheme.colorScheme
+    val hits = remember(searchState.groups) { searchState.groups.flatMap { it.hits } }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!isChanging) onDismiss() },
+        sheetState = sheetState,
+        containerColor = tokens.cardSurface,
+    ) {
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.book_detail_change_source_title),
+            onDismiss = { if (!isChanging) onDismiss() },
+            containerColor = tokens.cardSurface,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (!searchState.finished || isChanging) {
+                    if (isChanging) {
+                        Text(
+                            text = stringResource(R.string.book_detail_change_source_switching),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.primary,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .height(3.dp)
+                                .clip(CircleShape),
+                            color = colors.primary,
+                            trackColor = tokens.divider,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(
+                                R.string.book_detail_searching_sources,
+                                searchState.doneSources,
+                                searchState.totalSources,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                        )
+                        if (searchState.totalSources > 0) {
+                            LinearProgressIndicator(
+                                progress = {
+                                    (searchState.doneSources.toFloat() / searchState.totalSources).coerceIn(0f, 1f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .height(3.dp)
+                                    .clip(CircleShape),
+                                color = colors.primary,
+                                trackColor = tokens.divider,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp)
+                                    .height(3.dp)
+                                    .clip(CircleShape),
+                                color = colors.primary,
+                                trackColor = tokens.divider,
+                            )
+                        }
+                    }
                 }
-                Button(
-                    onClick = onStartReading,
-                    enabled = canConfirm,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = YueJingSpacing.MinTouchTarget),
-                ) {
-                    Text(stringResource(R.string.online_detail_start_reading))
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+
+                if (hits.isEmpty() && searchState.finished) {
+                    Text(
+                        text = stringResource(R.string.book_detail_change_source_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        items(hits, key = { "${it.sourceId}::${it.bookUrl}" }) { hit ->
+                            val isCurrent = hit.sourceId == currentSourceId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = YueJingSpacing.MinTouchTarget)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = !isChanging && !isCurrent) {
+                                        onSelectHit(hit)
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = hit.sourceName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isCurrent) colors.primary else colors.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!hit.lastChapter.isNullOrBlank()) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.online_search_latest_chapter,
+                                                hit.lastChapter.orEmpty(),
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (isCurrent) {
+                                    Text(
+                                        text = stringResource(R.string.book_detail_change_source_current),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.primary,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                        }
+                    }
                 }
             }
         }

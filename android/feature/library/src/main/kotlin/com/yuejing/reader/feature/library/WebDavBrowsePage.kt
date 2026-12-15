@@ -1,7 +1,15 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
+import com.yuejing.reader.core.designsystem.component.YueJingErrorState
+import com.yuejing.reader.core.designsystem.component.YueJingLoadingState
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -116,11 +124,15 @@ internal fun WebDavBrowsePage(
         }
     }
 
+    var showFullPathDialog by remember { mutableStateOf(false) }
+
     YueJingSubPageScaffold {
         YueJingTopBar(
             onBack = onBack,
             title = {
-                Column {
+                Column(
+                    modifier = Modifier.clickable { showFullPathDialog = true },
+                ) {
                     Text(
                         text = library?.name.orEmpty(),
                         style = MaterialTheme.typography.titleLarge,
@@ -128,11 +140,11 @@ internal fun WebDavBrowsePage(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = relativePath,
+                        text = if (relativePath.length > 36) "…${relativePath.takeLast(34)}" else relativePath,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             },
@@ -146,50 +158,23 @@ internal fun WebDavBrowsePage(
             when {
                 state.isLoading -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            CircularProgressIndicator()
-                            Text(
-                                text = stringResource(R.string.library_browse_loading),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        YueJingLoadingState(message = stringResource(R.string.library_browse_loading))
                     }
                 }
 
                 state.errorMessage != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = state.errorMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            Button(onClick = onRetry) {
-                                Text(text = stringResource(R.string.library_browse_retry))
-                            }
-                        }
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        YueJingErrorState(
+                            message = state.errorMessage,
+                            onRetry = onRetry,
+                            retryLabel = stringResource(R.string.library_browse_retry),
+                        )
                     }
                 }
 
                 state.entries.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.library_browse_empty_dir),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        YueJingEmptyState(title = stringResource(R.string.library_browse_empty_dir))
                     }
                 }
 
@@ -285,6 +270,19 @@ internal fun WebDavBrowsePage(
                 }
             }
         }
+    }
+
+    if (showFullPathDialog) {
+        YueJingDialog(
+            onDismissRequest = { showFullPathDialog = false },
+            title = { Text(stringResource(R.string.library_webdav_full_path_title)) },
+            text = { Text(relativePath, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                TextButton(onClick = { showFullPathDialog = false }) {
+                    Text(stringResource(R.string.library_remote_cancel))
+                }
+            },
+        )
     }
 
     state.certPrompt?.let { prompt ->

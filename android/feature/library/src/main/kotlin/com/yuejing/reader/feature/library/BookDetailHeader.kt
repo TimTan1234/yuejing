@@ -1,9 +1,17 @@
 package com.yuejing.reader.feature.library
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -98,39 +106,52 @@ internal fun DetailHeader(
                     )
                 }
             }
-            Row(
+            val fontScale = LocalDensity.current.fontScale
+            var titleExpanded by rememberSaveable(title) { mutableStateOf(false) }
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                DetailCover(
-                    title = title,
-                    coverModel = coverModel,
-                    modifier = Modifier.width(92.dp),
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                val compact = maxWidth < 340.dp || fontScale >= 1.3f
+                val coverWidth = if (compact) 76.dp else 92.dp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = title,
-                        fontSize = 22.sp,
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = tokens.detailHeaderOnSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    DetailCover(
+                        title = title,
+                        coverModel = coverModel,
+                        modifier = Modifier.width(coverWidth),
                     )
-                    if (author.isNotBlank() && author != "未知") {
+                    Spacer(modifier = Modifier.width(if (compact) 12.dp else 16.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .animateContentSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = author,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = tokens.detailHeaderSecondary,
-                            maxLines = 1,
+                            text = title,
+                            fontSize = if (compact) 19.sp else 22.sp,
+                            lineHeight = if (compact) 25.sp else 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.detailHeaderOnSurface,
+                            maxLines = if (titleExpanded) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { titleExpanded = !titleExpanded },
                         )
+                        if (author.isNotBlank() && author != "未知") {
+                            Text(
+                                text = author,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.detailHeaderSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

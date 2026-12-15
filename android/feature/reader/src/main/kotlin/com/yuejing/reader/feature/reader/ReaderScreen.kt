@@ -498,14 +498,21 @@ fun ReaderScreen(
 
     // 底部卡片：划线详情 / 想法编辑
     uiState.editingHighlight?.let { editing ->
-        HighlightEditorBottomSheet(
-            highlight = editing,
-            colors = panelColors,
-            onDismiss = viewModel::closeHighlightEditor,
-            onChangeColor = { hex -> viewModel.updateHighlightColor(editing.id, hex) },
-            onSaveNote = { note -> viewModel.updateHighlightNote(editing.id, note) },
-            onDelete = { viewModel.deleteHighlight(editing.id) },
-        )
+        androidx.compose.runtime.key(editing.id, uiState.highlightSheetInstanceKey) {
+            HighlightEditorBottomSheet(
+                highlight = editing,
+                noteDraft = uiState.editingHighlightDraft,
+                isBusy = uiState.isHighlightBusy,
+                saveError = uiState.highlightSaveError,
+                colors = panelColors,
+                onDraftChange = { draft -> viewModel.updateHighlightDraft(editing.id, draft) },
+                onDismiss = { viewModel.dismissHighlightEditor(fromSwipeOrSystemDismiss = true) },
+                onCloseButtonClick = { viewModel.dismissHighlightEditor(fromSwipeOrSystemDismiss = false) },
+                onChangeColor = { hex -> viewModel.updateHighlightColor(editing.id, hex) },
+                onSaveNote = { note -> viewModel.updateHighlightNote(editing.id, note, closeAfterSave = true) },
+                onDelete = { viewModel.deleteHighlight(editing.id) },
+            )
+        }
     }
 }
 

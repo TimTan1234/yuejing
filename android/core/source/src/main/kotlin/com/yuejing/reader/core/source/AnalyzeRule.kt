@@ -48,7 +48,17 @@ internal class AnalyzeRule(private val js: (String, RuleFrame) -> Any?) {
     private fun evaluate(rule: String, frame: RuleFrame, nodes: Boolean): List<Any> {
         if (rule.isBlank()) return listOfNotNull(frame.result)
         if (rule.startsWith("-") && nodes) return evaluate(rule.substring(1).trim(), frame, nodes).asReversed()
-        if (rule.startsWith("@js:", ignoreCase = true)) return flatten(js(rule.substring(4), frame))
+        if (rule.startsWith("@js:", ignoreCase = true)) {
+            val body = rule.substring(4)
+            val trailingReplace = splitRule(body, "\n##")
+            return if (trailingReplace.size > 1) {
+                flatten(js(trailingReplace.first(), frame)).map {
+                    replace(it.ruleText(), trailingReplace.drop(1).joinToString("##"), frame)
+                }
+            } else {
+                flatten(js(body, frame))
+            }
+        }
 
         val blockStart = rule.indexOf("<js>", ignoreCase = true)
         if (blockStart >= 0) {

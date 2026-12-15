@@ -15,7 +15,10 @@ import com.yuejing.reader.core.data.NotesRepository
 import com.yuejing.reader.core.data.ReadingOverview
 import com.yuejing.reader.core.data.ReadingStatsRepository
 import com.yuejing.reader.core.data.RestoreSummary
+import com.yuejing.reader.core.data.ThemeConfigRepository
 import com.yuejing.reader.core.data.backup.BackupManifest
+import com.yuejing.reader.core.model.CustomThemeConfig
+import com.yuejing.reader.core.model.ThemePreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +44,7 @@ internal sealed interface MinePage {
     data class BookNotesDetail(val bookId: String) : MinePage
     data object Backup : MinePage
     data object About : MinePage
+    data object ThemeConfig : MinePage
 }
 
 internal data class PendingRestore(
@@ -68,6 +72,7 @@ internal data class MineUiState(
     val booksWithNotes: List<BookNotesSummary> = emptyList(),
     val currentBookNotes: BookNotes? = null,
     val backupState: BackupUiState = BackupUiState(),
+    val themePreferences: ThemePreferences = ThemePreferences(),
     val transientMessage: String? = null,
 )
 
@@ -77,6 +82,7 @@ internal class MineViewModel @Inject constructor(
     private val readingStatsRepository: ReadingStatsRepository,
     private val notesRepository: NotesRepository,
     private val backupRepository: BackupRepository,
+    private val themeConfigRepository: ThemeConfigRepository,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -134,6 +140,8 @@ internal class MineViewModel @Inject constructor(
             backupState = backup,
             transientMessage = transientMessage.value,
         )
+    }.combine(themeConfigRepository.preferences) { state, themePrefs ->
+        state.copy(themePreferences = themePrefs)
     }.combine(transientMessage) { state, msg ->
         state.copy(transientMessage = msg)
     }.stateIn(
@@ -173,6 +181,50 @@ internal class MineViewModel @Inject constructor(
     fun clearTransientMessage() {
         transientMessage.value = null
     }
+
+    // ---- 主题配置 ----
+
+    suspend fun importThemeJson(rawJson: String): Result<Unit> {
+        val result = themeConfigRepository.importFromJson(rawJson)
+        return result.map { imported ->
+            val single = imported.autoApplied
+            transientMessage.value = if (single != null) {
+                appContext.getString(R.string.mine_theme_import_success_single, single.themeName)
+            } else {
+                appContext.getString(R.string.mine_theme_import_success_batch, imported.importedThemes.size)
+            }
+        }
+    }
+
+    suspend fun readTextFromUri(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader(StandardCharsets.UTF_8).readText()
+            }
+        }.getOrNull()
+    }
+
+    fun selectLightTheme(themeName: String?) {
+        viewModelScope.launch {
+            themeConfigRepository.selectLightTheme(themeName)
+        }
+    }
+
+    fun selectDarkTheme(themeName: String?) {
+        viewModelScope.launch {
+            themeConfigRepository.selectDarkTheme(themeName)
+        }
+    }
+
+    fun deleteTheme(config: CustomThemeConfig) {
+        viewModelScope.launch {
+            themeConfigRepository.deleteTheme(config.themeName, config.isNightTheme)
+            transientMessage.value = appContext.getString(R.string.mine_theme_deleted_toast, config.themeName)
+        }
+    }
+
+    fun exportThemeJson(config: CustomThemeConfig): String =
+        themeConfigRepository.exportThemeJson(config)
 
     // ---- Markdown 导出与分享 ----
 

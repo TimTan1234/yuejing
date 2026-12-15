@@ -10,8 +10,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Edit
+import com.yuejing.reader.core.designsystem.component.YueJingBatchAction
+import com.yuejing.reader.core.designsystem.component.YueJingBatchActionBar
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import com.yuejing.reader.core.designsystem.theme.ReportBottomBarHidden
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.activity.compose.BackHandler
 import android.widget.Toast
@@ -220,12 +223,14 @@ internal fun BookshelfScreenContent(
         routeKey = SystemBarRouteKeys.BOOKSHELF,
         darkIcons = if (isOverlayBar || isActionBarPinned) isLightSurface else false,
     )
+    ReportBottomBarHidden(
+        routeKey = SystemBarRouteKeys.BOOKSHELF,
+        hidden = uiState.isManaging,
+    )
 
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         val gridWidth = if (isOverlayBar) maxWidth.coerceAtMost(YueJingSpacing.SubPageMaxWidth) else maxWidth
-        // 16dp 两侧留白、28dp 列间距，宽屏每本书预留至少 96dp。
-        val columns = ((gridWidth - 32.dp + 28.dp) / (96.dp + 28.dp))
-            .toInt().coerceIn(if (gridWidth < 320.dp) 2 else 3, 8)
+        val columns = computeBookshelfColumns(gridWidth)
         val headerHeight = if (maxHeight < 420.dp) 168.dp else (maxWidth / 2f).coerceIn(224.dp, 264.dp)
         val gridRows = remember(uiState.shelfItems, columns) { uiState.shelfItems.chunked(columns) }
         when {
@@ -686,57 +691,37 @@ private fun BatchActionBottomBar(
     onMarkFinished: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    HorizontalDivider(
-        thickness = 0.5.dp,
-        color = YueJingThemeTokens.extendedColors.divider,
+    YueJingBatchActionBar(
+        actions = listOf(
+            YueJingBatchAction(
+                label = stringResource(R.string.bookshelf_batch_move_to_group),
+                icon = Icons.Default.Edit,
+                enabled = hasSelection,
+                onClick = onMoveToGroup,
+            ),
+            YueJingBatchAction(
+                label = stringResource(
+                    if (allSelectedPinned) R.string.bookshelf_batch_unpin else R.string.bookshelf_batch_pin,
+                ),
+                icon = if (allSelectedPinned) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                enabled = hasSelection,
+                onClick = onTogglePin,
+            ),
+            YueJingBatchAction(
+                label = stringResource(R.string.bookshelf_batch_mark_finished),
+                icon = Icons.Default.Check,
+                enabled = hasSelection,
+                onClick = onMarkFinished,
+            ),
+            YueJingBatchAction(
+                label = stringResource(R.string.bookshelf_batch_remove),
+                icon = Icons.Default.Delete,
+                enabled = hasSelection,
+                destructive = true,
+                onClick = onRemove,
+            ),
+        ),
     )
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BatchAction(Icons.Default.Edit, R.string.bookshelf_batch_move_to_group, hasSelection, onMoveToGroup)
-            BatchAction(
-                if (allSelectedPinned) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                if (allSelectedPinned) R.string.bookshelf_batch_unpin else R.string.bookshelf_batch_pin,
-                hasSelection,
-                onTogglePin,
-            )
-            BatchAction(Icons.Default.Check, R.string.bookshelf_batch_mark_finished, hasSelection, onMarkFinished)
-            BatchAction(Icons.Default.Delete, R.string.bookshelf_batch_remove, hasSelection, onRemove, destructive = true)
-        }
-    }
-}
-
-@Composable
-private fun RowScope.BatchAction(
-    icon: ImageVector,
-    label: Int,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    destructive: Boolean = false,
-) {
-    val colors = MaterialTheme.colorScheme
-    val tint = when {
-        !enabled -> colors.onSurface.copy(alpha = 0.38f)
-        destructive -> colors.error
-        else -> colors.onSurface
-    }
-    Column(
-        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint)
-        Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = tint, textAlign = TextAlign.Center)
-    }
 }
 
 @Composable

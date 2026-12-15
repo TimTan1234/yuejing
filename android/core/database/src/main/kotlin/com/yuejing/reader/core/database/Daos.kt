@@ -335,3 +335,21 @@ interface SourceSubscriptionDao {
     @Query("UPDATE source_subscriptions SET isDeleted = 1, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
+
+@Dao
+interface SourceCheckResultDao {
+    @Query("SELECT * FROM source_check_results")
+    fun observeAll(): Flow<List<SourceCheckResultEntity>>
+
+    @Query("SELECT * FROM source_check_results WHERE sourceId = :sourceId")
+    suspend fun getBySourceId(sourceId: String): SourceCheckResultEntity?
+
+    @Query("SELECT * FROM source_check_results WHERE sourceId IN (:sourceIds)")
+    suspend fun getBySourceIds(sourceIds: List<String>): List<SourceCheckResultEntity>
+
+    @Upsert
+    suspend fun upsert(entity: SourceCheckResultEntity)
+
+    @Query("DELETE FROM source_check_results WHERE sourceId IN (:sourceIds)")
+    suspend fun deleteBySourceIds(sourceIds: List<String>)
+}

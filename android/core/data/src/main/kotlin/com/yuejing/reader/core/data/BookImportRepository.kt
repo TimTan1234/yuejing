@@ -120,6 +120,11 @@ class BookImportRepository @Inject constructor(
                     newFileRow = installed.fileRow.copy(coverPath = installed.fileRow.coverPath ?: fileRow?.coverPath)
                     // A record restored by sync has no local chapter rows yet; rebuild them from the file.
                     newChapters = installed.chapters
+                } else if (existing.isDeleted) {
+                    // Re-importing a previously deleted local book rebuilds chapters using the latest parser rules.
+                    val reparsed = parse(File(fileRow.localFilePath), name, ext)
+                    newChapters = chapterEntities(existing.id, reparsed)
+                    newFileRow = fileRow.copy(charset = reparsed.charset)
                 }
                 if (newFileRow != null || existing.isDeleted) {
                     database.withTransaction {
@@ -128,8 +133,14 @@ class BookImportRepository @Inject constructor(
                             chapterDao.deleteByBookId(existing.id)
                             chapterDao.insertAll(it)
                         }
-                        if (existing.isDeleted) {
-                            bookDao.update(existing.copy(isDeleted = false, updatedAt = now))
+                        if (existing.isDeleted || newChapters != null) {
+                            bookDao.update(
+                                existing.copy(
+                                    isDeleted = false,
+                                    totalChapters = newChapters?.size ?: existing.totalChapters,
+                                    updatedAt = now,
+                                ),
+                            )
                         }
                     }
                 }

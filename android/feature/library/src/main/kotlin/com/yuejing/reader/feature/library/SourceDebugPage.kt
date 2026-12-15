@@ -1,7 +1,21 @@
 package com.yuejing.reader.feature.library
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import com.yuejing.reader.core.designsystem.component.YueJingBadgeTone
+import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
+import com.yuejing.reader.core.designsystem.component.YueJingStatusBadge
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +80,35 @@ internal fun SourceDebugPage(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    var elapsedSec by remember(state.sourceId) { mutableLongStateOf(0L) }
+    var logsExpanded by remember(state.sourceId) { mutableStateOf(false) }
+
+    LaunchedEffect(state.isRunning, state.sourceId) {
+        if (!state.isRunning) return@LaunchedEffect
+        val startedAt = System.currentTimeMillis()
+        elapsedSec = 0L
+        while (true) {
+            elapsedSec = ((System.currentTimeMillis() - startedAt) / 1000L).coerceAtLeast(0L)
+            delay(500L)
+        }
+    }
+
+    val logLines = remember(state.events) {
+        state.events.filterIsInstance<SourceDebugEvent.Log>().map { it.message }
+    }
+    val stageEvents = remember(state.events) {
+        state.events.filterNot { it is SourceDebugEvent.Log }
+    }
+    val hasFailed = remember(stageEvents) { stageEvents.any { it is SourceDebugEvent.Failed } }
+    val isFinished = remember(stageEvents) { stageEvents.any { it is SourceDebugEvent.Finished } }
+    val currentStageLabel = when {
+        stageEvents.any { it is SourceDebugEvent.Content } -> stringResource(R.string.library_source_step_content)
+        stageEvents.any { it is SourceDebugEvent.Toc } -> stringResource(R.string.library_source_step_toc)
+        stageEvents.any { it is SourceDebugEvent.Detail } -> stringResource(R.string.library_source_step_detail)
+        stageEvents.any { it is SourceDebugEvent.Searched } -> stringResource(R.string.library_source_step_search)
+        else -> stringResource(R.string.library_source_step_prepare)
+    }
 
     DisposableEffect(state.sourceId) {
         onDispose {
@@ -146,19 +189,69 @@ internal fun SourceDebugPage(
             color = YueJingThemeTokens.extendedColors.divider,
         )
 
+        if (state.isRunning || state.events.isNotEmpty()) {
+            val statusText = when {
+                state.isRunning -> stringResource(R.string.library_debug_stage_running, currentStageLabel, elapsedSec)
+                hasFailed -> stringResource(R.string.library_debug_stage_failed, elapsedSec)
+                isFinished -> stringResource(R.string.library_debug_stage_done, elapsedSec)
+                else -> stringResource(R.string.library_debug_stage_done, elapsedSec)
+            }
+            val badgeTone = when {
+                state.isRunning -> YueJingBadgeTone.Accent
+                hasFailed -> YueJingBadgeTone.Error
+                else -> YueJingBadgeTone.Success
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    YueJingStatusBadge(text = statusText, tone = badgeTone)
+                    if (state.events.isNotEmpty()) {
+                        val copiedMsg = stringResource(R.string.library_debug_summary_copied)
+                        TextButton(
+                            onClick = {
+                                val summary = buildDebugSummaryText(
+                                    sourceName = state.sourceName,
+                                    keyword = state.keyword,
+                                    isRunning = state.isRunning,
+                                    elapsedSec = elapsedSec,
+                                    events = state.events,
+                                )
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("source_debug_summary", summary))
+                                Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.library_debug_copy_summary),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = YueJingThemeTokens.extendedColors.divider,
+            )
+        }
+
         if (state.events.isEmpty() && !state.isRunning) {
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(32.dp),
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.library_debug_empty_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                YueJingEmptyState(title = stringResource(R.string.library_debug_empty_hint))
             }
         } else {
             LazyColumn(
@@ -169,11 +262,11 @@ internal fun SourceDebugPage(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(
-                    items = state.events,
-                    key = { index, _ -> "event_$index" },
+                    items = stageEvents,
+                    key = { index, _ -> "stage_$index" },
                 ) { _, event ->
                     when (event) {
-                        is SourceDebugEvent.Log -> DebugLogItem(message = event.message)
+                        is SourceDebugEvent.Log -> Unit
                         is SourceDebugEvent.Searched -> DebugSearchedCard(results = event.results)
                         is SourceDebugEvent.Detail -> DebugDetailCard(detail = event.detail)
                         is SourceDebugEvent.Toc -> DebugTocCard(total = event.total, preview = event.preview)
@@ -188,9 +281,99 @@ internal fun SourceDebugPage(
                         SourceDebugEvent.Finished -> DebugFinishedBanner()
                     }
                 }
+
+                if (logLines.isNotEmpty()) {
+                    item(key = "technical_logs") {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { logsExpanded = !logsExpanded }
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.library_debug_logs_title, logLines.size),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (logsExpanded) R.string.library_debug_collapse else R.string.library_debug_expand,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                if (logsExpanded) {
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = YueJingThemeTokens.extendedColors.divider,
+                                    )
+                                    SelectionContainer {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            logLines.forEach { line ->
+                                                DebugLogItem(message = line)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+/**
+ * 仅从结构化调试事件拼出可安全分享的中文摘要（阶段、耗时、计数与结果状态），
+ * 不包含原始 URL、请求头、Cookie、规则原文或异常详情。
+ */
+internal fun buildDebugSummaryText(
+    sourceName: String,
+    keyword: String,
+    isRunning: Boolean,
+    elapsedSec: Long,
+    events: List<SourceDebugEvent>,
+): String {
+    val searched = events.filterIsInstance<SourceDebugEvent.Searched>().lastOrNull()
+    val detail = events.filterIsInstance<SourceDebugEvent.Detail>().lastOrNull()
+    val toc = events.filterIsInstance<SourceDebugEvent.Toc>().lastOrNull()
+    val content = events.filterIsInstance<SourceDebugEvent.Content>().lastOrNull()
+    val failed = events.filterIsInstance<SourceDebugEvent.Failed>().lastOrNull()
+    val finished = events.any { it is SourceDebugEvent.Finished }
+
+    val status = when {
+        isRunning -> "执行中"
+        failed != null -> "失败（${failed.step}）"
+        finished -> "已完成"
+        else -> "已停止"
+    }
+
+    return buildString {
+        appendLine("书源：$sourceName")
+        appendLine("关键词：$keyword")
+        appendLine("状态：$status")
+        appendLine("耗时：${elapsedSec}s")
+        searched?.let { appendLine("搜索结果：${it.results.size} 条") }
+        detail?.let { appendLine("详情解析：成功（${it.detail.name}）") }
+        toc?.let { appendLine("目录章节：${it.total} 章") }
+        content?.let { appendLine("正文长度：${it.text.length} 字") }
+        failed?.let { appendLine("失败阶段：${it.step}") }
+    }.trimEnd()
 }
 
 @Composable
@@ -198,8 +381,8 @@ private fun DebugLogItem(message: String) {
     Text(
         text = message,
         fontFamily = FontFamily.Monospace,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth(),
     )

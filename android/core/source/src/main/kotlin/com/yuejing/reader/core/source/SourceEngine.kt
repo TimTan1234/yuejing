@@ -30,7 +30,12 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
                 states[source.bookSourceUrl] = it
             }
             val step = Step("搜索", source, state)
-            val frame = step.page(source.searchUrl, "searchUrl", frame(source, state))
+            val frame = step.page(
+                rule = source.searchUrl,
+                field = "searchUrl",
+                frame = frame(source, state),
+                origin = SourceHttpRequestOrigin.SEARCH_PRIMARY,
+            )
             val rule = step.required(source.ruleSearch, "ruleSearch")
             val found = step.rows(rule.bookList, "bookList", frame).mapNotNull { item ->
                 val row = frame.copy(result = item)
@@ -102,9 +107,12 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
             for (item in step.rows(listRule.removePrefix("-"), "chapterList", page)) {
                 val row = page.copy(result = item)
                 val title = step.field(rule.chapterName, "chapterName", row) ?: continue
+                state.chapter = TocChapter(title, "", false)
                 val url = step.link(rule.chapterUrl, "chapterUrl", row) ?: continue
                 val volume = step.field(rule.isVolume, "isVolume", row)
-                chapters.putIfAbsent(url, TocChapter(title, url, volume != null && !volume.equals("false", true) && volume != "0"))
+                val chapter = TocChapter(title, url, volume != null && !volume.equals("false", true) && volume != "0")
+                state.chapter = chapter
+                chapters.putIfAbsent(url, chapter)
             }
             next = step.link(rule.nextTocUrl, "nextTocUrl", page)
             frame = page
@@ -175,7 +183,7 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
         private val loggedRules = mutableSetOf<String>()
         private val loggedCounts = mutableSetOf<String>()
 
-        fun <T : Any> required(value: T?, field: String): T = value ?: throw SourceException("$name 失败（$field）：缺少规则")
+        fun <T : Any> required(value: T?, field: String): T = value ?: throw SourceRuleMissingException("$name 失败（$field）：缺少规则")
 
         fun <T> evaluate(field: String, rule: String, run: () -> T): T {
             if (loggedRules.add(field)) log("$name 规则 $field：$rule")
@@ -186,13 +194,26 @@ class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
             }
         }
 
-        fun page(rule: String?, field: String, frame: RuleFrame): RuleFrame {
+        fun page(
+            rule: String?,
+            field: String,
+            frame: RuleFrame,
+            origin: SourceHttpRequestOrigin = SourceHttpRequestOrigin.UNKNOWN,
+        ): RuleFrame {
             val address = required(rule?.takeIf { it.isNotBlank() }, field)
-            return evaluate(field, address) { pageFrame(network.fetch(urls.analyze(address, frame))) }
+            return evaluate(field, address) {
+                val analyzed = urls.analyze(address, frame)
+                pageFrame(network.fetch(analyzed, origin = origin))
+            }
         }
 
         fun uniquePage(rule: String, field: String, frame: RuleFrame, visited: MutableSet<String>): RuleFrame? =
             evaluate(field, rule) {
+                val trimmed = rule.trim()
+                if (trimmed.startsWith("data:", ignoreCase = true)) {
+                    if (!visited.add(trimmed)) return@evaluate null
+                    return@evaluate pageFrame(PageValue(text = "", url = trimmed))
+                }
                 val request = urls.analyze(rule, frame)
                 val requested = request.request.url.toString()
                 if (!visited.add(requested)) return@evaluate null

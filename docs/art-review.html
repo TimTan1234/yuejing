@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>阅境 · 插画选样</title>
+<style>
+*{box-sizing:border-box}body{background:#101118;color:#fcf6ed;font:15px system-ui;margin:24px auto;padding:0 14px;max-width:1140px}
+header,footer{display:flex;justify-content:space-between;align-items:center;gap:8px}h1{font: bold 26px serif;margin:0}
+p,footer{color:#bfbdcb;font-size:13px}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr));gap:22px 16px}
+figure{margin:0;container-type:inline-size}section{border-radius:13px;overflow:hidden;background:#191b26 center/cover;position:relative;aspect-ratio:2}
+article{position:absolute;inset:0;padding:5%;display:flex;flex-direction:column;justify-content:center;gap:5px;background:linear-gradient(90deg,#090d1ee6,transparent 68%)}
+strong{font:bold 6cqw serif;max-width:54%}small{color:#ffdda6;font-size:3.4cqw}
+.shelf article{justify-content:space-between;background:linear-gradient(0deg,#0b1022f5,transparent 54%),linear-gradient(90deg,#11152599,transparent 60%)}
+aside{font-size:4cqw}aside span{float:right;background:#f6ddb0;color:#282131;padding:7px 14px;border-radius:22px}aside div{font-size:3.3cqw;color:#ddd;margin-top:3px}
+.wide{aspect-ratio:4}.wide strong{font-size:5.4cqw}.avatar,.ref{background-size:contain;background-repeat:no-repeat}.avatar{background-size:42%}.avatar article{background:radial-gradient(circle at center,transparent 37%,#191b26 37.5%)}
+.ref article,.clean article{display:none}footer{margin-top:8px}button{color:inherit;background:#272b39;border:none;border-radius:7px;padding:8px 10px;cursor:pointer;margin-left:3px}
+button[aria-pressed=true]{background:#ecd3ab;color:#282131}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
+</style>
+<header><h1>阅境 · 插画选样</h1><button id="toggle">隐藏叠层</button></header>
+<p>58 张原图 · 默认显示推荐版本。点击数字切换，点击画面查看图片。文字和阅读数据为排版示例。</p>
+<main></main>
+<script>
+const sources = {};
+const groups = [
+ ['星夜书阁','yuejing_banner',2,'shelf'],['樱窗','yuejing_sakura_v3',1,'shelf'],['霓虹','yuejing_cyber',1,'shelf'],
+ ['永夜','yongye_banner_v4',4,'wide','夜无疆'],['仙侠','xianxia_banner',1,'wide','玄鉴仙族'],['星际','space_banner',1,'wide','星海来信'],
+ ['都市','dushi_banner_v3',3,'wide','长街夜雨'],['校园','campus_banner_v2',4,'wide','风过夏天'],['个人页','profile_bg',2,'profile'],
+ ['仙侠大图','xianxia_mobile',4,'large','玄鉴仙族'],['都市大图','dushi_mobile_v3',4,'large','长街夜雨'],['星际大图','space_mobile',1,'large','星海来信'],
+ ['校园大图','campus_mobile_v2',3,'large','风过夏天'],['头像','avatar_v2',3,'avatar'],['角色设定','yuejing_krea',1,'ref']
+];
+for(const [label,key,pick,style,title] of groups){
+ const figure=document.createElement('figure');
+ const copy=style==='shelf'?'<strong>阅境</strong><aside><span>继续读</span>夜无疆<div>第95章 斩圣 · 已读 10%</div></aside>':
+ style==='profile'?'<small>今日阅读</small><strong>32 分钟</strong>连续阅读 7 天':
+ title?'<small>精选 · '+label.replace('大图','')+'</small><strong>'+title+'</strong>':'';
+ figure.innerHTML='<a target="_blank"><section class="'+style+'"><article>'+copy+'</article></section></a><footer>'+label+'<div></div></footer>';
+ document.querySelector('main').append(figure);
+ for(let n=1;n<=(style==='ref'?2:4);n++){
+  const button=document.createElement('button');
+  button.textContent=n;
+  const file=key+'_0000'+n+'_.png';
+  button.title=file;
+  button.onclick=()=>{
+   figure.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===button));
+   const url=sources[file]||'../android-photo/'+file;
+   figure.querySelector('section').style.backgroundImage='url('+url+')';
+   const link=figure.querySelector('a');
+   link.href=url;link.title=file;link.setAttribute('aria-label',file);
+   if(sources[file]) link.onclick=e=>{e.preventDefault();const win=window.open();if(win)win.document.write('<img style="max-width:100%" src="'+url+'">')};
+  };
+  figure.querySelector('footer div').append(button);
+ }
+ figure.querySelectorAll('button')[pick-1].click();
+}
+document.getElementById('toggle').onclick=e=>e.target.textContent=document.body.classList.toggle('clean')?'显示叠层':'隐藏叠层';
+</script></html>

@@ -39,6 +39,7 @@ private val BLOCKED_UTIL = setOf("java.util.Timer", "java.util.TimerTask", "java
 private val EXACT_CLASSES = setOf(
     "java.lang.Object", "java.lang.String", "java.lang.Math", "java.lang.Integer", "java.lang.Long",
     "java.net.URLEncoder", "java.net.URLDecoder", "java.security.MessageDigest", "java.text.SimpleDateFormat",
+    "android.util.Base64",
 )
 
 /** Whitelist of Java classes scripts may reach through Packages / JavaImporter / wrapped objects. */

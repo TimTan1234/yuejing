@@ -56,6 +56,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
@@ -92,6 +94,10 @@ internal data class ReaderUiState(
     val isCurrentPageBookmarked: Boolean = false,
     val activeSelection: ActiveSelection? = null,
     val editingHighlight: HighlightNote? = null,
+    val editingHighlightDraft: String = "",
+    val isHighlightBusy: Boolean = false,
+    val highlightSaveError: String? = null,
+    val highlightSheetInstanceKey: Int = 0,
     val searchQuery: String = "",
     val searchResults: List<SearchHit> = emptyList(),
     val isSearchingBook: Boolean = false,
@@ -124,7 +130,7 @@ internal sealed interface CacheToastEvent {
 
 @HiltViewModel
 internal class ReaderViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val readerRepository: ReaderRepository,
     private val settingsDataSource: ReaderSettingsDataSource,
     private val fontRepository: FontRepository,
@@ -192,6 +198,9 @@ internal class ReaderViewModel @Inject constructor(
     private var lastLayoutKey: LayoutConfigKey? = null
     private val _cacheToastEvents = Channel<CacheToastEvent>(Channel.BUFFERED)
     val cacheToastEvents = _cacheToastEvents.receiveAsFlow()
+    private val noteDraftStore = HighlightNoteDraftStore(savedStateHandle)
+    private val highlightWriteMutex = Mutex()
+    private var highlightDraftVersion: Long = 0L
 
     init {
         observeSettings()
@@ -328,12 +337,27 @@ internal class ReaderViewModel @Inject constructor(
                 highlightsCache = list
                 annotationsVersion++
                 _uiState.update { state ->
-                    val updatedEditing = state.editingHighlight?.let { editing ->
-                        list.firstOrNull { it.id == editing.id }
+                    val persistedEditId = savedStateHandle.get<String>(KEY_EDITING_HIGHLIGHT_ID)
+                    val targetEditId = state.editingHighlight?.id ?: persistedEditId
+                    val updatedEditing = targetEditId?.let { id ->
+                        list.firstOrNull { it.id == id }
+                    }
+                    if (updatedEditing == null && persistedEditId != null && list.isNotEmpty()) {
+                        savedStateHandle.remove<String>(KEY_EDITING_HIGHLIGHT_ID)
+                    }
+                    val resolvedDraft = if (updatedEditing != null) {
+                        if (state.editingHighlight?.id == updatedEditing.id) {
+                            state.editingHighlightDraft
+                        } else {
+                            noteDraftStore.resolveDraft(bookId, updatedEditing.id, updatedEditing.noteContent)
+                        }
+                    } else {
+                        ""
                     }
                     state.copy(
                         highlights = list,
                         editingHighlight = updatedEditing,
+                        editingHighlightDraft = resolvedDraft,
                     )
                 }
                 emitDisplayState(jumpScrollToAnchor = false)
@@ -566,7 +590,7 @@ internal class ReaderViewModel @Inject constructor(
     fun navigateBackPanel(): Boolean {
         val state = _uiState.value
         if (state.editingHighlight != null) {
-            _uiState.update { it.copy(editingHighlight = null) }
+            dismissHighlightEditor()
             return true
         }
         if (state.activeSelection != null) {
@@ -824,42 +848,213 @@ internal class ReaderViewModel @Inject constructor(
                         updatedAt = System.currentTimeMillis(),
                         isDeleted = false,
                     )
-                _uiState.update { it.copy(editingHighlight = created) }
+                savedStateHandle[KEY_EDITING_HIGHLIGHT_ID] = created.id
+                val draft = noteDraftStore.resolveDraft(bookId, created.id, created.noteContent)
+                _uiState.update {
+                    it.copy(
+                        editingHighlight = created,
+                        editingHighlightDraft = draft,
+                        highlightSaveError = null,
+                    )
+                }
             }
         }
     }
 
     fun openHighlightEditor(highlight: HighlightNote) {
+        savedStateHandle[KEY_EDITING_HIGHLIGHT_ID] = highlight.id
+        val draft = noteDraftStore.resolveDraft(bookId, highlight.id, highlight.noteContent)
         _uiState.update {
             it.copy(
                 editingHighlight = highlight,
+                editingHighlightDraft = draft,
+                highlightSaveError = null,
                 activeSelection = null,
                 isMenuVisible = false,
             )
         }
     }
 
-    fun closeHighlightEditor() {
-        _uiState.update { it.copy(editingHighlight = null) }
-    }
-
-    fun updateHighlightColor(id: String, colorHex: String) {
-        viewModelScope.launch {
-            annotationRepository.updateHighlight(id = id, colorHex = colorHex, note = null)
+    fun updateHighlightDraft(highlightId: String, draft: String) {
+        if (_uiState.value.isHighlightBusy) return
+        highlightDraftVersion++
+        noteDraftStore.saveDraft(bookId, highlightId, draft)
+        _uiState.update { state ->
+            if (state.editingHighlight?.id == highlightId) {
+                state.copy(editingHighlightDraft = draft, highlightSaveError = null)
+            } else {
+                state
+            }
         }
     }
 
-    fun updateHighlightNote(id: String, note: String) {
+    /**
+     * Unified save-and-close path for manual save, close button, sheet swipe-down, and system back.
+     * - No changes -> close immediately.
+     * - Has changes -> serialize write via [highlightWriteMutex]; clear draft and close only on success.
+     * - On failure -> keep draft and keep/re-show editor with error message so user can retry.
+     */
+    fun dismissHighlightEditor(fromSwipeOrSystemDismiss: Boolean = false) {
+        val state = _uiState.value
+        if (state.isHighlightBusy) {
+            if (fromSwipeOrSystemDismiss) {
+                _uiState.update { it.copy(highlightSheetInstanceKey = it.highlightSheetInstanceKey + 1) }
+            }
+            return
+        }
+        val editing = state.editingHighlight ?: return
+        val draft = state.editingHighlightDraft
+        if (!noteDraftStore.shouldAutoSaveOnDismiss(bookId, editing.id, draft, editing.noteContent)) {
+            savedStateHandle.remove<String>(KEY_EDITING_HIGHLIGHT_ID)
+            _uiState.update {
+                it.copy(
+                    editingHighlight = null,
+                    editingHighlightDraft = "",
+                    highlightSaveError = null,
+                )
+            }
+            return
+        }
+        saveHighlightNoteInternal(
+            highlightId = editing.id,
+            note = draft,
+            reopenSheetOnFailure = fromSwipeOrSystemDismiss,
+        )
+    }
+
+    fun closeHighlightEditor() {
+        dismissHighlightEditor(fromSwipeOrSystemDismiss = false)
+    }
+
+    fun updateHighlightColor(id: String, colorHex: String) {
+        if (_uiState.value.isHighlightBusy) return
         viewModelScope.launch {
-            annotationRepository.updateHighlight(id = id, colorHex = null, note = note)
+            _uiState.update { it.copy(isHighlightBusy = true, highlightSaveError = null) }
+            try {
+                highlightWriteMutex.withLock {
+                    annotationRepository.updateHighlight(id = id, colorHex = colorHex, note = null)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { state ->
+                    if (state.editingHighlight?.id == id) {
+                        state.copy(highlightSaveError = appContext.getString(R.string.reader_highlight_save_failed))
+                    } else {
+                        state
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isHighlightBusy = false) }
+            }
+        }
+    }
+
+    fun updateHighlightNote(id: String, note: String, closeAfterSave: Boolean = true) {
+        if (_uiState.value.isHighlightBusy) return
+        saveHighlightNoteInternal(
+            highlightId = id,
+            note = note,
+            reopenSheetOnFailure = false,
+            closeAfterSave = closeAfterSave,
+        )
+    }
+
+    private fun saveHighlightNoteInternal(
+        highlightId: String,
+        note: String,
+        reopenSheetOnFailure: Boolean,
+        closeAfterSave: Boolean = true,
+    ) {
+        val capturedVersion = highlightDraftVersion
+        noteDraftStore.saveDraft(bookId, highlightId, note)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isHighlightBusy = true, highlightSaveError = null) }
+            try {
+                highlightWriteMutex.withLock {
+                    annotationRepository.updateHighlight(id = highlightId, colorHex = null, note = note)
+                }
+                if (highlightDraftVersion == capturedVersion) {
+                    noteDraftStore.clearDraft(bookId, highlightId)
+                }
+                if (closeAfterSave && highlightDraftVersion == capturedVersion) {
+                    savedStateHandle.remove<String>(KEY_EDITING_HIGHLIGHT_ID)
+                    _uiState.update { state ->
+                        if (state.editingHighlight?.id == highlightId) {
+                            state.copy(
+                                editingHighlight = null,
+                                editingHighlightDraft = "",
+                                isHighlightBusy = false,
+                                highlightSaveError = null,
+                            )
+                        } else {
+                            state.copy(isHighlightBusy = false)
+                        }
+                    }
+                } else {
+                    _uiState.update { it.copy(isHighlightBusy = false) }
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isHighlightBusy = false) }
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { state ->
+                    if (state.editingHighlight?.id == highlightId) {
+                        state.copy(
+                            isHighlightBusy = false,
+                            highlightSaveError = appContext.getString(R.string.reader_highlight_save_failed),
+                            highlightSheetInstanceKey = if (reopenSheetOnFailure) {
+                                state.highlightSheetInstanceKey + 1
+                            } else {
+                                state.highlightSheetInstanceKey
+                            },
+                        )
+                    } else {
+                        state.copy(isHighlightBusy = false)
+                    }
+                }
+            }
         }
     }
 
     fun deleteHighlight(id: String) {
+        if (_uiState.value.isHighlightBusy) return
         viewModelScope.launch {
-            annotationRepository.deleteHighlight(id)
-            _uiState.update { state ->
-                if (state.editingHighlight?.id == id) state.copy(editingHighlight = null) else state
+            _uiState.update { it.copy(isHighlightBusy = true, highlightSaveError = null) }
+            try {
+                highlightWriteMutex.withLock {
+                    annotationRepository.deleteHighlight(id)
+                }
+                noteDraftStore.markDeleted(bookId, id)
+                if (savedStateHandle.get<String>(KEY_EDITING_HIGHLIGHT_ID) == id) {
+                    savedStateHandle.remove<String>(KEY_EDITING_HIGHLIGHT_ID)
+                }
+                _uiState.update { state ->
+                    if (state.editingHighlight?.id == id) {
+                        state.copy(
+                            editingHighlight = null,
+                            editingHighlightDraft = "",
+                            isHighlightBusy = false,
+                            highlightSaveError = null,
+                        )
+                    } else {
+                        state.copy(isHighlightBusy = false)
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isHighlightBusy = false) }
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { state ->
+                    if (state.editingHighlight?.id == id) {
+                        state.copy(
+                            isHighlightBusy = false,
+                            highlightSaveError = appContext.getString(R.string.reader_highlight_delete_failed),
+                        )
+                    } else {
+                        state.copy(isHighlightBusy = false)
+                    }
+                }
             }
         }
     }
@@ -1703,5 +1898,6 @@ internal class ReaderViewModel @Inject constructor(
         const val TEMP_HIGHLIGHT_DURATION_MS = 2000L
         const val IDLE_TIMEOUT_MS = 3L * 60L * 1_000L
         const val FLUSH_INTERVAL_SECONDS = 30L
+        const val KEY_EDITING_HIGHLIGHT_ID = "editing_highlight_id"
     }
 }

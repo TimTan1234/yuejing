@@ -7,8 +7,9 @@
     <string name="bookshelf_cover_download_failed">封面下载失败。可以重试或提供作品页链接。</string>
     <string name="bookshelf_cover_invalid_link">请输入有效的作品页链接。</string>
     <string name="bookshelf_cover_unavailable">这本书已不在书架，或书籍文件记录不可用。</string>
-    <string name="bookshelf_cover_link">作品页链接</string>
-    <string name="bookshelf_cover_retry">获取封面</string>
+    <string name="bookshelf_cover_link">作品页链接（可选）</string>
+    <string name="bookshelf_cover_retry">自动重试</string>
+    <string name="bookshelf_cover_retry_link">按链接获取</string>
     <string name="bookshelf_cover_cancel">取消</string>
     <string name="bookshelf_open">打开书籍</string>
     <string name="bookshelf_more_actions">更多操作</string>

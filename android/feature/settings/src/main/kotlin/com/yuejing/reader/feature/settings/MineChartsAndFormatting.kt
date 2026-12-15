@@ -1,6 +1,7 @@
 package com.yuejing.reader.feature.settings
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,13 +11,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yuejing.reader.core.data.DayStat
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
@@ -46,6 +56,29 @@ internal fun classifyReadingDuration(seconds: Long): ReadingDurationPart {
     }
 }
 
+internal data class ChartSummary(
+    val totalSeconds: Long,
+    val peakDay: DayStat?,
+    val activeDays: Int,
+)
+
+internal fun summarizeChartStats(days: List<DayStat>): ChartSummary {
+    var total = 0L
+    var peak: DayStat? = null
+    var active = 0
+    for (day in days) {
+        val sec = day.seconds.coerceAtLeast(0L)
+        total += sec
+        if (sec > 0L) {
+            active++
+            if (peak == null || sec > peak.seconds) {
+                peak = day
+            }
+        }
+    }
+    return ChartSummary(totalSeconds = total, peakDay = peak, activeDays = active)
+}
+
 @Composable
 internal fun formatReadingDuration(seconds: Long): String = when (val part = classifyReadingDuration(seconds)) {
     ReadingDurationPart.UnderOneMinute -> stringResource(R.string.mine_duration_under_minute)
@@ -68,7 +101,7 @@ internal fun formatFileSize(bytes: Long): String {
 }
 
 /**
- * 近 7 天柱状图：每天一根圆角柱，今天用朱砂红（primary），其余中性灰，柱下标「一」到「日」。
+ * 近 7 天柱状图：支持点选查看准确日期和时长、顶部摘要以及完整无障碍语义。
  */
 @Composable
 internal fun SevenDayBarChart(
@@ -77,25 +110,72 @@ internal fun SevenDayBarChart(
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val selectedColor = YueJingThemeTokens.extendedColors.goldAccent
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
     val baselineColor = YueJingThemeTokens.extendedColors.divider
 
-    val displayDays = if (days.size == 7) {
-        days
-    } else {
-        val byDay = days.associateBy { it.epochDay }
-        (0..6).map { offset ->
-            val d = todayEpochDay - (6 - offset)
-            byDay[d] ?: DayStat(d, 0L)
+    val displayDays = remember(days, todayEpochDay) {
+        if (days.size == 7) {
+            days
+        } else {
+            val byDay = days.associateBy { it.epochDay }
+            (0..6).map { offset ->
+                val d = todayEpochDay - (6 - offset)
+                byDay[d] ?: DayStat(d, 0L)
+            }
         }
     }
+    val summary = remember(displayDays) { summarizeChartStats(displayDays) }
     val maxSeconds = displayDays.maxOfOrNull { it.seconds }?.coerceAtLeast(1L) ?: 1L
+    var selectedIdx by remember(todayEpochDay) { mutableStateOf<Int?>(null) }
+    val dateFmt = remember { DateTimeFormatter.ofPattern("MM-dd") }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    val startLabel = LocalDate.ofEpochDay(displayDays.first().epochDay).format(dateFmt)
+    val endLabel = LocalDate.ofEpochDay(displayDays.last().epochDay).format(dateFmt)
+    val a11yDescription = if (summary.totalSeconds > 0L && summary.peakDay != null) {
+        val peakDate = LocalDate.ofEpochDay(summary.peakDay.epochDay).format(dateFmt)
+        stringResource(
+            R.string.mine_chart_a11y_summary,
+            startLabel,
+            endLabel,
+            formatReadingDuration(summary.totalSeconds),
+            formatReadingDuration(summary.peakDay.seconds),
+            peakDate,
+        )
+    } else {
+        stringResource(R.string.mine_chart_a11y_empty, startLabel, endLabel)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = a11yDescription
+            },
+    ) {
+        ChartSummaryStrip(
+            displayDays = displayDays,
+            selectedIdx = selectedIdx,
+            summary = summary,
+            dateFmt = dateFmt,
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(84.dp),
+                .height(84.dp)
+                .pointerInput(displayDays) {
+                    detectTapGestures { offset ->
+                        if (size.width > 0 && displayDays.isNotEmpty()) {
+                            val idx = ((offset.x / size.width) * displayDays.size)
+                                .toInt()
+                                .coerceIn(0, displayDays.lastIndex)
+                            selectedIdx = if (selectedIdx == idx) null else idx
+                        }
+                    }
+                },
         ) {
             val count = displayDays.size
             val slotWidth = size.width / count
@@ -113,6 +193,7 @@ internal fun SevenDayBarChart(
 
             displayDays.forEachIndexed { idx, stat ->
                 val isToday = stat.epochDay == todayEpochDay
+                val isSelected = selectedIdx == idx
                 val ratio = (stat.seconds.toFloat() / maxSeconds.toFloat()).coerceIn(0f, 1f)
                 val barHeight = if (stat.seconds > 0L) {
                     (maxBarHeight * ratio).coerceAtLeast(minBarHeight)
@@ -121,8 +202,13 @@ internal fun SevenDayBarChart(
                 }
                 val left = idx * slotWidth + (slotWidth - barWidth) / 2f
                 val top = size.height - barHeight
+                val barColor = when {
+                    isSelected -> selectedColor
+                    isToday -> primaryColor
+                    else -> inactiveColor
+                }
                 drawRoundRect(
-                    color = if (isToday) primaryColor else inactiveColor,
+                    color = barColor,
                     topLeft = Offset(left, top),
                     size = Size(barWidth, barHeight),
                     cornerRadius = corner,
@@ -136,14 +222,19 @@ internal fun SevenDayBarChart(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            for (stat in displayDays) {
+            displayDays.forEachIndexed { idx, stat ->
                 val isToday = stat.epochDay == todayEpochDay
+                val isSelected = selectedIdx == idx
                 val label = weekdayLabel(LocalDate.ofEpochDay(stat.epochDay).dayOfWeek)
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isToday) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when {
+                        isSelected -> MaterialTheme.colorScheme.onSurface
+                        isToday -> primaryColor
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     softWrap = false,
@@ -155,7 +246,7 @@ internal fun SevenDayBarChart(
 }
 
 /**
- * 近 30 天柱状图（Compose Canvas 自绘）。
+ * 近 30 天柱状图（支持点选单日查看准确日期/时长 + 顶部摘要 + 无障碍语义）。
  */
 @Composable
 internal fun ThirtyDayBarChart(
@@ -164,26 +255,73 @@ internal fun ThirtyDayBarChart(
     modifier: Modifier = Modifier,
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
+    val selectedColor = YueJingThemeTokens.extendedColors.goldAccent
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
     val baselineColor = YueJingThemeTokens.extendedColors.divider
 
-    val displayDays = if (days.size == 30) {
-        days
-    } else {
-        val byDay = days.associateBy { it.epochDay }
-        (0..29).map { offset ->
-            val d = todayEpochDay - (29 - offset)
-            byDay[d] ?: DayStat(d, 0L)
+    val displayDays = remember(days, todayEpochDay) {
+        if (days.size == 30) {
+            days
+        } else {
+            val byDay = days.associateBy { it.epochDay }
+            (0..29).map { offset ->
+                val d = todayEpochDay - (29 - offset)
+                byDay[d] ?: DayStat(d, 0L)
+            }
         }
     }
+    val summary = remember(displayDays) { summarizeChartStats(displayDays) }
     val maxSeconds = displayDays.maxOfOrNull { it.seconds }?.coerceAtLeast(1L) ?: 1L
-    val dateFmt = DateTimeFormatter.ofPattern("MM-dd")
+    var selectedIdx by remember(todayEpochDay) { mutableStateOf<Int?>(null) }
+    val dateFmt = remember { DateTimeFormatter.ofPattern("MM-dd") }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    val startDate = LocalDate.ofEpochDay(displayDays.first().epochDay).format(dateFmt)
+    val midDate = LocalDate.ofEpochDay(displayDays[14].epochDay).format(dateFmt)
+    val endDate = LocalDate.ofEpochDay(displayDays.last().epochDay).format(dateFmt)
+    val a11yDescription = if (summary.totalSeconds > 0L && summary.peakDay != null) {
+        val peakDate = LocalDate.ofEpochDay(summary.peakDay.epochDay).format(dateFmt)
+        stringResource(
+            R.string.mine_chart_a11y_summary,
+            startDate,
+            endDate,
+            formatReadingDuration(summary.totalSeconds),
+            formatReadingDuration(summary.peakDay.seconds),
+            peakDate,
+        )
+    } else {
+        stringResource(R.string.mine_chart_a11y_empty, startDate, endDate)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = a11yDescription
+            },
+    ) {
+        ChartSummaryStrip(
+            displayDays = displayDays,
+            selectedIdx = selectedIdx,
+            summary = summary,
+            dateFmt = dateFmt,
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(128.dp),
+                .height(128.dp)
+                .pointerInput(displayDays) {
+                    detectTapGestures { offset ->
+                        if (size.width > 0 && displayDays.isNotEmpty()) {
+                            val idx = ((offset.x / size.width) * displayDays.size)
+                                .toInt()
+                                .coerceIn(0, displayDays.lastIndex)
+                            selectedIdx = if (selectedIdx == idx) null else idx
+                        }
+                    }
+                },
         ) {
             val count = displayDays.size
             val slotWidth = size.width / count
@@ -201,6 +339,7 @@ internal fun ThirtyDayBarChart(
 
             displayDays.forEachIndexed { idx, stat ->
                 val isToday = stat.epochDay == todayEpochDay
+                val isSelected = selectedIdx == idx
                 val ratio = (stat.seconds.toFloat() / maxSeconds.toFloat()).coerceIn(0f, 1f)
                 val barHeight = if (stat.seconds > 0L) {
                     (maxBarHeight * ratio).coerceAtLeast(minBarHeight)
@@ -209,8 +348,13 @@ internal fun ThirtyDayBarChart(
                 }
                 val left = idx * slotWidth + (slotWidth - barWidth) / 2f
                 val top = size.height - barHeight
+                val barColor = when {
+                    isSelected -> selectedColor
+                    isToday -> primaryColor
+                    else -> inactiveColor
+                }
                 drawRoundRect(
-                    color = if (isToday) primaryColor else inactiveColor,
+                    color = barColor,
                     topLeft = Offset(left, top),
                     size = Size(barWidth, barHeight),
                     cornerRadius = corner,
@@ -224,9 +368,6 @@ internal fun ThirtyDayBarChart(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val startDate = LocalDate.ofEpochDay(displayDays.first().epochDay).format(dateFmt)
-            val midDate = LocalDate.ofEpochDay(displayDays[14].epochDay).format(dateFmt)
-            val endDate = LocalDate.ofEpochDay(displayDays.last().epochDay).format(dateFmt)
             Text(
                 text = startDate,
                 style = MaterialTheme.typography.labelSmall,
@@ -243,6 +384,52 @@ internal fun ThirtyDayBarChart(
                 color = primaryColor,
             )
         }
+    }
+}
+
+@Composable
+private fun ChartSummaryStrip(
+    displayDays: List<DayStat>,
+    selectedIdx: Int?,
+    summary: ChartSummary,
+    dateFmt: DateTimeFormatter,
+) {
+    val selectedStat = selectedIdx?.let { displayDays.getOrNull(it) }
+    val summaryText = when {
+        selectedStat != null -> {
+            val dateLabel = LocalDate.ofEpochDay(selectedStat.epochDay).format(dateFmt)
+            stringResource(
+                R.string.mine_chart_selected_day,
+                dateLabel,
+                formatReadingDuration(selectedStat.seconds),
+            )
+        }
+        summary.totalSeconds > 0L && summary.peakDay != null -> {
+            stringResource(
+                R.string.mine_chart_summary,
+                formatReadingDuration(summary.totalSeconds),
+                formatReadingDuration(summary.peakDay.seconds),
+            )
+        }
+        else -> stringResource(R.string.mine_chart_zero)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = summaryText,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selectedStat != null) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            fontWeight = if (selectedStat != null) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

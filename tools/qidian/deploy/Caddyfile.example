@@ -32,6 +32,15 @@
         file_server
     }
 
+    @qidian_cover_lookup {
+        method GET
+        path /qidian/cover-lookup
+    }
+
+    handle @qidian_cover_lookup {
+        reverse_proxy cover-lookup:18082
+    }
+
     handle {
         respond 404
     }

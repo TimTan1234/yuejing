@@ -1,14 +1,15 @@
 package com.yuejing.reader.feature.library
 
-import dagger.hilt.android.qualifiers.ApplicationContext
 import android.content.Context
-import com.yuejing.reader.core.designsystem.component.userMessage
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yuejing.reader.core.data.OnlineBookRepository
+import com.yuejing.reader.core.designsystem.component.userMessage
 import com.yuejing.reader.core.model.OnlineSearchGroup
+import com.yuejing.reader.core.model.OnlineSearchHit
 import com.yuejing.reader.core.model.OnlineSearchState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,9 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 internal data class OnlineSearchUiState(
+    val activeSessionId: Long? = null,
+    val inputQuery: String = "",
+    val submittedQuery: String = "",
     val searchState: OnlineSearchState = OnlineSearchState(
         keyword = "",
         groups = emptyList(),
@@ -28,11 +32,50 @@ internal data class OnlineSearchUiState(
         finished = true,
     ),
     val selectedGroup: OnlineSearchGroup? = null,
-    val selectedHitIndex: Int = 0,
+    val sourceSelection: SourceSelectionState = SourceSelectionState(),
     val isAdding: Boolean = false,
     val addError: String? = null,
-    val addedToShelfEventCount: Int = 0,
-)
+    val pendingAddedToastEventId: Long? = null,
+) {
+    val activeHit: OnlineSearchHit?
+        get() = sourceSelection.resolveActiveHit(selectedGroup?.hits.orEmpty())
+
+    val selectedHitMissing: Boolean
+        get() = sourceSelection.selectedHitMissing
+
+    fun withNewSession(sessionId: Long, initialKeyword: String): OnlineSearchUiState {
+        val trimmed = initialKeyword.trim()
+        return OnlineSearchUiState(
+            activeSessionId = sessionId,
+            inputQuery = initialKeyword,
+            submittedQuery = trimmed,
+            searchState = OnlineSearchState(
+                keyword = trimmed,
+                groups = emptyList(),
+                doneSources = 0,
+                totalSources = 0,
+                failedSources = 0,
+                finished = trimmed.isEmpty(),
+            ),
+        )
+    }
+
+    fun withSearchUpdate(state: OnlineSearchState): OnlineSearchUiState {
+        val updatedSelected = selectedGroup?.let { sel ->
+            state.groups.find { it.bookKey == sel.bookKey } ?: sel
+        }
+        val updatedSelection = if (updatedSelected != null) {
+            sourceSelection.onHitsUpdated(updatedSelected.hits)
+        } else {
+            sourceSelection
+        }
+        return copy(
+            searchState = state,
+            selectedGroup = updatedSelected,
+            sourceSelection = updatedSelection,
+        )
+    }
+}
 
 @HiltViewModel
 internal class OnlineSearchViewModel @Inject constructor(
@@ -43,13 +86,59 @@ internal class OnlineSearchViewModel @Inject constructor(
     val uiState: StateFlow<OnlineSearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private var searchGeneration: Long = 0L
+    private var nextEventId: Long = 1L
+
+    /**
+     * Opens a search session from Discovery.
+     * - A new [sessionId] clears previous results, sheet, selection, and errors, and searches [initialKeyword].
+     * - The same [sessionId] (recomposition / rotation) preserves edited [inputQuery] and resumes
+     *   an interrupted [submittedQuery] search if needed.
+     */
+    fun openSession(sessionId: Long, initialKeyword: String) {
+        val current = _uiState.value
+        if (current.activeSessionId != sessionId) {
+            searchJob?.cancel()
+            searchJob = null
+            searchGeneration++
+            _uiState.value = current.withNewSession(sessionId, initialKeyword)
+            if (initialKeyword.isNotBlank()) {
+                launchSearchFor(initialKeyword.trim())
+            }
+            return
+        }
+        if (current.submittedQuery.isNotBlank() && !current.searchState.finished && searchJob?.isActive != true) {
+            launchSearchFor(current.submittedQuery)
+        }
+    }
+
+    /**
+     * Called when the user explicitly exits OnlineSearchPage (top bar back or system back).
+     * Cancels active search and clears session state so the next entry starts cleanly.
+     */
+    fun resetSearchSession() {
+        searchJob?.cancel()
+        searchJob = null
+        searchGeneration++
+        _uiState.value = OnlineSearchUiState()
+    }
+
+    fun updateInputQuery(query: String) {
+        _uiState.update { it.copy(inputQuery = query) }
+    }
 
     fun startSearch(keyword: String) {
         val trimmed = keyword.trim()
         searchJob?.cancel()
+        searchJob = null
+        searchGeneration++
         if (trimmed.isEmpty()) {
             _uiState.update {
                 it.copy(
+                    submittedQuery = "",
+                    selectedGroup = null,
+                    sourceSelection = SourceSelectionState(),
+                    addError = null,
                     searchState = OnlineSearchState(
                         keyword = "",
                         groups = emptyList(),
@@ -62,23 +151,32 @@ internal class OnlineSearchViewModel @Inject constructor(
             }
             return
         }
+        _uiState.update {
+            it.copy(
+                submittedQuery = trimmed,
+                selectedGroup = null,
+                sourceSelection = SourceSelectionState(),
+                addError = null,
+                searchState = OnlineSearchState(
+                    keyword = trimmed,
+                    groups = emptyList(),
+                    doneSources = 0,
+                    totalSources = 0,
+                    failedSources = 0,
+                    finished = false,
+                ),
+            )
+        }
+        launchSearchFor(trimmed)
+    }
+
+    private fun launchSearchFor(trimmed: String) {
+        val generation = ++searchGeneration
+        searchJob?.cancel()
         searchJob = viewModelScope.launch {
             onlineBookRepository.search(trimmed).collect { state ->
-                _uiState.update { current ->
-                    val updatedSelected = current.selectedGroup?.let { sel ->
-                        state.groups.find { it.bookKey == sel.bookKey } ?: sel
-                    }
-                    // Hits re-sort as sources arrive; keep the same source selected, not the same index.
-                    val selectedSourceId = current.selectedGroup?.hits?.getOrNull(current.selectedHitIndex)?.sourceId
-                    val updatedIndex = updatedSelected?.hits
-                        ?.indexOfFirst { it.sourceId == selectedSourceId }
-                        ?.takeIf { it >= 0 } ?: current.selectedHitIndex
-                    current.copy(
-                        searchState = state,
-                        selectedGroup = updatedSelected,
-                        selectedHitIndex = updatedIndex,
-                    )
-                }
+                if (generation != searchGeneration) return@collect
+                _uiState.update { current -> current.withSearchUpdate(state) }
             }
         }
     }
@@ -88,11 +186,21 @@ internal class OnlineSearchViewModel @Inject constructor(
         searchJob = null
     }
 
+    fun consumeAddedToast(eventId: Long) {
+        _uiState.update { state ->
+            if (state.pendingAddedToastEventId == eventId) {
+                state.copy(pendingAddedToastEventId = null)
+            } else {
+                state
+            }
+        }
+    }
+
     fun openDetail(group: OnlineSearchGroup) {
         _uiState.update {
             it.copy(
                 selectedGroup = group,
-                selectedHitIndex = 0,
+                sourceSelection = SourceSelectionState(),
                 isAdding = false,
                 addError = null,
             )
@@ -104,16 +212,17 @@ internal class OnlineSearchViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 selectedGroup = null,
+                sourceSelection = SourceSelectionState(),
                 addError = null,
             )
         }
     }
 
-    fun selectHit(index: Int) {
+    fun selectHit(hit: OnlineSearchHit) {
         if (_uiState.value.isAdding) return
         _uiState.update {
             it.copy(
-                selectedHitIndex = index,
+                sourceSelection = it.sourceSelection.onUserSelect(hit),
                 addError = null,
             )
         }
@@ -132,12 +241,14 @@ internal class OnlineSearchViewModel @Inject constructor(
             onOpenReader(existingId)
             return
         }
-        val hit = group.hits.getOrNull(snapshot.selectedHitIndex) ?: return
+        if (snapshot.selectedHitMissing) return
+        val hit = snapshot.activeHit ?: return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isAdding = true, addError = null) }
             try {
                 val bookId = onlineBookRepository.addToShelf(hit)
+                val toastEventId = if (openReaderAfterAdd) null else nextEventId++
                 _uiState.update { current ->
                     val updatedGroups = current.searchState.groups.map { item ->
                         if (item.bookKey == group.bookKey) item.copy(shelfBookId = bookId) else item
@@ -152,11 +263,7 @@ internal class OnlineSearchViewModel @Inject constructor(
                         selectedGroup = updatedSelected,
                         isAdding = false,
                         addError = null,
-                        addedToShelfEventCount = if (openReaderAfterAdd) {
-                            current.addedToShelfEventCount
-                        } else {
-                            current.addedToShelfEventCount + 1
-                        },
+                        pendingAddedToastEventId = toastEventId ?: current.pendingAddedToastEventId,
                     )
                 }
                 if (openReaderAfterAdd) {

@@ -14,11 +14,13 @@ import java.util.regex.PatternSyntaxException
 
 object TxtParser {
     private const val NUMERAL = "[零〇一二两三四五六七八九十百千万0-9]+"
+    private const val HEADING_PREFIX = "(?:#{1,6}\\s*|[☆★◆◇■□●○※•·]+\\s*)?"
+    private val markdownHeadingPrefix = Regex("^#{1,6}\\s*")
     private val chapterPattern = Regex(
-        "第${NUMERAL}[章回节集部篇]|Chapter\\s+\\d+|番外|楔子|序章|序言|尾声|后记",
+        "${HEADING_PREFIX}(?:第${NUMERAL}[章回节集部篇]|Chapter\\s+\\d+|番外|楔子|序章|序言|尾声|后记)",
         RegexOption.IGNORE_CASE,
     )
-    private val volumePattern = Regex("第${NUMERAL}卷|卷${NUMERAL}|(?:正文卷|序卷|番外卷|终卷)$")
+    private val volumePattern = Regex("${HEADING_PREFIX}(?:第${NUMERAL}卷|卷${NUMERAL}|(?:正文卷|序卷|番外卷|终卷)$)")
     private val titleInBrackets = Regex("《([^》]+)》")
     private val authorInName = Regex("作者\\s*[:：]\\s*([^《]+)")
 
@@ -126,7 +128,7 @@ object TxtParser {
 
         private companion object {
             const val MAX_LENGTH = 40
-            const val SENTENCE_ENDINGS = "。！？…”」』"
+            const val SENTENCE_ENDINGS = "。…”」』"
         }
     }
 
@@ -175,13 +177,15 @@ object TxtParser {
         private fun finishLine(newlineLength: Int) {
             val title = line.title()
             when {
-                title != null && volumeMatcher.reset(title).lookingAt() -> volume = title.toString()
+                title != null && volumeMatcher.reset(title).lookingAt() ->
+                    volume = title.toString().replace(markdownHeadingPrefix, "")
                 title != null && chapterMatcher.reset(title).lookingAt() -> {
                     if (entries.isEmpty()) {
                         virtualEntries.clear()
                         if (hasPreface) entries.add(Entry(start, "序"))
                     }
-                    entries.add(Entry(Position(lineStartByte, lineStartChar), title.toString(), volume))
+                    val cleanTitle = title.toString().replace(markdownHeadingPrefix, "")
+                    entries.add(Entry(Position(lineStartByte, lineStartChar), cleanTitle, volume))
                 }
                 entries.isEmpty() && line.hasText -> hasPreface = true
             }

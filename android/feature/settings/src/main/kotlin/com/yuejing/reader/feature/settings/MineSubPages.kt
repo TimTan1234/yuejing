@@ -3,7 +3,18 @@ package com.yuejing.reader.feature.settings
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
+import com.yuejing.reader.core.designsystem.component.YueJingToggleableRow
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.painterResource
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -285,10 +296,9 @@ internal fun NotesSummaryPage(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.mine_notes_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                YueJingEmptyState(
+                    title = stringResource(R.string.mine_notes_empty),
+                    subtitle = stringResource(R.string.mine_notes_empty_guide),
                 )
             }
         } else {
@@ -477,10 +487,9 @@ internal fun BookNotesDetailPage(
 
         if (rows.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.mine_notes_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                YueJingEmptyState(
+                    title = stringResource(R.string.mine_notes_book_empty),
+                    subtitle = stringResource(R.string.mine_notes_book_empty_guide),
                 )
             }
             return@SubPageScaffold
@@ -867,7 +876,7 @@ internal fun BackupRestorePage(
     }
 
     state.pendingRestore?.let { pending ->
-        var restoreSettings by remember(pending.sourceUri) { mutableStateOf(true) }
+        var restoreSettings by rememberSaveable(pending.sourceUri.toString()) { mutableStateOf(true) }
         val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
         val yesText = stringResource(R.string.mine_restore_yes)
         val noText = stringResource(R.string.mine_restore_no)
@@ -883,28 +892,17 @@ internal fun BackupRestorePage(
             onDismissRequest = onDismissRestoreDialog,
             title = { Text(stringResource(R.string.mine_restore_confirm_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = infoText,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { restoreSettings = !restoreSettings },
-                    ) {
-                        Checkbox(
-                            checked = restoreSettings,
-                            onCheckedChange = { restoreSettings = it },
-                        )
-                        Text(
-                            text = stringResource(R.string.mine_restore_include_settings),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    YueJingToggleableRow(
+                        checked = restoreSettings,
+                        onCheckedChange = { restoreSettings = it },
+                        label = stringResource(R.string.mine_restore_include_settings),
+                    )
                 }
             },
             confirmButton = {
@@ -932,11 +930,26 @@ internal fun AboutPage(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val versionName = remember(context) {
+    val versionInfo = remember(context) {
         runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.0"
-        }.getOrDefault("0.1.0")
+            val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+            val name = pkg.versionName?.takeIf { it.isNotBlank() }
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkg.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkg.versionCode.toLong()
+            }
+            if (name != null) name to code else null
+        }.getOrNull()
     }
+    val versionLabel = if (versionInfo != null) {
+        stringResource(R.string.mine_about_version_with_code, versionInfo.first, versionInfo.second)
+    } else {
+        stringResource(R.string.mine_about_version_unknown)
+    }
+    val copiedToast = stringResource(R.string.mine_about_version_copied)
+    val appName = stringResource(R.string.mine_about_app_name)
 
     SubPageScaffold(
         title = stringResource(R.string.mine_about_title),
@@ -957,21 +970,41 @@ internal fun AboutPage(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 24.dp),
+                        .padding(vertical = 24.dp, horizontal = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Image(
+                        painter = painterResource(R.drawable.profile_jingling),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape),
+                    )
                     Text(
-                        text = stringResource(R.string.mine_about_app_name),
+                        text = appName,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = stringResource(R.string.mine_about_version, versionName),
+                        text = versionLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("app_version", "$appName $versionLabel"))
+                            Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mine_about_copy_version),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 

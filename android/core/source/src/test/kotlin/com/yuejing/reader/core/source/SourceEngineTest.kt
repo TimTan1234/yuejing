@@ -145,6 +145,39 @@ class SourceEngineTest {
         assertTrue(failure.message.orEmpty().contains("搜索") && failure.message.orEmpty().contains("bookList：@css:["))
     }
 
+    @Test
+    fun supportsDataTocUrlTrailingJsRegexAndChapterTitleInTocUrl() = MockWebServer().use { server ->
+        server.start()
+        val baseUrl = server.url("/").toString().removeSuffix("/")
+        server.enqueue(json("""{"name":"明月","intro":"简介手机地址："}"""))
+        server.enqueue(json("""{"chapterlist":[{"id":"1","title":"🔒第一章"},{"id":"2","title":"第二章"}]}"""))
+
+        val source = BookSource(
+            bookSourceUrl = baseUrl,
+            bookSourceName = "晋江兼容测试",
+            ruleBookInfo = BookInfoRule(
+                name = "$.name",
+                intro = "@js:\nresult = String(java.getString('$.intro'));\n##手机地址：",
+                tocUrl = "@js:\nresult = 'data:token;base64,' + java.base64Encode('novelId=123');",
+            ),
+            ruleToc = TocRule(
+                chapterList = "<js>\nvar decoded = java.base64Decode(baseUrl.split(',')[1]);\nresult = java.ajax('$baseUrl/toc?' + decoded);\n</js>\n$.chapterlist[*]",
+                chapterName = "$.title",
+                chapterUrl = "$.id\n<js>\nresult = String(chapter.title).indexOf('🔒') >= 0 ? '$baseUrl/vip/' + result : '$baseUrl/free/' + result;\n</js>",
+            ),
+        )
+        val engine = SourceEngine(OkHttpClient())
+        val detail = engine.bookDetail(source, "$baseUrl/detail")
+        assertEquals("简介", detail.intro)
+        assertTrue(detail.tocUrl.startsWith("data:token;base64,"))
+
+        val toc = engine.toc(source, detail)
+        assertEquals(2, toc.size)
+        assertEquals("🔒第一章", toc[0].title)
+        assertEquals("$baseUrl/vip/1", toc[0].url)
+        assertEquals("$baseUrl/free/2", toc[1].url)
+    }
+
     private fun requestPath(server: MockWebServer): String? =
         assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)).path
 

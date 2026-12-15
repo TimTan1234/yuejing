@@ -421,7 +421,38 @@ def build_parser() -> argparse.ArgumentParser:
     rb_p.add_argument("--reason", default="manual rollback", help="Reason recorded on quarantined snapshots")
     rb_p.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+    cl_p = sub.add_parser("cover-lookup", help="Run lightweight Qidian cover lookup HTTP service")
+    cl_p.add_argument("--host", default=os.environ.get("COVER_LOOKUP_HOST", "0.0.0.0"))
+    cl_p.add_argument("--port", type=int, default=int(os.environ.get("COVER_LOOKUP_PORT", "18082")))
+    cl_p.add_argument("--db", type=Path, default=None, help="Read-only Qidian SQLite DB path for fast local hits")
+    cl_p.add_argument("--timeout", type=float, default=8.0, help="Upstream HTTP timeout in seconds")
+
     return parser
+
+
+def _cmd_cover_lookup(args: argparse.Namespace) -> int:
+    from .cover_lookup import QidianCoverLookupService, create_cover_lookup_server
+
+    db_path = args.db
+    if db_path is None:
+        env_db = os.environ.get("QIDIAN_DB_PATH")
+        if env_db:
+            db_path = Path(env_db)
+    service = QidianCoverLookupService(db_path=db_path, timeout=args.timeout)
+    server = create_cover_lookup_server(args.host, args.port, service)
+    logging.getLogger("qidian.cover_lookup").info(
+        "cover_lookup_listening host=%s port=%d db=%s",
+        args.host,
+        args.port,
+        db_path,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -437,5 +468,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_status(args)
     if args.command == "rollback":
         return _cmd_rollback(args)
+    if args.command == "cover-lookup":
+        return _cmd_cover_lookup(args)
     parser.print_help()
     return EXIT_USAGE_ERROR

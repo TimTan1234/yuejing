@@ -203,7 +203,12 @@ internal class SourceNetwork(baseClient: OkHttpClient, private val log: (String)
     private val cookies = SourceCookies()
     private val client = baseClient.newBuilder().cookieJar(cookies).build()
 
-    fun fetch(request: SourceRequest, deadlineNanos: Long = Long.MAX_VALUE, lenient: Boolean = false): PageValue {
+    fun fetch(
+        request: SourceRequest,
+        deadlineNanos: Long = Long.MAX_VALUE,
+        lenient: Boolean = false,
+        origin: SourceHttpRequestOrigin = SourceHttpRequestOrigin.UNKNOWN,
+    ): PageValue {
         if (Thread.currentThread().isInterrupted) throw SourceException("请求已中断")
         val call = client.newCall(request.request)
         if (deadlineNanos != Long.MAX_VALUE) {
@@ -224,7 +229,14 @@ internal class SourceNetwork(baseClient: OkHttpClient, private val log: (String)
                 try {
                     result.complete(response.use {
                         log("响应 ${it.code} ${it.request.url}")
-                        if (!lenient && !it.isSuccessful) throw SourceException("HTTP 请求失败（状态码 ${it.code}）")
+                        if (!lenient && !it.isSuccessful) {
+                            throw SourceHttpException(
+                                code = it.code,
+                                message = "HTTP 请求失败（状态码 ${it.code}）",
+                                origin = origin,
+                                redirected = it.priorResponse != null,
+                            )
+                        }
                         val body = it.body ?: throw SourceException("服务器未返回响应正文")
                         val bytes = body.bytes()
                         val encoding = request.charset ?: body.contentType()?.charset() ?: metaCharset(bytes) ?: Charsets.UTF_8

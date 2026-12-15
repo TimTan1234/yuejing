@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,20 +32,32 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import com.yuejing.reader.core.designsystem.component.YueJingBottomSheetScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
+import com.yuejing.reader.core.designsystem.component.YueJingErrorState
+import com.yuejing.reader.core.designsystem.component.YueJingLazyListFastScroller
+import com.yuejing.reader.core.designsystem.component.YueJingLoadingState
+import com.yuejing.reader.core.model.Chapter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,12 +74,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yuejing.reader.core.data.supportsComments
 import com.yuejing.reader.core.designsystem.theme.ReportStatusBarAppearance
 import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.BookReadingProgressState
-import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
@@ -77,6 +90,7 @@ import kotlin.math.roundToInt
 fun BookDetailScreen(
     onBack: () -> Unit,
     onReadBook: (String) -> Unit,
+    onReadChapter: (bookId: String, chapterIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val vm: BookDetailViewModel = hiltViewModel()
@@ -119,14 +133,11 @@ fun BookDetailScreen(
             val text = when (msg) {
                 BookDetailViewModel.ADDED_SIGNAL -> context.getString(R.string.online_detail_added_toast)
                 BookDetailViewModel.SOURCE_INVALID_SIGNAL -> context.getString(R.string.book_detail_source_invalid)
+                BookDetailViewModel.SOURCE_CHANGED_SIGNAL -> context.getString(R.string.book_detail_change_source_done)
                 else -> msg.ifBlank { context.getString(R.string.online_detail_add_failed) }
             }
             Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { vm.cancelSearch() }
     }
 
     Column(
@@ -186,7 +197,7 @@ fun BookDetailScreen(
                 val rawIntro = shelfDetail?.intro ?: rankedDetail?.book?.intro?.takeIf { it.isNotBlank() }
                 val cleanedIntro = remember(rawIntro, title) { cleanIntro(rawIntro, title) }
                 val showSourceRow = (shelfDetail != null && shelfDetail.book.sourceType == SourceType.BOOK_SOURCE) ||
-                    (shelfDetail == null && rankedDetail != null && rankedDetail.book.platform == DiscoveryPlatform.QIDIAN)
+                    (shelfDetail == null && rankedDetail != null) || uiState.originalSiteInSourceRow
 
                 Box(
                     modifier = Modifier
@@ -226,6 +237,7 @@ fun BookDetailScreen(
                                 DetailBookSourceRow(
                                     uiState = uiState,
                                     onOpenSourceSheet = vm::openSourceSheet,
+                                    onOpenChangeSource = vm::openChangeSource,
                                     onRetrySearch = vm::retrySourceSearch,
                                 )
                             }
@@ -255,6 +267,21 @@ fun BookDetailScreen(
                             }
                         }
 
+                        if (rankedDetail != null && rankedDetail.book.supportsComments()) {
+                            item(key = "reader_comments") {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    thickness = 0.5.dp,
+                                    color = tokens.divider,
+                                )
+                                BookDetailComments(
+                                    book = rankedDetail.book,
+                                    state = uiState.comments,
+                                    onExpand = vm::setCommentsExpanded,
+                                )
+                            }
+                        }
+
                         if (shelfDetail != null && shelfDetail.chapterCount > 0) {
                             item(key = "toc") {
                                 HorizontalDivider(
@@ -266,7 +293,7 @@ fun BookDetailScreen(
                                     chapterCount = shelfDetail.chapterCount,
                                     lastChapterTitle = shelfDetail.lastChapterTitle,
                                     newChapterCount = shelfDetail.newChapterCount,
-                                    onClick = { onReadBook(shelfDetail.book.id) },
+                                    onClick = vm::openTocSheet,
                                 )
                             }
                         }
@@ -307,6 +334,179 @@ fun BookDetailScreen(
             onConfirmAdd = { vm.addSelectedToShelf(openReaderAfter = false, onOpenReader = onReadBook) },
             onStartReading = { vm.addSelectedToShelf(openReaderAfter = true, onOpenReader = onReadBook) },
         )
+    }
+
+    val changeSourceState = uiState.changeSourceSearchState
+    if (uiState.changeSourceSheetOpen && changeSourceState != null) {
+        DetailChangeSourceSheet(
+            searchState = changeSourceState,
+            currentSourceId = uiState.currentSourceId,
+            isChanging = uiState.isChangingSource,
+            errorMessage = uiState.changeSourceError,
+            onSelectHit = vm::selectChangeSource,
+            onDismiss = vm::dismissChangeSource,
+        )
+    }
+
+    val shelfDetailForToc = uiState.shelfDetail
+    if (uiState.tocSheetOpen && shelfDetailForToc != null) {
+        DetailTocBottomSheet(
+            bookTitle = shelfDetailForToc.book.title,
+            chapters = uiState.tocChapters,
+            currentChapterIndex = shelfDetailForToc.progressChapterIndex,
+            isLoading = uiState.tocLoading,
+            errorMessage = uiState.tocError,
+            onRetry = vm::openTocSheet,
+            onDismiss = vm::dismissTocSheet,
+            onSelectChapter = { chapterIndex ->
+                vm.dismissTocSheet()
+                onReadChapter(shelfDetailForToc.book.id, chapterIndex)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailTocBottomSheet(
+    bookTitle: String,
+    chapters: List<Chapter>,
+    currentChapterIndex: Int?,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    onSelectChapter: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val tokens = YueJingThemeTokens.extendedColors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var reversed by rememberSaveable(bookTitle) { mutableStateOf(false) }
+    val displayChapters = remember(chapters, reversed) {
+        if (reversed) chapters.asReversed() else chapters
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(chapters.size, currentChapterIndex) {
+        val targetChapter = currentChapterIndex ?: return@LaunchedEffect
+        val targetPos = displayChapters.indexOfFirst { it.index == targetChapter }
+        if (targetPos >= 0) {
+            listState.scrollToItem((targetPos - 2).coerceAtLeast(0))
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = tokens.cardSurface,
+    ) {
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.book_detail_toc_title),
+            subtitle = if (chapters.isNotEmpty()) {
+                stringResource(R.string.book_detail_toc_summary, chapters.size)
+            } else {
+                null
+            },
+            onDismiss = onDismiss,
+            containerColor = tokens.cardSurface,
+            headerActions = {
+                if (chapters.isNotEmpty()) {
+                    if (currentChapterIndex != null) {
+                        TextButton(
+                            onClick = {
+                                val targetPos = displayChapters.indexOfFirst { it.index == currentChapterIndex }
+                                if (targetPos >= 0) {
+                                    scope.launch {
+                                        listState.animateScrollToItem((targetPos - 2).coerceAtLeast(0))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = YueJingSpacing.MinTouchTarget),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.book_detail_toc_locate_current),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { reversed = !reversed },
+                        modifier = Modifier.heightIn(min = YueJingSpacing.MinTouchTarget),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (reversed) R.string.book_detail_toc_ascending else R.string.book_detail_toc_descending,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+            },
+        ) {
+            when {
+                isLoading -> {
+                    YueJingLoadingState()
+                }
+                errorMessage != null && displayChapters.isEmpty() -> {
+                    YueJingErrorState(
+                        message = errorMessage,
+                        onRetry = onRetry,
+                        retryLabel = stringResource(R.string.library_browse_retry),
+                    )
+                }
+                displayChapters.isEmpty() -> {
+                    YueJingEmptyState(title = stringResource(R.string.book_detail_toc_empty))
+                }
+                else -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            items(displayChapters, key = { it.index }) { chapter ->
+                                val isCurrent = currentChapterIndex != null && chapter.index == currentChapterIndex
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = YueJingSpacing.MinTouchTarget)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSelectChapter(chapter.index) }
+                                        .padding(horizontal = 4.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    if (!chapter.volumeTitle.isNullOrBlank()) {
+                                        Text(
+                                            text = chapter.volumeTitle.orEmpty(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = chapter.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isCurrent) colors.primary else colors.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                            }
+                        }
+                        YueJingLazyListFastScroller(
+                            listState = listState,
+                            itemCount = displayChapters.size,
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            labelForIndex = { idx -> displayChapters.getOrNull(idx)?.title },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

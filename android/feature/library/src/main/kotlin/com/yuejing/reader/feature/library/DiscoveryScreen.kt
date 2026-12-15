@@ -1,6 +1,5 @@
 package com.yuejing.reader.feature.library
 
-import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
@@ -33,8 +32,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.IconButton
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -280,16 +286,19 @@ internal fun DiscoveryScreen(
         previousChannel = channel
     }
     LaunchedEffect(query, category, expanded) { resultsList.scrollToItem(0) }
-    BackHandler(enabled = filtering || focused != null) {
+    val isResultMode = filtering || focused != null
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val exitResultMode: () -> Unit = {
+        keyboardController?.hide()
         query = ""
         category = ""
         expanded = ""
     }
+    BackHandler(enabled = isResultMode) { exitResultMode() }
 
     val colors = MaterialTheme.colorScheme
     val tokens = YueJingThemeTokens.extendedColors
     val metaSeparator = stringResource(R.string.discovery_meta_separator)
-    val keyboardController = LocalSoftwareKeyboardController.current
 
     Column(Modifier.fillMaxSize().background(tokens.pageBackground)) {
         // 顶栏：胶囊搜索框（占位文字轮播书名）+ 图标文字书库入口
@@ -364,77 +373,163 @@ internal fun DiscoveryScreen(
             }
         }
 
-        // 平台切换（仅在配置了晋江地址时显示）
-        if (availablePlatforms.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        if (isResultMode) {
+            // 榜单/分类/筛选结果固定顶栏（不随列表滚走）
+            Surface(
+                color = tokens.pageBackground,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                availablePlatforms.forEach { platform ->
-                    val selected = platform == selectedPlatform
-                    val labelRes = if (platform == DiscoveryPlatform.JJWXC) {
-                        R.string.discovery_platform_jjwxc
-                    } else {
-                        R.string.discovery_platform_qidian
-                    }
-                    Surface(
-                        color = if (selected) colors.primary else tokens.cardSurface,
-                        shape = CircleShape,
+                Column {
+                    Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                keyboardController?.hide()
-                                vm.selectPlatform(platform)
-                            },
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(labelRes),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
+                        IconButton(onClick = exitResultMode) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.discovery_back_to_featured),
+                                tint = colors.onSurface,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = if (category.isEmpty()) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .heightIn(min = YueJingSpacing.MinTouchTarget)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { pickCategory = true }
+                                        .padding(horizontal = 4.dp)
+                                },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = category.ifEmpty {
+                                        focused?.name ?: stringResource(R.string.discovery_search_results)
+                                    },
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (category.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = stringResource(R.string.discovery_action_category),
+                                        tint = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            focused?.let {
+                                Text(
+                                    text = formatFocusedBoardDateLabel(it),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                }
+            }
+        } else {
+            // 平台切换（仅在配置了晋江地址时显示）
+            if (availablePlatforms.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    availablePlatforms.forEach { platform ->
+                        val selected = platform == selectedPlatform
+                        val labelRes = if (platform == DiscoveryPlatform.JJWXC) {
+                            R.string.discovery_platform_jjwxc
+                        } else {
+                            R.string.discovery_platform_qidian
+                        }
+                        Surface(
+                            color = if (selected) colors.primary else tokens.cardSurface,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.Tab,
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        vm.selectPlatform(platform)
+                                    },
+                                )
+                                .heightIn(min = 36.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // 频道 Tab
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-        ) {
-            platformChannels.forEach { tab ->
-                val active = !filtering && focused == null && channel == tab
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clickable {
-                            keyboardController?.hide()
-                            channel = tab
-                            category = ""
-                            query = ""
-                            expanded = ""
-                        }
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = stringResource(tab.labelRes),
-                        fontSize = if (active) 19.sp else 16.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                        color = if (active) colors.onSurface else colors.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Box(
+            // 频道 Tab
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+                    .padding(horizontal = 8.dp),
+            ) {
+                platformChannels.forEach { tab ->
+                    val active = channel == tab
+                    Column(
                         Modifier
-                            .size(width = 18.dp, height = 3.dp)
-                            .background(if (active) colors.primary else Color.Transparent, CircleShape),
-                    )
+                            .weight(1f)
+                            .heightIn(min = YueJingSpacing.MinTouchTarget)
+                            .selectable(
+                                selected = active,
+                                role = Role.Tab,
+                                onClick = {
+                                    keyboardController?.hide()
+                                    channel = tab
+                                    category = ""
+                                    query = ""
+                                    expanded = ""
+                                },
+                            )
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = stringResource(tab.labelRes),
+                            fontSize = if (active) 19.sp else 16.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            Modifier
+                                .size(width = 18.dp, height = 3.dp)
+                                .background(if (active) colors.primary else Color.Transparent, CircleShape),
+                        )
+                    }
                 }
             }
         }
@@ -476,41 +571,7 @@ internal fun DiscoveryScreen(
                         }
                     }
                 }
-            } else if (filtering || focused != null) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = category.ifEmpty {
-                                    focused?.name ?: stringResource(R.string.discovery_search_results)
-                                },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onSurface,
-                            )
-                            focused?.let {
-                                Text(
-                                    text = formatFocusedBoardDateLabel(it),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        TextButton(onClick = {
-                            keyboardController?.hide()
-                            category = ""
-                            query = ""
-                            expanded = ""
-                        }) {
-                            Text(stringResource(R.string.discovery_back_to_featured))
-                        }
-                    }
-                }
+            } else if (isResultMode) {
                 if (rows.isEmpty()) {
                     item {
                         Text(
@@ -688,34 +749,15 @@ internal fun DiscoveryScreen(
         val categories = remember(all) {
             all.map { it.category }.filter { it.isNotBlank() }.distinct().sorted()
         }
-        YueJingDialog(
-            onDismissRequest = { pickCategory = false },
-            title = {
-                Text(
-                    stringResource(R.string.discovery_action_category),
-                    color = colors.onSurface,
-                )
-            },
-            text = {
-                LazyColumn {
-                    items(categories) { name ->
-                        TextButton(
-                            onClick = {
-                                query = ""
-                                category = name
-                                expanded = ""
-                                pickCategory = false
-                            },
-                        ) {
-                            Text(name)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { pickCategory = false }) {
-                    Text(stringResource(R.string.discovery_close))
-                }
+        DiscoveryCategorySheet(
+            categories = categories,
+            selected = category,
+            onDismiss = { pickCategory = false },
+            onSelect = { name ->
+                query = ""
+                category = name
+                expanded = ""
+                pickCategory = false
             },
         )
     }
@@ -789,8 +831,8 @@ private fun DiscoveryBannerPager(
                             Brush.horizontalGradient(
                                 colorStops = arrayOf(
                                     0.0f to tokens.discoveryHeroScrimStart,
-                                    0.42f to tokens.discoveryHeroScrimMid,
-                                    0.68f to tokens.discoveryHeroScrimEnd,
+                                    0.50f to tokens.discoveryHeroScrimMid,
+                                    0.76f to tokens.discoveryHeroScrimEnd,
                                 ),
                             ),
                         ),
@@ -798,23 +840,10 @@ private fun DiscoveryBannerPager(
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .fillMaxWidth(0.60f)
+                        .fillMaxWidth(0.62f)
                         .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        text = stringResource(
-                            R.string.discovery_hero_rank,
-                            entry.board.name,
-                            entry.book.rank,
-                        ),
-                        color = tokens.goldAccent,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                     Text(
                         text = entry.book.title,
                         fontFamily = FontFamily.Serif,
@@ -823,6 +852,19 @@ private fun DiscoveryBannerPager(
                         lineHeight = 22.sp,
                         color = tokens.discoveryHeroOnBackground,
                         maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.discovery_hero_rank,
+                            entry.board.name,
+                            entry.book.rank,
+                        ),
+                        color = tokens.goldAccent.copy(alpha = 0.92f),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

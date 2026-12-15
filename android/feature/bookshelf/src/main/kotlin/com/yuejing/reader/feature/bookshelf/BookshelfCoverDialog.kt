@@ -1,10 +1,12 @@
 package com.yuejing.reader.feature.bookshelf
 
-import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -14,13 +16,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yuejing.reader.core.data.ShelfCoverResult
+import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import com.yuejing.reader.core.model.Book
 import kotlinx.coroutines.CancellationException
 
@@ -30,9 +35,10 @@ internal fun BookshelfCoverDialog(
     onScrape: suspend (String, String) -> ShelfCoverResult,
     onDismiss: () -> Unit,
 ) {
-    var link by remember(book.id) { mutableStateOf("") }
-    var request by remember(book.id) { mutableStateOf<String?>("") }
-    var result by remember(book.id) { mutableStateOf<ShelfCoverResult?>(null) }
+    var link by rememberSaveable(book.id) { mutableStateOf("") }
+    var request by rememberSaveable(book.id) { mutableStateOf<String?>("") }
+    var result by rememberSaveable(book.id) { mutableStateOf<ShelfCoverResult?>(null) }
+
     LaunchedEffect(book.id, request) {
         val requestedLink = request ?: return@LaunchedEffect
         result = try {
@@ -47,15 +53,32 @@ internal fun BookshelfCoverDialog(
     val busy = request != null
     val saved = result == ShelfCoverResult.SAVED || result == ShelfCoverResult.SKIPPED_EXISTING
     val unavailable = result == ShelfCoverResult.BOOK_UNAVAILABLE
+    val hasCustomLink = link.trim().isNotEmpty()
+
+    fun submitRetry() {
+        if (busy) return
+        result = null
+        request = link.trim()
+    }
 
     YueJingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.bookshelf_cover_action)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(book.title, style = MaterialTheme.typography.titleSmall)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
-                    stringResource(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(
                         when (result) {
                             ShelfCoverResult.SAVED, ShelfCoverResult.SKIPPED_EXISTING -> R.string.bookshelf_cover_saved
                             ShelfCoverResult.NOT_FOUND -> R.string.bookshelf_cover_not_found
@@ -65,6 +88,7 @@ internal fun BookshelfCoverDialog(
                             null -> R.string.bookshelf_cover_searching
                         },
                     ),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 if (busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -74,7 +98,12 @@ internal fun BookshelfCoverDialog(
                         onValueChange = { link = it },
                         label = { Text(stringResource(R.string.bookshelf_cover_link)) },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        isError = result == ShelfCoverResult.INVALID_LINK,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitRetry() }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -84,12 +113,17 @@ internal fun BookshelfCoverDialog(
             if (saved || unavailable) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.bookshelf_action_done)) }
             } else if (!busy) {
-                TextButton(
-                    onClick = {
-                        result = null
-                        request = link.trim()
-                    },
-                ) { Text(stringResource(R.string.bookshelf_cover_retry)) }
+                TextButton(onClick = { submitRetry() }) {
+                    Text(
+                        stringResource(
+                            if (hasCustomLink) {
+                                R.string.bookshelf_cover_retry_link
+                            } else {
+                                R.string.bookshelf_cover_retry
+                            },
+                        ),
+                    )
+                }
             }
         },
         dismissButton = {

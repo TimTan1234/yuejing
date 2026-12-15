@@ -8,9 +8,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.yuejing.reader.core.model.CustomThemeConfig
 
 object YueJingSpacing {
     val ScreenHorizontal = 16.dp
@@ -64,9 +66,19 @@ data class YueJingExtendedColors(
     val mineHeaderBackdrop: Color,
     val mineHeaderText: Color,
     val mineHeaderSubtext: Color,
+    val success: Color,
+    val successContainer: Color,
+    val onSuccessContainer: Color,
+    val warning: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val topBarBackground: Color,
+    val onTopBarBackground: Color,
+    val bottomBarBackground: Color,
+    val onBottomBarBackground: Color,
 )
 
-private val LightExtendedColors = YueJingExtendedColors(
+internal val LightExtendedColors = YueJingExtendedColors(
     divider = YueJingColors.LightDivider,
     shelfHeaderBackground = YueJingColors.LightShelfHeaderBackground,
     shelfHeaderCard = YueJingColors.LightShelfHeaderCard,
@@ -108,9 +120,19 @@ private val LightExtendedColors = YueJingExtendedColors(
     mineHeaderBackdrop = YueJingColors.MineHeaderBackdrop,
     mineHeaderText = YueJingColors.MineHeaderText,
     mineHeaderSubtext = YueJingColors.MineHeaderSubtext,
+    success = YueJingColors.LightSuccess,
+    successContainer = YueJingColors.LightSuccessContainer,
+    onSuccessContainer = YueJingColors.LightOnSuccessContainer,
+    warning = YueJingColors.LightWarning,
+    warningContainer = YueJingColors.LightWarningContainer,
+    onWarningContainer = YueJingColors.LightOnWarningContainer,
+    topBarBackground = YueJingColors.LightPageBackground,
+    onTopBarBackground = YueJingColors.LightOnSurface,
+    bottomBarBackground = YueJingColors.LightCardSurface,
+    onBottomBarBackground = YueJingColors.LightOnSurfaceVariant,
 )
 
-private val DarkExtendedColors = YueJingExtendedColors(
+internal val DarkExtendedColors = YueJingExtendedColors(
     divider = YueJingColors.DarkDivider,
     shelfHeaderBackground = YueJingColors.DarkShelfHeaderBackground,
     shelfHeaderCard = YueJingColors.DarkShelfHeaderCard,
@@ -152,11 +174,21 @@ private val DarkExtendedColors = YueJingExtendedColors(
     mineHeaderBackdrop = YueJingColors.MineHeaderBackdrop,
     mineHeaderText = YueJingColors.MineHeaderText,
     mineHeaderSubtext = YueJingColors.MineHeaderSubtext,
+    success = YueJingColors.DarkSuccess,
+    successContainer = YueJingColors.DarkSuccessContainer,
+    onSuccessContainer = YueJingColors.DarkOnSuccessContainer,
+    warning = YueJingColors.DarkWarning,
+    warningContainer = YueJingColors.DarkWarningContainer,
+    onWarningContainer = YueJingColors.DarkOnWarningContainer,
+    topBarBackground = YueJingColors.DarkPageBackground,
+    onTopBarBackground = YueJingColors.DarkOnSurface,
+    bottomBarBackground = YueJingColors.DarkCardSurface,
+    onBottomBarBackground = YueJingColors.DarkOnSurfaceVariant,
 )
 
 val LocalYueJingExtendedColors = staticCompositionLocalOf { LightExtendedColors }
 
-private val YueJingLightColorScheme = lightColorScheme(
+internal val YueJingLightColorScheme = lightColorScheme(
     primary = YueJingColors.LightPrimary,
     error = Color(0xFFB32632),
     onError = Color.White,
@@ -168,7 +200,7 @@ private val YueJingLightColorScheme = lightColorScheme(
     secondary = YueJingColors.LightOnSurfaceVariant,
     onSecondary = YueJingColors.LightOnPrimary,
     secondaryContainer = YueJingColors.LightSecondaryContainer,
-    onSecondaryContainer = YueJingColors.LightPrimary,
+    onSecondaryContainer = YueJingColors.LightOnPrimaryContainer,
     background = YueJingColors.LightBackground,
     onBackground = YueJingColors.LightOnSurface,
     surface = YueJingColors.LightSurface,
@@ -178,11 +210,11 @@ private val YueJingLightColorScheme = lightColorScheme(
     surfaceContainer = YueJingColors.LightSurface,
     surfaceContainerLow = YueJingColors.LightSurface,
     surfaceContainerHigh = YueJingColors.LightSurface,
-    outline = YueJingColors.LightDivider,
+    outline = YueJingColors.LightOutline,
     outlineVariant = YueJingColors.LightDivider,
 )
 
-private val YueJingDarkColorScheme = darkColorScheme(
+internal val YueJingDarkColorScheme = darkColorScheme(
     primary = YueJingColors.DarkPrimary,
     error = Color(0xFFFFB3B6),
     onError = Color(0xFF680016),
@@ -194,7 +226,7 @@ private val YueJingDarkColorScheme = darkColorScheme(
     secondary = YueJingColors.DarkOnSurfaceVariant,
     onSecondary = YueJingColors.DarkBackground,
     secondaryContainer = YueJingColors.DarkSecondaryContainer,
-    onSecondaryContainer = YueJingColors.DarkPrimary,
+    onSecondaryContainer = YueJingColors.DarkOnPrimaryContainer,
     background = YueJingColors.DarkBackground,
     onBackground = YueJingColors.DarkOnSurface,
     surface = YueJingColors.DarkSurface,
@@ -204,7 +236,7 @@ private val YueJingDarkColorScheme = darkColorScheme(
     surfaceContainer = YueJingColors.DarkSurface,
     surfaceContainerLow = YueJingColors.DarkSurface,
     surfaceContainerHigh = YueJingColors.DarkSurfaceVariant,
-    outline = YueJingColors.DarkDivider,
+    outline = YueJingColors.DarkOutline,
     outlineVariant = YueJingColors.DarkDivider,
 )
 
@@ -220,10 +252,18 @@ enum class AppAppearance { SYSTEM, LIGHT, DARK }
 @Composable
 fun YueJingTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    customTheme: CustomThemeConfig? = null,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) YueJingDarkColorScheme else YueJingLightColorScheme
-    val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val (colorScheme, extendedColors) = remember(darkTheme, customTheme) {
+        if (customTheme != null) {
+            buildCustomYueJingTheme(customTheme)
+        } else if (darkTheme) {
+            YueJingDarkColorScheme to DarkExtendedColors
+        } else {
+            YueJingLightColorScheme to LightExtendedColors
+        }
+    }
 
     CompositionLocalProvider(LocalYueJingExtendedColors provides extendedColors) {
         MaterialTheme(

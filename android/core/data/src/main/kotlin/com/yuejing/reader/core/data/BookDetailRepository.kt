@@ -7,6 +7,7 @@ import com.yuejing.reader.core.database.ChapterDao
 import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.asModel
+import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import javax.inject.Inject
@@ -45,4 +46,7 @@ class BookDetailRepository @Inject constructor(
             newChapterCount = online?.newChapterCount ?: 0,
         )
     }
+
+    suspend fun loadChapters(bookId: String): List<Chapter> =
+        chapterDao.getByBookId(bookId).map { it.asModel() }
 }

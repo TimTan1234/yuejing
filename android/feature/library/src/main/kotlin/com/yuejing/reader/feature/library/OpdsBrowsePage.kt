@@ -1,6 +1,10 @@
 package com.yuejing.reader.feature.library
 
 import androidx.compose.foundation.layout.heightIn
+import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
+import com.yuejing.reader.core.designsystem.component.YueJingErrorState
+import com.yuejing.reader.core.designsystem.component.YueJingLoadingState
+import com.yuejing.reader.core.designsystem.component.YueJingSearchBar
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
 import androidx.compose.foundation.background
@@ -121,74 +125,29 @@ internal fun OpdsBrowsePage(
         )
 
         if (layer?.search != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth(),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                YueJingSearchBar(
+                    value = state.searchInput,
+                    onValueChange = onSearchInputChange,
+                    placeholder = stringResource(R.string.library_opds_search_placeholder),
+                    onSearch = submitSearch,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = state.searchInput.isNotBlank() && !state.isLoading,
+                    onClick = submitSearch,
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(19.dp))
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(modifier = Modifier.weight(1f)) {
-                            if (state.searchInput.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.library_opds_search_placeholder),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            BasicTextField(
-                                value = state.searchInput,
-                                onValueChange = onSearchInputChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        if (state.searchInput.isNotEmpty()) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { onSearchInputChange("") },
-                            )
-                        }
-                    }
-                    TextButton(
-                        enabled = state.searchInput.isNotBlank() && !state.isLoading,
-                        onClick = submitSearch,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.library_opds_search_action),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.library_opds_search_action),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }
@@ -199,53 +158,27 @@ internal fun OpdsBrowsePage(
         )
 
         Box(modifier = Modifier.weight(1f)) {
+            val hasEntries = layer != null && layer.entries.isNotEmpty()
             when {
-                state.isLoading -> {
+                state.isLoading && !hasEntries -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            CircularProgressIndicator()
-                            Text(
-                                text = stringResource(R.string.library_browse_loading),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        YueJingLoadingState(message = stringResource(R.string.library_browse_loading))
                     }
                 }
 
-                state.errorMessage != null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = state.errorMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            Button(onClick = onRetry) {
-                                Text(text = stringResource(R.string.library_browse_retry))
-                            }
-                        }
-                    }
-                }
-
-                layer == null || layer.entries.isEmpty() -> {
+                state.errorMessage != null && !hasEntries -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = stringResource(R.string.library_browse_empty_feed),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        YueJingErrorState(
+                            message = state.errorMessage,
+                            onRetry = onRetry,
+                            retryLabel = stringResource(R.string.library_browse_retry),
                         )
+                    }
+                }
+
+                !hasEntries -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        YueJingEmptyState(title = stringResource(R.string.library_browse_empty_feed))
                     }
                 }
 
@@ -305,6 +238,26 @@ internal fun OpdsBrowsePage(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                }
+                            }
+                        } else if (state.errorMessage != null) {
+                            item(key = "load_more_error") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = state.errorMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = onLoadMore) {
+                                        Text(stringResource(R.string.library_browse_retry))
+                                    }
                                 }
                             }
                         }

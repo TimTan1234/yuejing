@@ -115,7 +115,23 @@ data class BookDetail(val name: String, val author: String, val bookUrl: String,
     val coverUrl: String?, val intro: String?, val kind: String?, val lastChapter: String?, val wordCount: String?)
 data class TocChapter(val title: String, val url: String, val isVolume: Boolean)
 
-class SourceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+enum class SourceHttpRequestOrigin {
+    UNKNOWN,
+    SEARCH_PRIMARY,
+}
+
+open class SourceException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** A rule the engine needs is absent from the source JSON. Thrown only by the engine itself, never from scripts. */
+class SourceRuleMissingException(message: String) : SourceException(message)
+
+class SourceHttpException(
+    val code: Int,
+    message: String,
+    val origin: SourceHttpRequestOrigin = SourceHttpRequestOrigin.UNKNOWN,
+    val redirected: Boolean = false,
+    cause: Throwable? = null,
+) : SourceException(message, cause)
 
 internal val sourceJson = Json { ignoreUnknownKeys = true }
 

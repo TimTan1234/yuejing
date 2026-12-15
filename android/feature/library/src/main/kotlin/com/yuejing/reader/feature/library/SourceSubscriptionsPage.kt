@@ -1,8 +1,22 @@
 package com.yuejing.reader.feature.library
 
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingFormField
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
+import com.yuejing.reader.core.designsystem.component.YueJingToggleableRow
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,14 +69,25 @@ internal fun SourceSubscriptionsPage(
     subscriptions: List<SourceSubscription>,
     refreshingIds: Set<String>,
     isAdding: Boolean,
+    addError: String? = null,
+    addSuccessId: Long = 0L,
+    onClearAddError: () -> Unit = {},
     onBack: () -> Unit,
     onAddSubscription: (name: String, url: String) -> Unit,
     onRefreshSubscription: (id: String) -> Unit,
     onDeleteSubscription: (id: String, deleteSources: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddDialog by rememberSaveable { mutableStateOf(false) }
+    var handledAddSuccessId by rememberSaveable { mutableLongStateOf(addSuccessId) }
     var pendingDeleteSub by remember { mutableStateOf<SourceSubscription?>(null) }
+
+    LaunchedEffect(addSuccessId) {
+        if (addSuccessId != handledAddSuccessId) {
+            handledAddSuccessId = addSuccessId
+            showAddDialog = false
+        }
+    }
 
     YueJingSubPageScaffold(modifier) {
         YueJingTopBar(
@@ -129,11 +154,16 @@ internal fun SourceSubscriptionsPage(
 
     if (showAddDialog) {
         AddSubscriptionDialog(
-            onDismiss = { showAddDialog = false },
-            onConfirm = { name, url ->
-                showAddDialog = false
-                onAddSubscription(name, url)
+            isSubmitting = isAdding,
+            serverError = addError,
+            onClearServerError = onClearAddError,
+            onDismiss = {
+                if (!isAdding) {
+                    onClearAddError()
+                    showAddDialog = false
+                }
             },
+            onConfirm = onAddSubscription,
         )
     }
 
@@ -227,13 +257,33 @@ private fun SubscriptionRow(
                 }
             }
 
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = stringResource(R.string.library_sub_delete),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+            var menuExpanded by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.library_sub_delete),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.library_sub_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                    )
+                }
             }
         }
     }
@@ -241,60 +291,76 @@ private fun SubscriptionRow(
 
 @Composable
 private fun AddSubscriptionDialog(
+    isSubmitting: Boolean,
+    serverError: String?,
+    onClearServerError: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (name: String, url: String) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
     var showError by remember { mutableStateOf(false) }
+
+    fun submit() {
+        if (isSubmitting) return
+        val trimmedName = name.trim()
+        val trimmedUrl = url.trim()
+        if (trimmedName.isEmpty() || trimmedUrl.isEmpty()) {
+            showError = true
+        } else {
+            onConfirm(trimmedName, trimmedUrl)
+        }
+    }
 
     YueJingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.library_sub_add_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                YueJingFormField(
                     value = name,
                     onValueChange = {
                         name = it
                         showError = false
+                        if (serverError != null) onClearServerError()
                     },
-                    label = { Text(stringResource(R.string.library_sub_name_label)) },
-                    placeholder = { Text(stringResource(R.string.library_sub_name_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = stringResource(R.string.library_sub_name_label),
+                    placeholder = stringResource(R.string.library_sub_name_hint),
+                    enabled = !isSubmitting,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
-                OutlinedTextField(
+                YueJingFormField(
                     value = url,
                     onValueChange = {
                         url = it
                         showError = false
+                        if (serverError != null) onClearServerError()
                     },
-                    label = { Text(stringResource(R.string.library_sub_url_label)) },
-                    placeholder = { Text(stringResource(R.string.library_sub_url_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    label = stringResource(R.string.library_sub_url_label),
+                    placeholder = stringResource(R.string.library_sub_url_hint),
+                    errorText = when {
+                        showError -> stringResource(R.string.library_sub_input_required)
+                        !serverError.isNullOrBlank() -> serverError
+                        else -> null
+                    },
+                    enabled = !isSubmitting,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                 )
-                if (showError) {
-                    Text(
-                        text = stringResource(R.string.library_sub_input_required),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    val trimmedName = name.trim()
-                    val trimmedUrl = url.trim()
-                    if (trimmedName.isEmpty() || trimmedUrl.isEmpty()) {
-                        showError = true
-                    } else {
-                        onConfirm(trimmedName, trimmedUrl)
-                    }
-                },
+                enabled = !isSubmitting,
+                onClick = { submit() },
             ) {
                 Text(
                     text = stringResource(R.string.library_remote_confirm),
@@ -303,7 +369,7 @@ private fun AddSubscriptionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(enabled = !isSubmitting, onClick = onDismiss) {
                 Text(
                     text = stringResource(R.string.library_remote_cancel),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -319,39 +385,22 @@ private fun DeleteSubscriptionDialog(
     onDismiss: () -> Unit,
     onConfirm: (deleteSources: Boolean) -> Unit,
 ) {
-    var deleteSources by remember { mutableStateOf(false) }
+    var deleteSources by rememberSaveable(subscription.id) { mutableStateOf(false) }
 
     YueJingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.library_sub_delete_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(R.string.library_sub_delete_message, subscription.name),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { deleteSources = !deleteSources }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(
-                        checked = deleteSources,
-                        onCheckedChange = { deleteSources = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MaterialTheme.colorScheme.primary,
-                            checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.library_sub_delete_with_sources),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                YueJingToggleableRow(
+                    checked = deleteSources,
+                    onCheckedChange = { deleteSources = it },
+                    label = stringResource(R.string.library_sub_delete_with_sources),
+                )
             }
         },
         confirmButton = {

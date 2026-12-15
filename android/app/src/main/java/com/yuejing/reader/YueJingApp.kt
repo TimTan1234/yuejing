@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.yuejing.reader.core.designsystem.theme.AppAppearance
+import com.yuejing.reader.core.designsystem.theme.BottomBarVisibilityReporter
+import com.yuejing.reader.core.designsystem.theme.LocalBottomBarVisibilityReporter
 import com.yuejing.reader.core.designsystem.theme.LocalStatusBarAppearanceReporter
 import com.yuejing.reader.core.designsystem.theme.StatusBarAppearanceReporter
 import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
@@ -89,6 +91,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
     val tokens = YueJingThemeTokens.extendedColors
     val view = LocalView.current
     val light = tokens.pageBackground.luminance() > 0.5f
+    val lightNavBar = tokens.bottomBarBackground.luminance() > 0.5f
 
     val routeStatusBarOverrides = remember { mutableStateMapOf<String, Boolean>() }
     val statusBarReporter = remember {
@@ -100,6 +103,17 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             }
         }
     }
+    val routeBottomBarHidden = remember { mutableStateMapOf<String, Boolean>() }
+    val bottomBarVisibilityReporter = remember {
+        BottomBarVisibilityReporter { routeKey, hidden ->
+            if (!hidden) {
+                routeBottomBarHidden.remove(routeKey)
+            } else if (routeBottomBarHidden[routeKey] != true) {
+                routeBottomBarHidden[routeKey] = true
+            }
+        }
+    }
+    val hideBottomBar = isFullScreen || (routeBottomBarHidden[activeRouteKey] == true)
 
     val defaultDarkStatusIcons = when (activeRouteKey) {
         SystemBarRouteKeys.LIBRARY -> light
@@ -111,28 +125,31 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
     }
     val resolvedDarkStatusIcons = routeStatusBarOverrides[activeRouteKey] ?: defaultDarkStatusIcons
 
-    LaunchedEffect(activeRouteKey, resolvedDarkStatusIcons, light) {
+    LaunchedEffect(activeRouteKey, resolvedDarkStatusIcons, lightNavBar) {
         if (activeRouteKey != SystemBarRouteKeys.READER) {
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = resolvedDarkStatusIcons
-                isAppearanceLightNavigationBars = light
+                isAppearanceLightNavigationBars = lightNavBar
             }
         }
     }
 
-    CompositionLocalProvider(LocalStatusBarAppearanceReporter provides statusBarReporter) {
+    CompositionLocalProvider(
+        LocalStatusBarAppearanceReporter provides statusBarReporter,
+        LocalBottomBarVisibilityReporter provides bottomBarVisibilityReporter,
+    ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = tokens.pageBackground,
         bottomBar = {
-            if (!isFullScreen) {
-                Column(Modifier.background(tokens.cardSurface).navigationBarsPadding()) {
+            if (!hideBottomBar) {
+                Column(Modifier.background(tokens.bottomBarBackground).navigationBarsPadding()) {
                     HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
                     Row(Modifier.fillMaxWidth().selectableGroup()) {
                         tabs.forEach { tab ->
                             val selected = destination?.hasRoute(tab.route::class) == true
                             val tint = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                else tokens.onBottomBarBackground
                             val scale by animateFloatAsState(if (selected) 1.1f else 1f, label = "tab")
                             Column(
                                 modifier = Modifier.weight(1f).selectable(
@@ -205,6 +222,11 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                         .then(contentWidth),
                     onBack = { navController.popBackStack() },
                     onReadBook = { navController.navigate(ReaderRoute(it)) },
+                    onReadChapter = { bookId, chapterIndex ->
+                        navController.navigate(
+                            ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0),
+                        )
+                    },
                 )
             }
         }

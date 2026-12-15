@@ -66,6 +66,36 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  cover-lookup:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: yuejing-qidian-catalog:phase2
+    container_name: yuejing-qidian-cover-lookup
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      QIDIAN_DB_PATH: /data/db/catalog.db
+    ports:
+      - "${COVER_LOOKUP_HOST_PORT:-18082}:18082"
+    volumes:
+      - ${QIDIAN_DATA_DIR:-/srv/qidian}/db:/data/db:ro
+    command:
+      - cover-lookup
+      - --host
+      - 0.0.0.0
+      - --port
+      - "18082"
+      - --db
+      - /data/db/catalog.db
+    mem_limit: 128m
+    cpus: 0.25
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    security_opt:
+      - no-new-privileges:true
+
   caddy:
     image: caddy:2-alpine
     container_name: yuejing-qidian-caddy

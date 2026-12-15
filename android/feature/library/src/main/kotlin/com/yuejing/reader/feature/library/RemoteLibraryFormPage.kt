@@ -1,8 +1,16 @@
 package com.yuejing.reader.feature.library
 
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingFormField
+import com.yuejing.reader.core.designsystem.component.YueJingPrimaryButton
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -78,6 +86,8 @@ internal fun RemoteLibraryFormPage(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -114,66 +124,77 @@ internal fun RemoteLibraryFormPage(
             }
 
             // 地址
-            OutlinedTextField(
+            YueJingFormField(
                 value = state.baseUrl,
                 onValueChange = onUrlChange,
                 enabled = !state.isTesting,
-                singleLine = true,
-                label = { Text(stringResource(R.string.library_form_url)) },
-                placeholder = {
-                    Text(
-                        text = stringResource(
-                            if (state.protocol == RemoteProtocol.WEBDAV) {
-                                R.string.library_form_url_hint_webdav
-                            } else {
-                                R.string.library_form_url_hint_opds
-                            },
-                        ),
-                    )
-                },
-                isError = state.urlError != null,
-                supportingText = state.urlError?.let { err -> { Text(err) } },
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.library_form_url),
+                placeholder = stringResource(
+                    if (state.protocol == RemoteProtocol.WEBDAV) {
+                        R.string.library_form_url_hint_webdav
+                    } else {
+                        R.string.library_form_url_hint_opds
+                    },
+                ),
+                errorText = state.urlError,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                ),
             )
 
             // 名称（选填）
-            OutlinedTextField(
+            YueJingFormField(
                 value = state.name,
                 onValueChange = onNameChange,
                 enabled = !state.isTesting,
-                singleLine = true,
-                label = { Text(stringResource(R.string.library_form_name)) },
-                placeholder = { Text(stringResource(R.string.library_form_name_hint)) },
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.library_form_name),
+                placeholder = stringResource(R.string.library_form_name_hint),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
 
             // 用户名
-            OutlinedTextField(
+            YueJingFormField(
                 value = state.username,
                 onValueChange = onUsernameChange,
                 enabled = !state.isTesting,
-                singleLine = true,
-                label = { Text(stringResource(R.string.library_form_username)) },
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(R.string.library_form_username),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             )
 
             // 密码（带显示切换）
-            OutlinedTextField(
+            YueJingFormField(
                 value = state.password,
                 onValueChange = onPasswordChange,
                 enabled = !state.isTesting,
-                singleLine = true,
-                label = { Text(stringResource(R.string.library_form_password)) },
+                label = stringResource(R.string.library_form_password),
                 placeholder = if (isEditing && state.hasExistingPassword) {
-                    { Text(stringResource(R.string.library_form_password_keep_hint)) }
+                    stringResource(R.string.library_form_password_keep_hint)
                 } else {
                     null
                 },
+                supportingText = if (isEditing && state.hasExistingPassword) {
+                    stringResource(R.string.library_form_password_clear_tip)
+                } else {
+                    null
+                },
+                errorText = state.passwordError,
                 visualTransformation = if (passwordVisible) {
                     VisualTransformation.None
                 } else {
                     PasswordVisualTransformation()
                 },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (!state.isTesting && state.baseUrl.isNotBlank() && state.urlError == null) {
+                            onTestAndSave()
+                        }
+                    },
+                ),
                 trailingIcon = {
                     TextButton(onClick = { passwordVisible = !passwordVisible }) {
                         Text(
@@ -188,30 +209,19 @@ internal fun RemoteLibraryFormPage(
                         )
                     }
                 },
-                isError = state.passwordError != null,
-                supportingText = when {
-                    state.passwordError != null -> {
-                        { Text(state.passwordError) }
-                    }
-                    isEditing && state.hasExistingPassword -> {
-                        { Text(stringResource(R.string.library_form_password_clear_tip)) }
-                    }
-                    else -> null
-                },
-                modifier = Modifier.fillMaxWidth(),
             )
 
             // 通用错误提示
             state.generalError?.let { err ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(12.dp),
                     )
                 }
@@ -219,23 +229,15 @@ internal fun RemoteLibraryFormPage(
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            Button(
-                enabled = !state.isTesting && state.baseUrl.isNotBlank() && state.urlError == null,
+            YueJingPrimaryButton(
+                text = stringResource(
+                    if (state.isTesting) R.string.library_form_testing else R.string.library_form_test_and_save,
+                ),
                 onClick = onTestAndSave,
+                enabled = !state.isTesting && state.baseUrl.isNotBlank() && state.urlError == null,
+                loading = state.isTesting,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (state.isTesting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.library_form_testing))
-                } else {
-                    Text(text = stringResource(R.string.library_form_test_and_save))
-                }
-            }
+            )
         }
     }
 

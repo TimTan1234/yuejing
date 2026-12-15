@@ -89,6 +89,20 @@ class TxtParserTest {
     }
 
     @Test
+    fun recognizesMarkdownPrefixedAndExclamationChapterHeadings() {
+        val text = "深空之影\n作者：虚伪王庭\n\n# 第一章：渊临\n正文一\n# 第六百零四章：完本感言！\n正文二"
+        val book = parseAndCheckOffsets(
+            text,
+            Charsets.UTF_8,
+            listOf(0, text.indexOf("# 第一章"), text.indexOf("# 第六百零四章")),
+        )
+        assertEquals(
+            listOf("序", "第一章：渊临", "第六百零四章：完本感言！"),
+            book.chapters.map { it.title },
+        )
+    }
+
+    @Test
     fun keepsCrLfTogetherAcrossDecodeBlocks() {
         val heading = "第一章 起风\n"
         val text = heading + "a".repeat(65535 - heading.toByteArray().size) + "\r\n第二章 雪夜\r终"

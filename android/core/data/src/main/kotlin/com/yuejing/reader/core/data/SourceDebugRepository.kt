@@ -2,19 +2,14 @@ package com.yuejing.reader.core.data
 
 import com.yuejing.reader.core.database.BookSourceDao
 import com.yuejing.reader.core.source.BookDetail
-import com.yuejing.reader.core.source.BookSourceJson
 import com.yuejing.reader.core.source.SearchResult
-import com.yuejing.reader.core.source.SourceEngine
 import com.yuejing.reader.core.source.TocChapter
-import com.yuejing.reader.core.source.isSupported
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.runInterruptible
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -36,9 +31,6 @@ sealed interface SourceDebugEvent {
     data class Failed(val step: String, val message: String) : SourceDebugEvent
     data object Finished : SourceDebugEvent
 }
-
-private const val TOC_PREVIEW = 20
-private const val CONTENT_PREVIEW = 3000
 
 internal class MemoryCookieJar : CookieJar {
     private val store = mutableListOf<Cookie>()
@@ -77,57 +69,20 @@ internal fun OkHttpClient.forBookSources(): OkHttpClient {
 @Singleton
 class SourceDebugRepository @Inject internal constructor(
     private val sourceDao: BookSourceDao,
-    private val baseClient: OkHttpClient,
+    private val sourceChecker: SourceChecker,
 ) {
     /** Runs search, detail, toc and first-chapter content. Emits [SourceDebugEvent.Failed] and completes on error. */
     fun debug(sourceId: String, keyword: String): Flow<SourceDebugEvent> = channelFlow {
-        var step = "准备"
-        try {
-            val entity = sourceDao.getById(sourceId)
-            if (entity == null) {
-                send(SourceDebugEvent.Failed(step, "书源不存在"))
-                return@channelFlow
-            }
-            val source = BookSourceJson.decode(entity.rawLegadoJson)
-            if (!source.isSupported()) {
-                send(SourceDebugEvent.Failed(step, "不支持此类书源（仅支持文本书源）"))
-                return@channelFlow
-            }
-            val client = baseClient.forBookSources().newBuilder().cookieJar(MemoryCookieJar()).build()
-            val engine = SourceEngine(client) { trySend(SourceDebugEvent.Log(it)) }
-
-            step = "搜索"
-            val results = runInterruptible { engine.search(source, keyword) }
-            send(SourceDebugEvent.Searched(results))
-            val first = results.firstOrNull() ?: run {
-                send(SourceDebugEvent.Failed(step, "没有搜索结果"))
-                return@channelFlow
-            }
-
-            step = "详情"
-            val detail = runInterruptible { engine.bookDetail(source, first.bookUrl) }
-            send(SourceDebugEvent.Detail(detail))
-
-            step = "目录"
-            val toc = runInterruptible { engine.toc(source, detail) }
-            send(SourceDebugEvent.Toc(toc.size, toc.take(TOC_PREVIEW)))
-            val index = toc.indexOfFirst { !it.isVolume }
-            if (index < 0) {
-                send(SourceDebugEvent.Failed(step, "目录中没有可阅读的章节"))
-                return@channelFlow
-            }
-
-            step = "正文"
-            val chapter = toc[index]
-            val text = runInterruptible {
-                engine.content(source, detail, chapter, toc.getOrNull(index + 1)?.url)
-            }
-            send(SourceDebugEvent.Content(chapter.title, text.take(CONTENT_PREVIEW)))
-            send(SourceDebugEvent.Finished)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            send(SourceDebugEvent.Failed(step, e.message ?: e.javaClass.simpleName))
+        val entity = sourceDao.getById(sourceId)
+        if (entity == null) {
+            send(SourceDebugEvent.Failed("准备", "书源不存在"))
+            return@channelFlow
         }
+        sourceChecker.debug(
+            rawLegadoJson = entity.rawLegadoJson,
+            keyword = keyword,
+            onLog = { trySend(SourceDebugEvent.Log(it)) },
+            onEvent = { send(it) },
+        )
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
 }

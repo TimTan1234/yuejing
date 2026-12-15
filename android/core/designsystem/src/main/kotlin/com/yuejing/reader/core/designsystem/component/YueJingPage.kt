@@ -38,6 +38,7 @@ fun YueJingTopBar(
     title: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val tokens = YueJingThemeTokens.extendedColors
     TopAppBar(
         title = title,
         navigationIcon = {
@@ -48,8 +49,10 @@ fun YueJingTopBar(
         actions = actions,
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = YueJingThemeTokens.extendedColors.pageBackground,
-            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = tokens.topBarBackground,
+            titleContentColor = tokens.onTopBarBackground,
+            navigationIconContentColor = tokens.onTopBarBackground,
+            actionIconContentColor = tokens.onTopBarBackground,
         ),
     )
 }

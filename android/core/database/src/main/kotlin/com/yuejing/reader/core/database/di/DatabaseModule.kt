@@ -13,6 +13,7 @@ import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.ReadingSessionDao
 import com.yuejing.reader.core.database.RemoteLibraryDao
 import com.yuejing.reader.core.database.ShelfGroupDao
+import com.yuejing.reader.core.database.SourceCheckResultDao
 import com.yuejing.reader.core.database.SourceSubscriptionDao
 import com.yuejing.reader.core.database.YueJingDatabase
 import dagger.Module
@@ -77,4 +78,8 @@ object DatabaseModule {
     @Provides
     fun provideOnlineBookDao(database: YueJingDatabase): OnlineBookDao =
         database.onlineBookDao()
+
+    @Provides
+    fun provideSourceCheckResultDao(database: YueJingDatabase): SourceCheckResultDao =
+        database.sourceCheckResultDao()
 }

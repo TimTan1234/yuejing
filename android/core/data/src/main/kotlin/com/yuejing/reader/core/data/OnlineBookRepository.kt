@@ -95,6 +95,20 @@ internal fun cleanAuthor(raw: String): String {
     return if (text in UNKNOWN_AUTHORS) "" else text
 }
 
+private val EXPLICIT_AUTHOR_LABEL = Regex("""^作者\s*[:：]\s*""")
+
+/**
+ * Author for an exact match; independent of [cleanAuthor]. Strips one "作者：" label only when a
+ * colon follows, so a pen name like "作者小明" stays whole. Truncated ("纪婴…"), placeholder,
+ * blank or broken-markup values become "".
+ */
+internal fun exactAuthor(raw: String): String {
+    val noTags = raw.replace(HTML_TAG, "")
+    if (noTags.contains('<')) return ""
+    val text = noTags.trim().replaceFirst(EXPLICIT_AUTHOR_LABEL, "").trim()
+    return if (TRAILING_ELLIPSIS.containsMatchIn(text) || text in UNKNOWN_AUTHORS) "" else text
+}
+
 internal class ArrivedHit(val rank: Int, val seq: Int, val hit: OnlineSearchHit)
 
 private class HitBucket(val first: ArrivedHit, val items: MutableList<ArrivedHit>)
@@ -119,7 +133,12 @@ internal fun groupHits(keyword: String, arrived: List<ArrivedHit>, shelf: Map<St
         .map { (key, bucket) ->
             val author = bucket.first.hit.author.trim()
             // Merged hits carry the group's author so addToShelf derives the same bookKey.
-            val hits = bucket.items.sortedWith(compareBy({ it.rank }, { it.seq })).map { it.hit.copy(author = author) }
+            // Deduplicate per (sourceId, bookUrl) after priority sort so duplicate source hits
+            // never collide on LazyColumn keys or distort source counts.
+            val hits = bucket.items
+                .sortedWith(compareBy({ it.rank }, { it.seq }))
+                .map { it.hit.copy(author = author) }
+                .distinctBy { it.sourceId to it.bookUrl }
             OnlineSearchGroup(
                 bookKey = key,
                 name = bucket.first.hit.name.trim(),
@@ -221,7 +240,39 @@ class OnlineBookRepository internal constructor(
     /** Entry stays after a job finishes (running=false) until the next start for that book. */
     val cacheProgress: StateFlow<Map<String, CacheProgress>> = progress
 
-    fun search(keyword: String): Flow<OnlineSearchState> = channelFlow {
+    fun search(keyword: String): Flow<OnlineSearchState> = searchSources(keyword) { _, rawAuthor -> cleanAuthor(rawAuthor) }
+
+    /**
+     * Searches by [title] but keeps only hits whose trimmed name equals the title and whose
+     * [exactAuthor] equals the target's. Filtering happens on raw hits, before [groupHits] can
+     * merge loose authors, so every hit in the result is the exact book. A blank title or untrusted
+     * author ends the search at once without any request.
+     */
+    fun searchExact(title: String, author: String): Flow<OnlineSearchState> {
+        val wantedTitle = title.trim()
+        val wantedAuthor = exactAuthor(author)
+        if (wantedTitle.isEmpty() || wantedAuthor.isEmpty()) {
+            return flow {
+                val total = sourceDao.observeActive().first().count { it.enabled && it.supported }
+                emit(OnlineSearchState(wantedTitle, emptyList(), total, total, 0, true))
+            }
+        }
+        return searchByIdentity(wantedTitle, wantedAuthor)
+    }
+
+    /**
+     * One search round keeping only hits named [title] (trimmed) whose [exactAuthor] equals the
+     * already-normalized [author]. Filtering runs before [groupHits], so loose author merging never
+     * adds or renames candidates and every hit carries the author that derives the same bookKey.
+     */
+    private fun searchByIdentity(title: String, author: String): Flow<OnlineSearchState> =
+        searchSources(title) { name, rawAuthor -> exactAuthor(rawAuthor).takeIf { name == title && it == author } }
+
+    /**
+     * [resolveAuthor] gets the trimmed name and raw author of each hit and returns the author the hit
+     * carries into grouping, bookKey and addToShelf, or null to drop the hit.
+     */
+    private fun searchSources(keyword: String, resolveAuthor: (String, String) -> String?): Flow<OnlineSearchState> = channelFlow {
         val wanted = keyword.trim()
         if (wanted.isEmpty()) {
             send(OnlineSearchState(keyword, emptyList(), 0, 0, 0, true))
@@ -268,6 +319,7 @@ class OnlineBookRepository internal constructor(
                     found?.forEach { result ->
                         val name = result.name.trim()
                         if (name.isEmpty()) return@forEach
+                        val author = resolveAuthor(name, result.author) ?: return@forEach
                         arrived += ArrivedHit(
                             rank, seq++,
                             OnlineSearchHit(
@@ -275,7 +327,7 @@ class OnlineBookRepository internal constructor(
                                 sourceName = entity.name,
                                 bookUrl = result.bookUrl,
                                 name = name,
-                                author = cleanAuthor(result.author),
+                                author = author,
                                 coverUrl = result.coverUrl,
                                 intro = result.intro,
                                 kind = result.kind,
@@ -409,7 +461,23 @@ class OnlineBookRepository internal constructor(
         if (book == null) {
             emit(OnlineSearchState("", emptyList(), 0, 0, 0, true))
         } else {
-            emitAll(search(book.title).map { state -> state.copy(groups = state.groups.filter { it.bookKey == book.bookKey }) })
+            val title = book.title.trim()
+            val author = book.author.trim()
+            val candidates = when {
+                // The stored author is already normalized: never clean it again.
+                author.isNotEmpty() && onlineBookKey(title, author) == book.bookKey -> searchByIdentity(title, author)
+                // Legacy blank-author record: only hits that also lack a usable author keep its identity.
+                author.isEmpty() && onlineBookKey(title, "") == book.bookKey ->
+                    searchSources(title) { name, rawAuthor -> "".takeIf { name == title && cleanAuthor(rawAuthor).isEmpty() } }
+                else -> null
+            }
+            if (candidates == null) {
+                // Identity cannot be reproduced from the stored record; offer nothing rather than guess.
+                val total = sourceDao.observeActive().first().count { it.enabled && it.supported }
+                emit(OnlineSearchState(title, emptyList(), total, total, 0, true))
+            } else {
+                emitAll(candidates.map { state -> state.copy(groups = state.groups.filter { it.bookKey == book.bookKey }) })
+            }
         }
     }
 
@@ -419,7 +487,8 @@ class OnlineBookRepository internal constructor(
     suspend fun changeSource(bookId: String, hit: OnlineSearchHit) {
         val book = bookDao.getById(bookId) ?: throw SourceException("书籍不存在")
         val online = onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在")
-        if (onlineBookKey(hit.name, cleanAuthor(hit.author)) != book.bookKey) throw SourceException("书名或作者不一致")
+        // Same key derivation as addToShelf; hits from findSources are already normalized.
+        if (onlineBookKey(hit.name, hit.author) != book.bookKey) throw SourceException("书名或作者不一致")
         cacheJobs[bookId]?.cancelAndJoin()
         val source = loadSource(hit.sourceId)
         val (detail, toc) = fetchToc(source, hit.bookUrl)

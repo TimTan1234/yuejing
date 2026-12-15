@@ -46,3 +46,31 @@ fun ReportStatusBarAppearance(
         reporter.report(routeKey, darkIcons)
     }
 }
+
+/**
+ * Single-owner callback provided by YueJingApp so screens in transient selection/batch modes
+ * can temporarily hide the root bottom navigation bar and avoid stacked bottom bars.
+ */
+fun interface BottomBarVisibilityReporter {
+    fun reportHidden(routeKey: String, hidden: Boolean)
+}
+
+val LocalBottomBarVisibilityReporter = compositionLocalOf<BottomBarVisibilityReporter> {
+    BottomBarVisibilityReporter { _, _ -> }
+}
+
+@Composable
+fun ReportBottomBarHidden(
+    routeKey: String,
+    hidden: Boolean,
+) {
+    val reporter = LocalBottomBarVisibilityReporter.current
+    DisposableEffect(reporter, routeKey) {
+        onDispose {
+            reporter.reportHidden(routeKey, false)
+        }
+    }
+    LaunchedEffect(reporter, routeKey, hidden) {
+        reporter.reportHidden(routeKey, hidden)
+    }
+}

@@ -195,6 +195,21 @@ data class SourceSubscriptionEntity(
     val isDeleted: Boolean,
 )
 
+@Entity(tableName = "source_check_results")
+data class SourceCheckResultEntity(
+    @PrimaryKey
+    val sourceId: String,
+    val sourceHash: String,
+    val status: String,
+    val failedStep: String?,
+    val errorCode: String?,
+    val errorMessage: String?,
+    val searchLatencyMs: Long?,
+    val totalLatencyMs: Long?,
+    val failureCount: Int,
+    val checkedAt: Long,
+)
+
 @Entity(
     tableName = "online_books",
     foreignKeys = [

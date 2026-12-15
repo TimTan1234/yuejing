@@ -1,7 +1,9 @@
 package com.yuejing.reader.feature.reader
 
-import com.yuejing.reader.core.designsystem.theme.YueJingColors
+import com.yuejing.reader.core.designsystem.component.YueJingBottomSheetScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.theme.YueJingColors
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,14 +31,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -126,19 +142,27 @@ internal data class ReaderPanelColors(
     val secondaryText: Color,
     val divider: Color,
     val accent: Color,
+    val onAccent: Color,
+    val error: Color,
+    val onError: Color,
     val isDark: Boolean,
 ) {
     companion object {
         fun from(preset: ReaderColorPreset): ReaderPanelColors {
             val isDark = preset == ReaderColorPreset.CHARCOAL_DARK ||
                 preset == ReaderColorPreset.AMOLED_BLACK
+            val baseBg = Color(preset.backgroundArgb)
+            val baseBody = Color(preset.bodyArgb)
             return ReaderPanelColors(
-                background = Color(PageRenderer.lerpColor(preset.backgroundArgb, preset.bodyArgb, 0.06f)),
-                surfaceElevated = Color(PageRenderer.lerpColor(preset.backgroundArgb, preset.bodyArgb, 0.12f)),
-                text = Color(preset.bodyArgb),
+                background = lerp(baseBg, baseBody, 0.06f),
+                surfaceElevated = lerp(baseBg, baseBody, 0.12f),
+                text = baseBody,
                 secondaryText = Color(preset.headerArgb),
-                divider = Color(PageRenderer.lerpColor(preset.backgroundArgb, preset.bodyArgb, 0.16f)),
+                divider = lerp(baseBg, baseBody, 0.16f),
                 accent = if (isDark) YueJingColors.DarkPrimary else YueJingColors.LightPrimary,
+                onAccent = if (isDark) YueJingColors.DarkOnPrimary else YueJingColors.LightOnPrimary,
+                error = if (isDark) Color(0xFFFF9EA3) else Color(0xFF9E1B28),
+                onError = if (isDark) Color(0xFF3E000A) else Color.White,
                 isDark = isDark,
             )
         }
@@ -429,115 +453,122 @@ internal fun ChangeSourceBottomSheet(
         containerColor = colors.background,
     ) {
         ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.reader_change_source_title),
+            subtitle = if (!searchState.finished) {
+                stringResource(
+                    R.string.reader_change_source_progress,
+                    searchState.doneSources,
+                    searchState.totalSources,
+                )
+            } else {
+                null
+            },
+            onDismiss = onDismiss,
+            containerColor = colors.background,
+            contentColor = colors.text,
+            secondaryContentColor = colors.secondaryText,
+            dividerColor = colors.divider,
         ) {
-            Text(
-                text = stringResource(R.string.reader_change_source_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.text,
-            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                if (!searchState.finished) {
+                    item(key = "search_progress") {
+                        if (searchState.totalSources > 0) {
+                            val progress = (searchState.doneSources.toFloat() / searchState.totalSources)
+                                .coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = colors.accent,
+                                trackColor = colors.divider,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp),
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                color = colors.accent,
+                                trackColor = colors.divider,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp),
+                            )
+                        }
+                    }
+                }
 
-            if (!searchState.finished) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (searchState.totalSources > 0) {
-                        val progress = (searchState.doneSources.toFloat() / searchState.totalSources)
-                            .coerceIn(0f, 1f)
+                if (isChanging) {
+                    item(key = "changing_progress") {
                         LinearProgressIndicator(
-                            progress = { progress },
                             color = colors.accent,
                             trackColor = colors.divider,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            color = colors.accent,
-                            trackColor = colors.divider,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
                         )
                     }
-                    Text(
-                        text = stringResource(
-                            R.string.reader_change_source_progress,
-                            searchState.doneSources,
-                            searchState.totalSources,
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.secondaryText,
-                    )
                 }
-            }
 
-            if (isChanging) {
-                LinearProgressIndicator(
-                    color = colors.accent,
-                    trackColor = colors.divider,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            if (errorMessage != null) {
-                Text(
-                    text = errorMessage.ifBlank { stringResource(R.string.reader_change_source_failed) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-
-            HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
-
-            when {
-                hits.isEmpty() && !searchState.finished -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                if (errorMessage != null) {
+                    item(key = "error") {
                         Text(
-                            text = stringResource(R.string.reader_change_source_searching),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.secondaryText,
+                            text = errorMessage.ifBlank { stringResource(R.string.reader_change_source_failed) },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                            modifier = Modifier.padding(bottom = 10.dp),
                         )
                     }
                 }
 
-                hits.isEmpty() && searchState.finished -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.reader_change_source_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.secondaryText,
-                        )
+                when {
+                    hits.isEmpty() && !searchState.finished -> {
+                        item(key = "searching_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reader_change_source_searching),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.secondaryText,
+                                )
+                            }
+                        }
                     }
-                }
 
-                else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        hits.forEach { hit ->
+                    hits.isEmpty() && searchState.finished -> {
+                        item(key = "finished_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reader_change_source_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.secondaryText,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        items(hits, key = { "${it.sourceId}::${it.bookUrl}" }) { hit ->
                             val isCurrent = hit.sourceId == currentSourceId
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = YueJingSpacing.MinTouchTarget)
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = !isCurrent && !isChanging) {
                                         onSelectHit(hit)
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
@@ -548,7 +579,7 @@ internal fun ChangeSourceBottomSheet(
                                         text = hit.sourceName,
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = if (isCurrent) colors.secondaryText else colors.text,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     if (!hit.lastChapter.isNullOrBlank()) {
@@ -816,40 +847,16 @@ internal fun ReaderSettingsBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.background,
-        dragHandle = null,
     ) {
         ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
+        YueJingBottomSheetScaffold(
+            title = stringResource(R.string.reader_settings_title),
+            onDismiss = onDismiss,
+            containerColor = colors.background,
+            contentColor = colors.text,
+            secondaryContentColor = colors.secondaryText,
+            dividerColor = colors.divider,
         ) {
-            // 顶部标题栏：左侧收起箭头 ∨，中间标题「文字设置」
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 4.dp),
-            ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.align(Alignment.CenterStart),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.reader_settings_collapse),
-                        tint = colors.text,
-                    )
-                }
-                Text(
-                    text = stringResource(R.string.reader_settings_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.text,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1232,24 +1239,52 @@ private fun CapsuleStepSlider(
     val maxStep = (stepCount - 1).coerceAtLeast(1)
     val clampedIndex = selectedIndex.coerceIn(0, maxStep)
 
+    val stepStateDescription = stringResource(
+        R.string.reader_slider_step_desc,
+        clampedIndex + 1,
+        stepCount,
+    )
     Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = title
+            stateDescription = stepStateDescription
+            progressBarRangeInfo = ProgressBarRangeInfo(
+                current = clampedIndex.toFloat(),
+                range = 0f..maxStep.toFloat(),
+                steps = (maxStep - 1).coerceAtLeast(0),
+            )
+            setProgress { target ->
+                val newIndex = target.roundToInt().coerceIn(0, maxStep)
+                if (newIndex != clampedIndex) {
+                    currentOnSelect(newIndex)
+                    true
+                } else {
+                    false
+                }
+            }
+        },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.bodySmall,
             color = colors.secondaryText,
         )
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(17.dp))
-                .background(colors.surfaceElevated)
-                .border(0.5.dp, colors.divider, RoundedCornerShape(17.dp)),
-            contentAlignment = Alignment.CenterStart,
+                .heightIn(min = YueJingSpacing.MinTouchTarget),
+            contentAlignment = Alignment.Center,
         ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(colors.surfaceElevated)
+                    .border(0.5.dp, colors.divider, RoundedCornerShape(17.dp)),
+                contentAlignment = Alignment.CenterStart,
+            ) {
             val trackWidthPx = with(density) { maxWidth.toPx() }
             val thumbSizeDp = 26.dp
             val thumbSizePx = with(density) { thumbSizeDp.toPx() }
@@ -1321,6 +1356,7 @@ private fun CapsuleStepSlider(
                         // Solid light thumb like the reference app: ~#D0D0D0 on dark themes, near white on light ones.
                         .background(lerp(colors.background, Color.White, 0.8f)),
                 )
+            }
             }
         }
     }
@@ -1870,9 +1906,11 @@ internal fun TapZonesOverlay(
                     onClick = { onSaveCustomGrid(draftGrid) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accent,
-                        contentColor = Color.White,
+                        contentColor = colors.onAccent,
                     ),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = YueJingSpacing.MinTouchTarget),
                 ) {
                     Text(text = stringResource(R.string.reader_tap_custom_save))
                 }
@@ -1892,36 +1930,46 @@ private fun FullScreenPanelScaffold(
         color = colors.background,
         modifier = Modifier.fillMaxSize(),
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .widthIn(max = YueJingSpacing.SubPageMaxWidth)
+                    .fillMaxSize(),
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.reader_back),
-                        tint = colors.text,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.reader_back),
+                            tint = colors.text,
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.text,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
-            Box(modifier = Modifier.weight(1f)) {
-                content()
+                HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
+                Box(modifier = Modifier.weight(1f)) {
+                    content()
+                }
             }
         }
     }

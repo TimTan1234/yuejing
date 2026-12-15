@@ -1,8 +1,16 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingBadgeTone
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
+import com.yuejing.reader.core.designsystem.component.YueJingSectionHeader
+import com.yuejing.reader.core.designsystem.component.YueJingSettingRow
+import com.yuejing.reader.core.designsystem.component.YueJingStatusBadge
 import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -140,9 +149,7 @@ fun LibraryScreen(
 
     var toolsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var onlineSearchKeyword by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    BackHandler(enabled = onlineSearchKeyword != null && uiState.currentPage == LibraryPage.Home) {
-        onlineSearchKeyword = null
-    }
+    var onlineSearchSessionId by androidx.compose.runtime.saveable.rememberSaveable { mutableLongStateOf(0L) }
     BackHandler(enabled = onlineSearchKeyword == null && toolsOpen && uiState.currentPage == LibraryPage.Home) {
         toolsOpen = false
     }
@@ -162,6 +169,7 @@ fun LibraryScreen(
         when (uiState.currentPage) {
             LibraryPage.Home -> when {
                 onlineSearchKeyword != null -> OnlineSearchPage(
+                    sessionId = onlineSearchSessionId,
                     initialKeyword = onlineSearchKeyword!!,
                     onBack = { onlineSearchKeyword = null },
                     onReadBook = onReadBook,
@@ -169,7 +177,10 @@ fun LibraryScreen(
 
                 !toolsOpen -> DiscoveryScreen(
                     onLibrary = { toolsOpen = true },
-                    onSearchSources = { keyword -> onlineSearchKeyword = keyword },
+                    onSearchSources = { keyword ->
+                        onlineSearchSessionId++
+                        onlineSearchKeyword = keyword
+                    },
                     onOpenBookDetail = onOpenBookDetail,
                 )
 
@@ -232,6 +243,10 @@ fun LibraryScreen(
                 onSearchQueryChange = sourceViewModel::updateSearchQuery,
                 onCloseSearch = sourceViewModel::closeSearch,
                 onSelectFilter = sourceViewModel::selectFilter,
+                onSelectSortOrder = sourceViewModel::selectSortOrder,
+                onStartBatchCheck = sourceViewModel::startBatchCheck,
+                onCancelBatchCheck = sourceViewModel::cancelBatchCheck,
+                onDisableInvalidSources = sourceViewModel::disableInvalidSources,
                 onImportFromFile = { sourceFileLauncher.launch(SOURCE_IMPORT_MIME_TYPES) },
                 onImportFromClipboard = {
                     val text = clipboardManager.getText()?.text
@@ -244,9 +259,14 @@ fun LibraryScreen(
                     viewModel.openDebugSource(item.id, item.name)
                 },
                 onToggleEnabled = sourceViewModel::setSourceEnabled,
+                onEnterBatchManage = sourceViewModel::enterBatchManageMode,
                 onLongPressItem = sourceViewModel::enterSelectionMode,
                 onToggleSelection = sourceViewModel::toggleSelection,
                 onToggleSelectAll = sourceViewModel::toggleSelectAllFiltered,
+                onSelectInvalid = sourceViewModel::selectInvalidFiltered,
+                onSelectAbnormal = sourceViewModel::selectAbnormalFiltered,
+                onSelectSlow = sourceViewModel::selectSlowSearchFiltered,
+                onClearSelection = sourceViewModel::clearSelection,
                 onExitSelection = sourceViewModel::exitSelectionMode,
                 onBatchEnable = { sourceViewModel.batchSetEnabled(true) },
                 onBatchDisable = { sourceViewModel.batchSetEnabled(false) },
@@ -257,6 +277,9 @@ fun LibraryScreen(
                 subscriptions = sourceUiState.subscriptions,
                 refreshingIds = sourceUiState.refreshingSubscriptionIds,
                 isAdding = sourceUiState.isAddingSubscription,
+                addError = sourceUiState.addSubscriptionError,
+                addSuccessId = sourceUiState.addSubscriptionSuccessId,
+                onClearAddError = sourceViewModel::clearAddSubscriptionError,
                 onBack = { viewModel.navigateBack() },
                 onAddSubscription = sourceViewModel::addSubscription,
                 onRefreshSubscription = sourceViewModel::refreshSubscription,
@@ -307,6 +330,44 @@ private fun sourceSnackbarMessage(msg: SourceSnackbarMessage): String = when (ms
 
     SourceSnackbarMessage.ClipboardEmpty ->
         stringResource(R.string.library_source_clipboard_empty)
+
+    is SourceSnackbarMessage.CheckFinished ->
+        if (msg.internalErrorCount > 0) {
+            stringResource(
+                R.string.library_source_check_finished_with_errors,
+                msg.completed,
+                msg.total,
+                msg.abnormalCount,
+                msg.internalErrorCount,
+            )
+        } else {
+            stringResource(R.string.library_source_check_finished, msg.completed, msg.total, msg.abnormalCount)
+        }
+
+    is SourceSnackbarMessage.CheckCancelled ->
+        stringResource(R.string.library_source_check_cancelled, msg.completed, msg.total)
+
+    SourceSnackbarMessage.CheckFailed ->
+        stringResource(R.string.library_source_check_failed)
+
+    is SourceSnackbarMessage.InvalidDisabled ->
+        if (msg.disabledCount > 0) {
+            stringResource(R.string.library_source_disable_invalid_done, msg.disabledCount)
+        } else {
+            stringResource(R.string.library_source_disable_invalid_none)
+        }
+
+    SourceSnackbarMessage.DisableInvalidFailed ->
+        stringResource(R.string.library_source_disable_invalid_failed)
+
+    is SourceSnackbarMessage.BatchEnabled ->
+        stringResource(R.string.library_source_batch_enabled_done, msg.count)
+
+    is SourceSnackbarMessage.BatchDisabled ->
+        stringResource(R.string.library_source_batch_disabled_done, msg.count)
+
+    is SourceSnackbarMessage.BatchDeleted ->
+        stringResource(R.string.library_source_batch_deleted_done, msg.count)
 }
 
 @Composable
@@ -358,147 +419,145 @@ internal fun LibraryScreenContent(
             color = YueJingThemeTokens.extendedColors.divider,
         )
 
+        val tokens = YueJingThemeTokens.extendedColors
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(vertical = 12.dp),
         ) {
-            // 本地导入区（保持不变）
+            // 分区一：本地文件
+            item(key = "local_header") {
+                YueJingSectionHeader(title = stringResource(R.string.library_local_section_title))
+            }
             item(key = "import_action") {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = MaterialTheme.shapes.medium,
+                    color = tokens.cardSurface,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Button(
-                            onClick = onImportClick,
+                    Column {
+                        YueJingSettingRow(
+                            title = stringResource(
+                                if (uiState.isImporting) R.string.library_importing else R.string.library_import_button,
+                            ),
+                            subtitle = stringResource(R.string.library_import_hint),
+                            leadingIcon = Icons.Default.Add,
                             enabled = !uiState.isImporting,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            if (uiState.isImporting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = stringResource(R.string.library_importing))
+                            showChevron = !uiState.isImporting,
+                            trailing = if (uiState.isImporting) {
+                                {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
                             } else {
-                                Text(text = stringResource(R.string.library_import_button))
+                                null
+                            },
+                            onClick = onImportClick,
+                        )
+                        val result = uiState.lastResult
+                        if (result != null) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = tokens.divider,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.library_import_summary,
+                                        result.imported,
+                                        result.reused,
+                                        result.failures.size,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (result.failures.isNotEmpty()) {
+                                    YueJingStatusBadge(
+                                        text = "${result.failures.size}",
+                                        tone = YueJingBadgeTone.Error,
+                                    )
+                                }
                             }
                         }
-                        Text(
-                            text = stringResource(R.string.library_import_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
 
             val result = uiState.lastResult
-            if (result != null) {
-                item(key = "import_summary") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.library_import_summary,
-                                    result.imported,
-                                    result.reused,
-                                    result.failures.size,
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
+            if (result != null && result.failures.isNotEmpty()) {
+                item(key = "failures_header") {
+                    Text(
+                        text = stringResource(R.string.library_import_failures_header),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    )
                 }
-
-                if (result.failures.isNotEmpty()) {
-                    item(key = "failures_header") {
-                        Text(
-                            text = stringResource(R.string.library_import_failures_header),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                    itemsIndexed(
-                        items = result.failures,
-                        key = { index, item -> "$index-${item.fileName}" },
-                    ) { _, failure ->
+                itemsIndexed(
+                    items = result.failures,
+                    key = { index, item -> "$index-${item.fileName}" },
+                ) { _, failure ->
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                         ImportFailureRow(failure = failure)
                     }
                 }
             }
 
-            // 远程书库区
+            // 分区二：远程书库
             item(key = "remote_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, start = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.library_remote_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    TextButton(onClick = onAddRemoteClick) {
-                        Text(
-                            text = stringResource(R.string.library_remote_add),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(12.dp))
+                YueJingSectionHeader(
+                    title = stringResource(R.string.library_remote_section_title),
+                    badgeText = if (uiState.remoteLibraries.isNotEmpty()) "${uiState.remoteLibraries.size}" else null,
+                    trailing = if (uiState.remoteLibraries.isNotEmpty()) {
+                        {
+                            TextButton(onClick = onAddRemoteClick) {
+                                Text(
+                                    text = stringResource(R.string.library_remote_add),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                )
             }
 
             if (uiState.remoteLibraries.isEmpty()) {
                 item(key = "remote_empty") {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = MaterialTheme.shapes.medium,
+                        color = tokens.cardSurface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.library_remote_empty_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = onAddRemoteClick,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(text = stringResource(R.string.library_remote_add))
-                            }
-                        }
+                        YueJingEmptyState(
+                            title = stringResource(R.string.library_remote_section_title),
+                            subtitle = stringResource(R.string.library_remote_empty_hint),
+                            actionLabel = stringResource(R.string.library_remote_add),
+                            onAction = onAddRemoteClick,
+                        )
                     }
                 }
             } else {
-                items(
+                itemsIndexed(
                     items = uiState.remoteLibraries,
-                    key = { "remote-${it.id}" },
-                ) { library ->
+                    key = { _, it -> "remote-${it.id}" },
+                ) { idx, library ->
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = tokens.divider,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
                     RemoteLibraryRow(
                         library = library,
                         onClick = { onOpenRemoteClick(library) },
@@ -508,53 +567,29 @@ internal fun LibraryScreenContent(
                 }
             }
 
-            // 书源区
+            // 分区三：书源管理
             item(key = "source_header") {
-                Text(
-                    text = stringResource(R.string.library_source_section_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                Spacer(modifier = Modifier.height(12.dp))
+                YueJingSectionHeader(
+                    title = stringResource(R.string.library_source_section_title),
                 )
             }
 
             item(key = "source_manage_entry") {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenBookSourcesClick),
+                    color = tokens.cardSurface,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.library_source_manage),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.library_source_count_summary,
-                                enabledSourceCount,
-                                totalSourceCount,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    YueJingSettingRow(
+                        title = stringResource(R.string.library_source_manage),
+                        leadingIcon = Icons.Default.Settings,
+                        trailingText = stringResource(
+                            R.string.library_source_count_summary,
+                            enabledSourceCount,
+                            totalSourceCount,
+                        ),
+                        onClick = onOpenBookSourcesClick,
+                    )
                 }
             }
         }

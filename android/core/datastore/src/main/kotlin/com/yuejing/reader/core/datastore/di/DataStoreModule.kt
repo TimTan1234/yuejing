@@ -21,6 +21,10 @@ annotation class ReaderSettingsStore
 @Retention(AnnotationRetention.BINARY)
 annotation class BookshelfPrefsStore
 
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class AppThemePrefsStore
+
 @Module
 @InstallIn(SingletonComponent::class)
 object DataStoreModule {
@@ -38,5 +42,13 @@ object DataStoreModule {
     fun provideBookshelfPreferencesDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create {
             context.preferencesDataStoreFile("bookshelf_prefs")
+        }
+
+    @Provides
+    @Singleton
+    @AppThemePrefsStore
+    fun provideAppThemePreferencesDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
+        PreferenceDataStoreFactory.create {
+            context.preferencesDataStoreFile("app_theme_prefs")
         }
 }

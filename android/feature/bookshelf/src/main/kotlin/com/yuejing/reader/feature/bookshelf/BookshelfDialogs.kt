@@ -1,7 +1,13 @@
 package com.yuejing.reader.feature.bookshelf
 
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
+import com.yuejing.reader.core.designsystem.component.YueJingToggleableRow
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,9 +87,9 @@ internal fun FolderDetailSheet(
     onBookClick: (Book) -> Unit,
     onBookLongClick: (ShelfItem.BookItem) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    var isEditingName by remember(groupItem.group.id) { mutableStateOf(false) }
-    var nameInput by remember(groupItem.group.id, groupItem.group.name) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isEditingName by rememberSaveable(groupItem.group.id) { mutableStateOf(false) }
+    var nameInput by rememberSaveable(groupItem.group.id, groupItem.group.name) {
         mutableStateOf(groupItem.group.name)
     }
 
@@ -92,72 +98,79 @@ internal fun FolderDetailSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.62f),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            Row(
+            val gridColumns = computeBookshelfColumns(maxWidth, columnGap = 14.dp)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .heightIn(max = (maxHeight * 0.85f).coerceAtLeast(240.dp)),
             ) {
-                if (isEditingName) {
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        singleLine = true,
-                        placeholder = { Text(stringResource(R.string.bookshelf_dialog_group_name_hint)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = {
-                            if (nameInput.isNotBlank()) {
-                                onRenameGroup(groupItem.group.id, nameInput)
-                            }
-                            isEditingName = false
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = stringResource(R.string.bookshelf_dialog_save),
-                            tint = MaterialTheme.colorScheme.primary,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isEditingName) {
+                        OutlinedTextField(
+                            value = nameInput,
+                            onValueChange = { nameInput = it },
+                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.bookshelf_dialog_group_name_hint)) },
+                            modifier = Modifier.weight(1f),
                         )
-                    }
-                } else {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = groupItem.group.name,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = stringResource(R.string.bookshelf_book_count, groupItem.books.size),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { isEditingName = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = stringResource(R.string.bookshelf_menu_rename_group),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                if (nameInput.isNotBlank()) {
+                                    onRenameGroup(groupItem.group.id, nameInput)
+                                }
+                                isEditingName = false
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = stringResource(R.string.bookshelf_dialog_save),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = groupItem.group.name,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(R.string.bookshelf_book_count, groupItem.books.size),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { isEditingName = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = stringResource(R.string.bookshelf_menu_rename_group),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-            }
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = YueJingThemeTokens.extendedColors.divider,
-            )
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = YueJingThemeTokens.extendedColors.divider,
+                )
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(gridColumns),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -176,6 +189,7 @@ internal fun FolderDetailSheet(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -637,17 +651,19 @@ internal fun MoveToGroupDialog(
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height((groups.size.coerceAtMost(5) * 48).dp),
+                            .heightIn(max = 280.dp),
                     ) {
                         items(groups, key = { it.id }) { group ->
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = YueJingSpacing.MinTouchTarget)
                                     .clickable {
                                         onSelectGroup(group.id)
                                         onDismiss()
                                     }
                                     .padding(vertical = 12.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.CenterStart,
                             ) {
                                 Text(
                                     text = group.name,
@@ -763,7 +779,7 @@ internal fun RemoveFromShelfDialog(
     onDismiss: () -> Unit,
     onConfirm: (deleteFiles: Boolean) -> Unit,
 ) {
-    var deleteFiles by remember { mutableStateOf(false) }
+    var deleteFiles by rememberSaveable(bookCount) { mutableStateOf(false) }
     YueJingDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -773,33 +789,17 @@ internal fun RemoveFromShelfDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(R.string.bookshelf_dialog_remove_message, bookCount),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { deleteFiles = !deleteFiles },
-                ) {
-                    Checkbox(
-                        checked = deleteFiles,
-                        onCheckedChange = { deleteFiles = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MaterialTheme.colorScheme.primary,
-                            checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.bookshelf_dialog_delete_files),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                YueJingToggleableRow(
+                    checked = deleteFiles,
+                    onCheckedChange = { deleteFiles = it },
+                    label = stringResource(R.string.bookshelf_dialog_delete_files),
+                )
             }
         },
         confirmButton = {

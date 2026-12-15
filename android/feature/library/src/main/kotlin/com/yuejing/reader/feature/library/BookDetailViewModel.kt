@@ -10,20 +10,27 @@ import androidx.navigation.toRoute
 import com.yuejing.reader.core.data.BookDetailRepository
 import com.yuejing.reader.core.data.DiscoveryRepository
 import com.yuejing.reader.core.data.OnlineBookRepository
+import com.yuejing.reader.core.data.ReaderComment
+import com.yuejing.reader.core.data.ReaderCommentsRepository
 import com.yuejing.reader.core.data.onlineBookKey
+import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.OnlineSearchGroup
 import com.yuejing.reader.core.model.OnlineSearchHit
+import com.yuejing.reader.core.model.OnlineSearchState
 import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
+import com.yuejing.reader.core.model.SourceType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,23 +41,92 @@ internal data class RankedBookDetail(
     val boardName: String,
 )
 
+internal sealed interface ReaderCommentsState {
+    data object Collapsed : ReaderCommentsState
+    data object Loading : ReaderCommentsState
+    data object Failed : ReaderCommentsState
+    data class Loaded(val items: List<ReaderComment>) : ReaderCommentsState
+}
+
+internal enum class SourceSearchOutcome { SEARCHING, SEARCH_FAILED, NO_SOURCES, ALL_REQUESTS_FAILED, NO_MATCH }
+
 internal data class BookDetailUiState(
+    val comments: ReaderCommentsState = ReaderCommentsState.Collapsed,
     val isLoading: Boolean = true,
     val shelfDetail: ShelfBookDetail? = null,
     val rankedDetail: RankedBookDetail? = null,
     val matchedGroup: OnlineSearchGroup? = null,
     val doneSources: Int = 0,
     val totalSources: Int = 0,
+    val failedSources: Int = 0,
     val searchFinished: Boolean = true,
+    /** The search itself threw; distinct from sources that answered with errors. */
+    val searchFailed: Boolean = false,
     val sourceSheetOpen: Boolean = false,
     val sourceSelection: SourceSelectionState = SourceSelectionState(),
     val isAdding: Boolean = false,
+    val tocSheetOpen: Boolean = false,
+    val tocLoading: Boolean = false,
+    val tocChapters: List<Chapter> = emptyList(),
+    val tocError: String? = null,
+    val changeSourceSheetOpen: Boolean = false,
+    val changeSourceSearchState: OnlineSearchState? = null,
+    val currentSourceId: String? = null,
+    val isChangingSource: Boolean = false,
+    val changeSourceError: String? = null,
 ) {
     val activeHit: OnlineSearchHit?
         get() = sourceSelection.resolveActiveHit(matchedGroup?.hits.orEmpty())
 
     val selectedHitMissing: Boolean
         get() = sourceSelection.selectedHitMissing
+
+    /**
+     * JJWXC remote details always keep one original-site entry: in the source row while searching,
+     * matched or shelved; otherwise (finished without a match) the bottom bar has it.
+     */
+    val originalSiteInSourceRow: Boolean
+        get() = rankedDetail?.book?.platform == DiscoveryPlatform.JJWXC &&
+            (shelfDetail != null || matchedGroup != null || !searchFinished)
+
+    /** The bottom bar offers the original site (with retry) only when the remote search ended without a match. */
+    val originalSiteInBottomBar: Boolean
+        get() = rankedDetail != null && shelfDetail == null && matchedGroup == null && searchFinished
+
+    /** What the source row says when there is no candidate; checked top-down. */
+    val sourceSearchOutcome: SourceSearchOutcome
+        get() = when {
+            !searchFinished -> SourceSearchOutcome.SEARCHING
+            searchFailed -> SourceSearchOutcome.SEARCH_FAILED
+            totalSources == 0 -> SourceSearchOutcome.NO_SOURCES
+            failedSources >= totalSources -> SourceSearchOutcome.ALL_REQUESTS_FAILED
+            else -> SourceSearchOutcome.NO_MATCH
+        }
+
+    /** Start or retry: clears progress, candidates, choice and the failure flag. */
+    fun withSearchStarted(): BookDetailUiState = copy(
+        matchedGroup = null,
+        doneSources = 0,
+        totalSources = 0,
+        failedSources = 0,
+        searchFinished = false,
+        searchFailed = false,
+        sourceSheetOpen = false,
+        sourceSelection = sourceSelection.reset(),
+    )
+
+    /** The search threw; candidates already received and the manual choice stay usable. */
+    fun withSearchFailed(): BookDetailUiState = copy(searchFinished = true, searchFailed = true)
+
+    /** Applies one search update; a manual selection stays locked to its sourceId + bookUrl. */
+    fun withSearchUpdate(matched: OnlineSearchGroup?, state: OnlineSearchState): BookDetailUiState = copy(
+        matchedGroup = matched,
+        doneSources = state.doneSources,
+        totalSources = state.totalSources,
+        failedSources = state.failedSources,
+        searchFinished = state.finished,
+        sourceSelection = sourceSelection.onHitsUpdated(matched?.hits.orEmpty()),
+    )
 }
 
 @HiltViewModel
@@ -60,6 +136,7 @@ internal class BookDetailViewModel @Inject constructor(
     private val bookDetailRepository: BookDetailRepository,
     private val discoveryRepository: DiscoveryRepository,
     private val onlineBookRepository: OnlineBookRepository,
+    private val commentsRepository: ReaderCommentsRepository,
 ) : ViewModel() {
     private val route: BookDetailRoute = savedStateHandle.toRoute<BookDetailRoute>()
     private val _uiState = MutableStateFlow(BookDetailUiState())
@@ -69,9 +146,36 @@ internal class BookDetailViewModel @Inject constructor(
     val toastEvents = _toastEvents.receiveAsFlow()
 
     private var searchJob: Job? = null
+    private var searchGeneration = 0
+    private var changeSourceJob: Job? = null
 
     init {
         loadDetail()
+    }
+
+    private var commentsJob: Job? = null
+
+    fun setCommentsExpanded(expanded: Boolean) {
+        val book = _uiState.value.rankedDetail?.book ?: return
+        if (!expanded) {
+            commentsJob?.cancel()
+            _uiState.update { it.copy(comments = ReaderCommentsState.Collapsed) }
+            return
+        }
+        if (commentsJob?.isActive == true) return
+        _uiState.update { it.copy(comments = ReaderCommentsState.Loading) }
+        commentsJob = viewModelScope.launch {
+            val result = try {
+                ReaderCommentsState.Loaded(commentsRepository.load(book))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ReaderCommentsState.Failed
+            }
+            _uiState.update {
+                if (it.rankedDetail?.book?.compositeId == book.compositeId) it.copy(comments = result) else it
+            }
+        }
     }
 
     private fun loadDetail() {
@@ -101,10 +205,7 @@ internal class BookDetailViewModel @Inject constructor(
                         rankedDetail = found,
                     )
                 }
-                // Only auto-search book sources for Qidian; JJWXC remote details keep original-site reading entry.
-                if (found != null && found.book.platform == DiscoveryPlatform.QIDIAN) {
-                    startAutoSourceSearch(found.book)
-                }
+                if (found != null) startAutoSourceSearch(found.book)
             } else {
                 _uiState.update { it.copy(isLoading = false) }
             }
@@ -131,36 +232,54 @@ internal class BookDetailViewModel @Inject constructor(
 
     private fun startAutoSourceSearch(ranked: RankedBook) {
         searchJob?.cancel()
-        val expectedKey = onlineBookKey(ranked.title, ranked.author)
-        _uiState.update {
-            it.copy(
-                matchedGroup = null,
-                doneSources = 0,
-                totalSources = 0,
-                searchFinished = false,
-                sourceSheetOpen = false,
-                sourceSelection = it.sourceSelection.reset(),
-            )
-        }
+        val generation = ++searchGeneration
+        _uiState.update { it.withSearchStarted() }
         searchJob = viewModelScope.launch {
-            onlineBookRepository.search(ranked.title).collect { state ->
-                val matched = state.groups.firstOrNull { group ->
-                    group.bookKey == expectedKey ||
-                        (group.name.trim() == ranked.title.trim() && group.author.trim() == ranked.author.trim())
+            matchSourceSearch(ranked)
+                // Only search errors land here; shelf loading below is handled on its own.
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    if (generation == searchGeneration) _uiState.update { it.withSearchFailed() }
                 }
-                _uiState.update { current ->
-                    val updatedSelection = current.sourceSelection.onHitsUpdated(matched?.hits.orEmpty())
-                    current.copy(
-                        matchedGroup = matched,
-                        doneSources = state.doneSources,
-                        totalSources = state.totalSources,
-                        searchFinished = state.finished,
-                        sourceSelection = updatedSelection,
-                    )
+                .collect { (matched, state) ->
+                    if (generation != searchGeneration) return@collect
+                    _uiState.update { it.withSearchUpdate(matched, state) }
+                    val shelfBookId = matched?.shelfBookId
+                    if (shelfBookId != null && _uiState.value.shelfDetail == null) {
+                        // Already on the shelf: show it as such and stop searching instead of adding again.
+                        // A failed load keeps the candidates; "开始阅读" still opens the existing shelf id.
+                        val loaded = try {
+                            bookDetailRepository.load(shelfBookId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (loaded != null && generation == searchGeneration) {
+                            finishSearch()
+                            _uiState.update { it.copy(shelfDetail = loaded, sourceSheetOpen = false) }
+                        }
+                    }
                 }
-            }
         }
     }
+
+    /**
+     * JJWXC uses the exact title + author search, filtered before loose author merging.
+     * Qidian keeps the original keyword search and group match.
+     */
+    private fun matchSourceSearch(ranked: RankedBook): Flow<Pair<OnlineSearchGroup?, OnlineSearchState>> =
+        if (ranked.platform == DiscoveryPlatform.JJWXC) {
+            onlineBookRepository.searchExact(ranked.title, ranked.author).map { it.groups.firstOrNull() to it }
+        } else {
+            val expectedKey = onlineBookKey(ranked.title, ranked.author)
+            onlineBookRepository.search(ranked.title).map { state ->
+                state.groups.firstOrNull { group ->
+                    group.bookKey == expectedKey ||
+                        (group.name.trim() == ranked.title.trim() && group.author.trim() == ranked.author.trim())
+                } to state
+            }
+        }
 
     fun retrySourceSearch() {
         val ranked = _uiState.value.rankedDetail?.book ?: return
@@ -178,6 +297,130 @@ internal class BookDetailViewModel @Inject constructor(
         _uiState.update { it.copy(sourceSheetOpen = false) }
     }
 
+    fun openTocSheet() {
+        val bookId = _uiState.value.shelfDetail?.book?.id ?: return
+        _uiState.update {
+            it.copy(
+                tocSheetOpen = true,
+                tocLoading = it.tocChapters.isEmpty(),
+                tocError = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val chapters = bookDetailRepository.loadChapters(bookId)
+                _uiState.update {
+                    it.copy(
+                        tocLoading = false,
+                        tocChapters = chapters,
+                        tocError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        tocLoading = false,
+                        tocError = e.userMessage(appContext),
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissTocSheet() {
+        _uiState.update { it.copy(tocSheetOpen = false, tocError = null) }
+    }
+
+    fun openChangeSource() {
+        val shelf = _uiState.value.shelfDetail ?: return
+        if (shelf.book.sourceType != SourceType.BOOK_SOURCE) return
+        val bookId = shelf.book.id
+        changeSourceJob?.cancel()
+        _uiState.update {
+            it.copy(
+                changeSourceSheetOpen = true,
+                isChangingSource = false,
+                changeSourceError = null,
+                changeSourceSearchState = OnlineSearchState(
+                    keyword = shelf.book.title,
+                    groups = emptyList(),
+                    doneSources = 0,
+                    totalSources = 0,
+                    failedSources = 0,
+                    finished = false,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val currentId = runCatching { onlineBookRepository.currentSourceId(bookId) }.getOrNull()
+            _uiState.update { it.copy(currentSourceId = currentId) }
+        }
+        changeSourceJob = viewModelScope.launch {
+            onlineBookRepository.findSources(bookId)
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    _uiState.update { state ->
+                        state.copy(
+                            changeSourceError = e.userMessage(appContext),
+                            changeSourceSearchState = state.changeSourceSearchState?.copy(finished = true),
+                        )
+                    }
+                }
+                .collect { searchState ->
+                    _uiState.update { it.copy(changeSourceSearchState = searchState) }
+                }
+        }
+    }
+
+    fun dismissChangeSource() {
+        if (_uiState.value.isChangingSource) return
+        changeSourceJob?.cancel()
+        changeSourceJob = null
+        _uiState.update {
+            it.copy(
+                changeSourceSheetOpen = false,
+                changeSourceError = null,
+            )
+        }
+    }
+
+    fun selectChangeSource(hit: OnlineSearchHit) {
+        val state = _uiState.value
+        val bookId = state.shelfDetail?.book?.id ?: return
+        if (state.isChangingSource || hit.sourceId == state.currentSourceId) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isChangingSource = true, changeSourceError = null) }
+            try {
+                onlineBookRepository.changeSource(bookId, hit)
+                changeSourceJob?.cancel()
+                changeSourceJob = null
+                val refreshed = bookDetailRepository.load(bookId)
+                _uiState.update { current ->
+                    current.copy(
+                        changeSourceSheetOpen = false,
+                        isChangingSource = false,
+                        changeSourceError = null,
+                        currentSourceId = hit.sourceId,
+                        shelfDetail = refreshed ?: current.shelfDetail,
+                        tocChapters = emptyList(),
+                    )
+                }
+                _toastEvents.trySend(SOURCE_CHANGED_SIGNAL)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isChangingSource = false,
+                        changeSourceError = e.userMessage(appContext),
+                    )
+                }
+            }
+        }
+    }
+
     fun selectHit(hit: OnlineSearchHit) {
         if (_uiState.value.isAdding) return
         _uiState.update { it.copy(sourceSelection = it.sourceSelection.onUserSelect(hit)) }
@@ -193,6 +436,7 @@ internal class BookDetailViewModel @Inject constructor(
         val group = state.matchedGroup ?: return
         val existingId = group.shelfBookId
         if (existingId != null && openReaderAfter) {
+            finishSearch()
             onOpenReader(existingId)
             return
         }
@@ -209,6 +453,8 @@ internal class BookDetailViewModel @Inject constructor(
             _uiState.update { it.copy(isAdding = true) }
             try {
                 val newBookId = onlineBookRepository.addToShelf(hit)
+                // Late search results must not overwrite the shelved state.
+                finishSearch()
                 val loaded = bookDetailRepository.load(newBookId)
                 _uiState.update {
                     it.copy(
@@ -232,18 +478,24 @@ internal class BookDetailViewModel @Inject constructor(
         }
     }
 
-    fun cancelSearch() {
+    /** Stops the search and drops its late results; the UI never stays in "searching". */
+    private fun finishSearch() {
+        searchGeneration++
         searchJob?.cancel()
         searchJob = null
+        _uiState.update { it.copy(searchFinished = true) }
     }
 
     override fun onCleared() {
+        searchJob?.cancel()
+        changeSourceJob?.cancel()
+        commentsJob?.cancel()
         super.onCleared()
-        cancelSearch()
     }
 
     companion object {
         const val ADDED_SIGNAL = "__ADDED_TO_SHELF__"
         const val SOURCE_INVALID_SIGNAL = "__SELECTED_SOURCE_INVALID__"
+        const val SOURCE_CHANGED_SIGNAL = "__SOURCE_CHANGED__"
     }
 }

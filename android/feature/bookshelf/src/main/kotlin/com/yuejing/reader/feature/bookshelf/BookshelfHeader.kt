@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -75,6 +77,7 @@ internal fun BookshelfBrandHeader(
     val tokens = YueJingThemeTokens.extendedColors
     val ink = tokens.shelfWallpaperBackdrop
     val isLargeFont = LocalDensity.current.fontScale >= 1.25f
+    val placeRecentBelowImage = isLargeFont || headerHeight < 190.dp
 
     Column(
         modifier = Modifier
@@ -109,7 +112,7 @@ internal fun BookshelfBrandHeader(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
-                        if (recentBook != null && !isLargeFont) {
+                        if (recentBook != null && !placeRecentBelowImage) {
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
                                 0.54f to Color.Transparent,
@@ -209,7 +212,7 @@ internal fun BookshelfBrandHeader(
                 }
             }
 
-            if (recentBook != null && !isLargeFont) {
+            if (recentBook != null && !placeRecentBelowImage) {
                 RecentReadingSection(
                     bookItem = recentBook,
                     onContinueReading = onContinueReading,
@@ -225,7 +228,7 @@ internal fun BookshelfBrandHeader(
             }
         }
 
-        if (recentBook != null && isLargeFont) {
+        if (recentBook != null && placeRecentBelowImage) {
             RecentReadingSection(
                 bookItem = recentBook,
                 onContinueReading = onContinueReading,
@@ -376,93 +379,139 @@ internal fun RecentReadingSection(
     val tokens = YueJingThemeTokens.extendedColors
     val chapterTitle = bookItem.lastChapterTitle?.trim()?.takeIf { it.isNotEmpty() }
     val statusText = bookReadStatusText(bookItem.book.readStatus, bookItem.progressPercent)
+    val fontScale = LocalDensity.current.fontScale
+    val cardShape = RoundedCornerShape(12.dp)
 
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(tokens.shelfRecentCardBackground.copy(alpha = 0.56f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.16f), cardShape)
+            .clickable(onClick = onContinueReading)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onContinueReading)
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = bookItem.book.title,
-                style = TextStyle(
-                    fontSize = 16.sp,
-                    lineHeight = 21.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = tokens.shelfHeaderText,
-                    shadow = Shadow(
-                        color = tokens.shelfWallpaperBackdrop.copy(alpha = 0.65f),
-                        offset = Offset(0f, 1f),
-                        blurRadius = 4f,
-                    ),
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (chapterTitle != null) {
+        val stackButtonBelow = maxWidth < 290.dp || fontScale >= 1.5f
+
+        val infoRow: @Composable (Modifier) -> Unit = { rowModifier ->
+            Row(
+                modifier = rowModifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                BookCover(
+                    title = bookItem.book.title,
+                    author = bookItem.book.author,
+                    coverPath = bookItem.coverPath,
+                    modifier = Modifier
+                        .width(36.dp)
+                        .clearAndSetSemantics {},
+                    cornerRadius = 6.dp,
+                    compact = true,
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
                     Text(
-                        text = chapterTitle,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = tokens.shelfHeaderSubtext,
+                        text = bookItem.book.title,
+                        style = TextStyle(
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = tokens.shelfHeaderText,
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Text(
-                        text = " · ",
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = tokens.shelfHeaderSubtext,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (chapterTitle != null) {
+                            Text(
+                                text = chapterTitle,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = tokens.shelfHeaderSubtext,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(
+                                text = " · ",
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = tokens.shelfHeaderSubtext,
+                            )
+                        }
+                        Text(
+                            text = statusText,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = tokens.shelfHeaderSubtext,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
-                Text(
-                    text = statusText,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = tokens.shelfHeaderSubtext,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
-        Spacer(modifier = Modifier.width(12.dp))
-        Box(
-            modifier = Modifier
-                .heightIn(min = YueJingSpacing.MinTouchTarget)
-                .clip(CircleShape)
-                .clickable(onClick = onContinueReading),
-            contentAlignment = Alignment.Center,
-        ) {
+
+        val continueButton: @Composable () -> Unit = {
             Box(
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
+                    .heightIn(min = YueJingSpacing.MinTouchTarget)
                     .clip(CircleShape)
-                    .background(tokens.shelfRecentButtonContainer)
-                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                    .clickable(onClick = onContinueReading),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(
-                        if (bookItem.book.readStatus == ReadStatus.FINISHED) {
-                            R.string.bookshelf_open
-                        } else {
-                            R.string.bookshelf_continue_reading
-                        },
-                    ),
-                    color = tokens.shelfRecentButtonContent,
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .clip(CircleShape)
+                        .background(tokens.shelfRecentButtonContainer)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (bookItem.book.readStatus == ReadStatus.FINISHED) {
+                                R.string.bookshelf_open
+                            } else {
+                                R.string.bookshelf_continue_reading
+                            },
+                        ),
+                        color = tokens.shelfRecentButtonContent,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        if (stackButtonBelow) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                infoRow(Modifier.fillMaxWidth())
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    continueButton()
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                infoRow(Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(10.dp))
+                continueButton()
             }
         }
     }

@@ -1,0 +1,13 @@
+<resources>
+    <string name="reader_comments_jinjiang">晋江读者评论</string>
+    <string name="reader_comments_qidian">起点书友讨论</string>
+    <string name="reader_comments_spoiler">可能含剧透</string>
+    <string name="reader_comments_chapter">第 %1$d 章</string>
+    <string name="reader_comments_empty">暂无可展示的评论</string>
+    <string name="reader_discussions_empty">暂无可展示的讨论</string>
+    <string name="reader_comments_failed">暂时无法加载，请稍后重试或前往原站查看。</string>
+    <string name="reader_comments_open_jinjiang">前往晋江评论区</string>
+    <string name="reader_comments_open_qidian">前往起点作品页</string>
+    <string name="reader_comments_open_item">原站查看 ↗</string>
+    <string name="reader_comments_open_item_cd">在原站打开这条评论</string>
+</resources>

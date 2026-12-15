@@ -26,11 +26,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.ShelfItem
+
+/**
+ * 书架首页与分组详情共用的自适应列数计算（16dp 两侧留白，单本最小宽 96dp）。
+ */
+internal fun computeBookshelfColumns(availableWidth: Dp, columnGap: Dp = 28.dp): Int =
+    ((availableWidth - 32.dp + columnGap) / (96.dp + columnGap))
+        .toInt()
+        .coerceIn(if (availableWidth < 320.dp) 2 else 3, 8)
 
 /**
  * 书架宫格的一行（按可用宽度调整列数，外边距 16dp、列间距 28dp，同一排封面顶边对齐）。
@@ -142,13 +152,18 @@ internal fun BookGridCardVisual(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(40.dp)
-                        .clickable(onClickLabel = stringResource(R.string.bookshelf_more_actions), onClick = onMoreClick),
-                    contentAlignment = Alignment.Center,
+                        .size(YueJingSpacing.MinTouchTarget)
+                        .clickable(
+                            onClickLabel = stringResource(R.string.bookshelf_more_actions),
+                            onClick = onMoreClick,
+                        ),
+                    contentAlignment = Alignment.BottomEnd,
                 ) {
                     Row(
-                        Modifier.background(tokens.shelfHeaderActionBackdrop, CircleShape)
-                            .padding(horizontal = 4.dp, vertical = 5.dp),
+                        Modifier
+                            .padding(6.dp)
+                            .background(tokens.shelfHeaderActionBackdrop, CircleShape)
+                            .padding(horizontal = 5.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         repeat(3) {

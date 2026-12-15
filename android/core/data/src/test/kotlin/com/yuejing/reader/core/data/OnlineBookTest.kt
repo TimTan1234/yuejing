@@ -53,7 +53,7 @@ class OnlineGroupingTest {
             ArrivedHit(1, 0, hit("s1", "斗罗大陆二")),
             ArrivedHit(2, 1, hit("s2", "斗罗大陆", cover = "c2")),
             ArrivedHit(0, 2, hit("s0", " 斗罗大陆 ")),
-            ArrivedHit(1, 3, hit("s1", "斗罗大陆二")),
+            ArrivedHit(1, 3, hit("s1", "斗罗大陆二", bookUrl = "u2")),
             ArrivedHit(2, 4, hit("s2", "斗罗大陆二")),
             ArrivedHit(0, 5, hit("s0", "2024年第21期")),
             ArrivedHit(1, 6, hit("s1", "2024年第21期")),
@@ -106,6 +106,22 @@ class OnlineGroupingTest {
             ArrivedHit(0, 3, hit("a", "丙x")),
         )
         assertEquals(listOf("乙x", "甲x", "丙x"), groupHits("x", arrived, emptyMap()).map { it.name })
+    }
+
+    @Test
+    fun deduplicatesHitsBySourceIdAndBookUrlKeepingPriority() {
+        val arrived = listOf(
+            ArrivedHit(0, 0, hit("A", "诡秘之主", author = "乌贼", cover = "first", bookUrl = "1")),
+            ArrivedHit(0, 1, hit("A", "诡秘之主", author = "乌贼", cover = "dup", bookUrl = "1")),
+            ArrivedHit(0, 2, hit("A", "诡秘之主", author = "乌贼", cover = "second", bookUrl = "2")),
+            ArrivedHit(1, 3, hit("B", "诡秘之主", author = "乌贼", cover = "other", bookUrl = "1")),
+        )
+        val groups = groupHits("诡秘之主", arrived, emptyMap())
+        assertEquals(1, groups.size)
+        val hits = groups[0].hits
+        assertEquals(3, hits.size)
+        assertEquals(listOf("A" to "1", "A" to "2", "B" to "1"), hits.map { it.sourceId to it.bookUrl })
+        assertEquals("first", hits[0].coverUrl)
     }
 
     @Test

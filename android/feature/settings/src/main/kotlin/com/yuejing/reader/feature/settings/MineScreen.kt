@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,7 @@ import com.yuejing.reader.core.designsystem.theme.ReportStatusBarAppearance
 import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
+import com.yuejing.reader.core.model.ThemePreferences
 
 @Composable
 fun MineScreen(
@@ -116,6 +118,7 @@ fun MineScreen(
             MinePage.Home -> MineHomeContent(
                 appearance = appearance,
                 onAppearance = onAppearance,
+                themePreferences = uiState.themePreferences,
                 todayEpochDay = uiState.todayEpochDay,
                 overview = uiState.overview,
                 onNavigate = viewModel::navigateTo,
@@ -158,6 +161,17 @@ fun MineScreen(
             MinePage.About -> AboutPage(
                 onBack = { viewModel.navigateBack() },
             )
+
+            MinePage.ThemeConfig -> ThemeConfigPage(
+                preferences = uiState.themePreferences,
+                onBack = { viewModel.navigateBack() },
+                onSelectLightTheme = viewModel::selectLightTheme,
+                onSelectDarkTheme = viewModel::selectDarkTheme,
+                onImportJson = viewModel::importThemeJson,
+                onReadFileUri = viewModel::readTextFromUri,
+                onDeleteTheme = viewModel::deleteTheme,
+                onExportThemeJson = viewModel::exportThemeJson,
+            )
         }
     }
 }
@@ -166,12 +180,20 @@ fun MineScreen(
 private fun MineHomeContent(
     appearance: AppAppearance,
     onAppearance: (AppAppearance) -> Unit,
+    themePreferences: ThemePreferences,
     todayEpochDay: Long,
     overview: ReadingOverview,
     onNavigate: (MinePage) -> Unit,
     onScrolledPastHeaderChanged: (Boolean) -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
+    val isDarkActive = when (appearance) {
+        AppAppearance.SYSTEM -> isSystemInDarkTheme()
+        AppAppearance.LIGHT -> false
+        AppAppearance.DARK -> true
+    }
+    val activeThemeSummary = themePreferences.activeTheme(isDark = isDarkActive)?.themeName
+        ?: stringResource(R.string.mine_theme_default_name)
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
@@ -324,6 +346,44 @@ private fun MineHomeContent(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        }
+                    }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = tokens.divider,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onNavigate(MinePage.ThemeConfig) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.mine_theme_entry),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = activeThemeSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
