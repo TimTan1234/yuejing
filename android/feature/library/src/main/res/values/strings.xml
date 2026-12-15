@@ -327,6 +327,16 @@
     <string name="book_detail_progress_chapter_num">读至第 %1$d 章</string>
     <string name="book_detail_progress_finished">已读完</string>
     <string name="book_detail_opened_no_progress">已打开 · 暂无阅读进度</string>
+    <string name="book_detail_last_read">最近阅读：%1$s</string>
+    <string name="book_detail_toc_all">完整目录</string>
+    <string name="book_detail_current_chapter">当前</string>
+    <string name="book_detail_recent_annotations">最近标注</string>
+    <string name="book_detail_bookmark">书签</string>
+    <string name="book_detail_note">笔记</string>
+    <string name="book_detail_toc_ranked_unavailable">榜单未提供章节目录，选择书源并加入书架后可查看</string>
+    <string name="book_detail_toc_shelf_unavailable">当前书籍暂无可用章节目录</string>
+    <string name="book_detail_extra_info">作品信息</string>
+    <string name="book_detail_unread">尚未开始阅读</string>
     <string name="book_detail_source_invalid">已选书源已失效，请重新选择</string>
     <string name="book_detail_change_source">换源</string>
     <string name="book_detail_change_source_title">切换书源</string>

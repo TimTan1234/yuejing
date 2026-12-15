@@ -54,6 +54,7 @@ internal fun DetailHeader(
     title: String,
     author: String,
     coverModel: Any?,
+    meta: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -147,6 +148,15 @@ internal fun DetailHeader(
                             Text(
                                 text = author,
                                 style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.detailHeaderSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = tokens.detailHeaderSecondary,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,

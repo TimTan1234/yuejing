@@ -137,6 +137,15 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
     suspend fun getByBookId(bookId: String): List<ChapterEntity>
 
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId AND chapterIndex BETWEEN :startIndex AND :endIndex ORDER BY chapterIndex ASC")
+    suspend fun getByIndexRange(bookId: String, startIndex: Int, endIndex: Int): List<ChapterEntity>
+
+    @Query("SELECT COUNT(*) FROM chapters WHERE bookId = :bookId")
+    suspend fun countByBookId(bookId: String): Int
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex DESC LIMIT 1")
+    suspend fun getLastByBookId(bookId: String): ChapterEntity?
+
     @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY chapterIndex ASC")
     fun observeByBookId(bookId: String): Flow<List<ChapterEntity>>
 }

@@ -84,13 +84,15 @@ import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import java.util.Locale
-import kotlin.math.roundToInt
+import java.util.Date
+import java.text.DateFormat
 
 @Composable
 fun BookDetailScreen(
     onBack: () -> Unit,
     onReadBook: (String) -> Unit,
     onReadChapter: (bookId: String, chapterIndex: Int) -> Unit,
+    onReadAnnotation: (bookId: String, chapterIndex: Int, charOffset: Int) -> Unit,
     modifier: Modifier = Modifier,
     onManualSearch: (String) -> Unit = {},
     onManageSources: () -> Unit = {},
@@ -200,6 +202,27 @@ fun BookDetailScreen(
                 val cleanedIntro = remember(rawIntro, title) { cleanIntro(rawIntro, title) }
                 val showSourceRow = (shelfDetail != null && shelfDetail.book.sourceType == SourceType.BOOK_SOURCE) ||
                     (shelfDetail == null && rankedDetail != null) || uiState.originalSiteInSourceRow
+                val headerMeta = if (shelfDetail != null) {
+                    buildList {
+                        add(sourceFormatLabel(shelfDetail.book.sourceType))
+                        shelfDetail.fileSize?.let(::formatFileSize)?.takeIf(String::isNotBlank)?.let(::add)
+                        add(stringResource(R.string.book_detail_on_shelf_check))
+                    }.joinToString(stringResource(R.string.discovery_meta_separator))
+                } else {
+                    rankedDetail?.let { detail ->
+                        val platform = stringResource(
+                            if (detail.book.platform == com.yuejing.reader.core.model.DiscoveryPlatform.QIDIAN) {
+                                R.string.discovery_platform_qidian
+                            } else R.string.discovery_platform_jjwxc,
+                        )
+                        listOf(platform, detail.book.status.takeIf { it.isNotBlank() },
+                            if (uiState.existingBookId != null) stringResource(R.string.book_detail_on_shelf_check) else null)
+                            .filterNotNull().joinToString(stringResource(R.string.discovery_meta_separator))
+                    }.orEmpty()
+                }
+                val recentAnnotations = remember(uiState.bookmarks, uiState.highlightNotes) {
+                    recentDetailAnnotations(uiState.bookmarks, uiState.highlightNotes)
+                }
 
                 Box(
                     modifier = Modifier
@@ -218,54 +241,84 @@ fun BookDetailScreen(
                                 title = title,
                                 author = author,
                                 coverModel = coverModel,
+                                meta = headerMeta,
                                 onBack = onBack,
                             )
                         }
 
-                        item(key = "progress_or_status") {
-                            DetailProgressAndStatusStrip(
-                                shelfDetail = shelfDetail,
-                                rankedDetail = rankedDetail,
+                        if (shelfDetail != null) {
+                            item(key = "shelf_decision") {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    thickness = 0.5.dp,
+                                    color = tokens.divider,
+                                )
+                                DetailProgressAndStatusStrip(
+                                    shelfDetail = shelfDetail,
+                                    rankedDetail = rankedDetail,
+                                )
+                            }
+                            if (shelfDetail.chapterCount > 0) {
+                                item(key = "toc_preview") {
+                                    HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
+                                    DetailChapterPreview(
+                                        chapters = uiState.chapterPreview,
+                                        chapterCount = shelfDetail.chapterCount,
+                                        lastChapterTitle = shelfDetail.lastChapterTitle,
+                                        newChapterCount = shelfDetail.newChapterCount,
+                                        currentIndex = shelfDetail.progressChapterIndex,
+                                        onOpenToc = vm::openTocSheet,
+                                        onReadChapter = { index -> onReadChapter(shelfDetail.book.id, index) },
+                                    )
+                                }
+                            } else {
+                                item(key = "toc_unavailable") {
+                                    DetailUnavailableToc(stringResource(R.string.book_detail_toc_shelf_unavailable))
+                                }
+                            }
+                            if (recentAnnotations.isNotEmpty()) {
+                                item(key = "recent_annotations") {
+                                    HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
+                                    DetailRecentAnnotations(
+                                        items = recentAnnotations,
+                                        onReadAnnotation = { index, offset -> onReadAnnotation(shelfDetail.book.id, index, offset) },
+                                    )
+                                }
+                            }
+                        } else if (rankedDetail != null) {
+                            item(key = "ranked_decision") {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    thickness = 0.5.dp,
+                                    color = tokens.divider,
+                                )
+                                DetailRankedDecisionSection(book = rankedDetail.book, boardName = rankedDetail.boardName)
+                                if (cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro)
+                            }
+                            item(key = "toc_unavailable") {
+                                DetailUnavailableToc(stringResource(R.string.book_detail_toc_ranked_unavailable))
+                            }
+                        }
+
+                        if (showSourceRow) item(key = "book_source") {
+                            HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
+                            DetailBookSourceRow(
+                                uiState = uiState,
+                                onOpenSourceSheet = vm::openSourceSheet,
+                                onOpenChangeSource = vm::openChangeSource,
+                                onRetrySearch = vm::retrySourceSearch,
                             )
                         }
 
-                        if (showSourceRow) {
-                            item(key = "book_source") {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
-                                )
-                                DetailBookSourceRow(
-                                    uiState = uiState,
-                                    onOpenSourceSheet = vm::openSourceSheet,
-                                    onOpenChangeSource = vm::openChangeSource,
-                                    onRetrySearch = vm::retrySourceSearch,
-                                )
-                            }
+                        if (shelfDetail != null && cleanedIntro.isNotBlank()) item(key = "intro") {
+                            HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
+                            DetailIntroSection(intro = cleanedIntro)
                         }
 
                         if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {
-                            item(key = "ranked_extra_meta") {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
-                                )
+                            item(key = "extra_metadata") {
+                                HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
                                 DetailExtraRankedMetadataSection(book = rankedDetail.book)
-                            }
-                        }
-
-                        if (cleanedIntro.isNotBlank()) {
-                            item(key = "intro") {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
-                                )
-                                DetailIntroSection(
-                                    intro = cleanedIntro,
-                                )
                             }
                         }
 
@@ -284,21 +337,6 @@ fun BookDetailScreen(
                             }
                         }
 
-                        if (shelfDetail != null && shelfDetail.chapterCount > 0) {
-                            item(key = "toc") {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
-                                )
-                                DetailTocRow(
-                                    chapterCount = shelfDetail.chapterCount,
-                                    lastChapterTitle = shelfDetail.lastChapterTitle,
-                                    newChapterCount = shelfDetail.newChapterCount,
-                                    onClick = vm::openTocSheet,
-                                )
-                            }
-                        }
                     }
 
                     if (isScrolledPastHero) {
@@ -618,22 +656,32 @@ private fun DetailProgressAndStatusStrip(
             }
 
             BookReadingProgressState.UNREAD -> {
+                Text(stringResource(R.string.book_detail_unread),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 val metaTokens = buildUnreadMetaTokens(shelfDetail, rankedDetail)
                 if (metaTokens.isNotEmpty()) {
                     DetailMetaChipsRow(metaTokens)
                 }
             }
         }
+        shelfDetail?.book?.lastReadAt?.let { timestamp ->
+            Text(
+                text = stringResource(R.string.book_detail_last_read, DateFormat.getDateTimeInstance().format(Date(timestamp))),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailMetaChipsRow(metaTokens: List<String>) {
     val tokens = YueJingThemeTokens.extendedColors
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         metaTokens.forEach { label ->
             Text(
@@ -651,14 +699,123 @@ private fun DetailMetaChipsRow(metaTokens: List<String>) {
 }
 
 @Composable
+private fun DetailChapterPreview(
+    chapters: List<Chapter>,
+    chapterCount: Int,
+    lastChapterTitle: String?,
+    newChapterCount: Int,
+    currentIndex: Int?,
+    onOpenToc: () -> Unit,
+    onReadChapter: (Int) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val tokens = YueJingThemeTokens.extendedColors
+    Column(Modifier.fillMaxWidth().background(tokens.cardSurface)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenToc)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.book_detail_toc_title), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.book_detail_toc_summary, chapterCount),
+                modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant)
+            Text(stringResource(R.string.book_detail_toc_all), style = MaterialTheme.typography.labelLarge,
+                color = colors.primary)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+        }
+        if (!lastChapterTitle.isNullOrBlank()) {
+            Text(stringResource(R.string.online_search_latest_chapter, lastChapterTitle),
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (newChapterCount > 0) {
+            Text(stringResource(R.string.book_detail_new_chapters, newChapterCount),
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.labelSmall, color = colors.primary)
+        }
+        if (chapters.isNotEmpty()) {
+            chapters.forEach { chapter ->
+                val current = chapter.index == currentIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = YueJingSpacing.MinTouchTarget)
+                        .clickable { onReadChapter(chapter.index) }
+                        .padding(horizontal = 20.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(chapter.title, modifier = Modifier.weight(1f),
+                        style = if (current) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (current) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (current) Text(stringResource(R.string.book_detail_current_chapter),
+                        style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailUnavailableToc(reason: String) {
+    HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, YueJingThemeTokens.extendedColors.divider)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.book_detail_toc_title), style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DetailRecentAnnotations(items: List<RecentAnnotation>, onReadAnnotation: (Int, Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tokens = YueJingThemeTokens.extendedColors
+    Column(
+        Modifier.fillMaxWidth().background(tokens.cardSurface).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(stringResource(R.string.book_detail_recent_annotations), style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        items.forEach { item ->
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onReadAnnotation(item.chapterIndex, item.charOffset) }
+                    .background(tokens.pageBackground)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(if (item.isBookmark) R.string.book_detail_bookmark else R.string.book_detail_note),
+                    style = MaterialTheme.typography.labelSmall, color = colors.primary,
+                )
+                Text(item.chapterTitle, style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium, color = colors.onSurface, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                if (item.preview.isNotBlank()) Text(item.preview, style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
 private fun DetailIntroSection(
     intro: String,
     modifier: Modifier = Modifier,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
-    var expanded by remember { mutableStateOf(false) }
-    var canExpand by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable(intro) { mutableStateOf(false) }
+    var canExpand by remember(intro) { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -679,7 +836,7 @@ private fun DetailIntroSection(
             style = MaterialTheme.typography.bodyMedium,
             lineHeight = 23.sp,
             color = colors.onSurfaceVariant,
-            maxLines = if (expanded) Int.MAX_VALUE else 4,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { result ->
                 if (!expanded) {
@@ -699,70 +856,13 @@ private fun DetailIntroSection(
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.primary,
                     modifier = Modifier
+                        .heightIn(min = YueJingSpacing.MinTouchTarget)
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { expanded = !expanded }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun DetailTocRow(
-    chapterCount: Int,
-    lastChapterTitle: String?,
-    newChapterCount: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = YueJingThemeTokens.extendedColors
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = YueJingSpacing.MinTouchTarget)
-            .background(tokens.cardSurface)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.book_detail_toc_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onSurface,
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        val summary = if (!lastChapterTitle.isNullOrBlank()) {
-            stringResource(R.string.book_detail_toc_summary_latest, chapterCount, lastChapterTitle)
-        } else {
-            stringResource(R.string.book_detail_toc_summary, chapterCount)
-        }
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (newChapterCount > 0) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(R.string.book_detail_new_chapters, newChapterCount),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.primary,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-        Spacer(modifier = Modifier.width(4.dp))
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
     }
 }
 
@@ -780,12 +880,7 @@ private fun buildUnreadMetaTokens(
                 ?.distinct()
                 ?.take(3)
                 .orEmpty()
-        } else {
-            listOfNotNull(
-                sourceFormatLabel(shelfDetail.book.sourceType),
-                shelfDetail.fileSize?.let(::formatFileSize)?.takeIf { it.isNotBlank() },
-            )
-        }
+        } else emptyList()
     }
     if (rankedDetail != null) {
         return listOfNotNull(
@@ -815,15 +910,33 @@ private fun formatFileSize(bytes: Long): String {
 }
 
 private fun hasExtraRankedDetailMetadata(book: RankedBook): Boolean =
-    book.tags.isNotEmpty() ||
-        book.wordCountText.isNotBlank() ||
-        book.wordCount != null ||
+    book.category.isNotBlank() ||
+        book.tags.isNotEmpty() ||
         book.favoriteCount != null ||
         book.nutritionCount != null ||
         book.protagonist.isNotBlank() ||
         book.viewpoint.isNotBlank() ||
-        book.style.isNotBlank() ||
-        book.lastChapterUpdatedAt.isNotBlank()
+        book.style.isNotBlank()
+
+@Composable
+private fun DetailRankedDecisionSection(book: RankedBook, boardName: String) {
+    val colors = MaterialTheme.colorScheme
+    val wordText = book.wordCountText.ifBlank {
+        book.wordCount?.let { count ->
+            if (count >= 10_000) String.format(Locale.US, "%.1f万字", count / 10_000.0) else "${count}字"
+        }.orEmpty()
+    }
+    val summary = listOfNotNull(
+        wordText.takeIf(String::isNotBlank),
+        book.lastChapterUpdatedAt.takeIf(String::isNotBlank)?.let {
+            "${stringResource(R.string.book_detail_last_updated_label)}：$it"
+        },
+        stringResource(R.string.discovery_board_rank_tag, boardName, book.rank),
+        book.metricText.takeIf(String::isNotBlank),
+    ).joinToString(stringResource(R.string.discovery_meta_separator))
+    Text(summary, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -831,6 +944,7 @@ private fun DetailExtraRankedMetadataSection(book: RankedBook) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
     val sep = stringResource(R.string.discovery_meta_separator)
+    var expanded by rememberSaveable(book.compositeId) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -839,13 +953,16 @@ private fun DetailExtraRankedMetadataSection(book: RankedBook) {
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val wordText = book.wordCountText.ifBlank {
-            book.wordCount?.let { count ->
-                if (count >= 10_000) String.format(Locale.US, "%.1f万字", count / 10_000.0) else "${count}字"
-            }.orEmpty()
+        Row(Modifier.fillMaxWidth().heightIn(min = YueJingSpacing.MinTouchTarget).clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.book_detail_extra_info), modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            Text(stringResource(if (expanded) R.string.book_detail_collapse else R.string.book_detail_expand),
+                style = MaterialTheme.typography.labelMedium, color = colors.primary)
         }
+        if (!expanded) return@Column
         val statsLine = listOfNotNull(
-            wordText.takeIf { it.isNotBlank() }?.let { "${stringResource(R.string.book_detail_word_count_label)} $it" },
+            book.category.takeIf(String::isNotBlank),
             book.favoriteCount?.let { "${stringResource(R.string.book_detail_favorite_label)} $it" },
             book.nutritionCount?.let { "${stringResource(R.string.book_detail_nutrition_label)} $it" },
         ).joinToString(sep)
@@ -866,14 +983,6 @@ private fun DetailExtraRankedMetadataSection(book: RankedBook) {
             Text(
                 text = infoLine,
                 style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-
-        if (book.lastChapterUpdatedAt.isNotBlank()) {
-            Text(
-                text = "${stringResource(R.string.book_detail_last_updated_label)}：${book.lastChapterUpdatedAt}",
-                style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )
         }

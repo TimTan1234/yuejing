@@ -25,7 +25,7 @@ class BookDetailRepository @Inject constructor(
     /** Returns null when the book does not exist or has been removed from the shelf. */
     suspend fun load(bookId: String): ShelfBookDetail? {
         val book = bookDao.getById(bookId)?.takeIf { !it.isDeleted } ?: return null
-        val chapters = chapterDao.getByBookId(bookId)
+        val chapterCount = chapterDao.countByBookId(bookId)
         val progress = progressDao.getByBookKey(book.bookKey)
         val online = if (book.sourceType == SourceType.BOOK_SOURCE) onlineBookDao.getByBookId(bookId) else null
         val file = if (online == null) bookFileDao.getByBookId(bookId) else null
@@ -36,17 +36,23 @@ class BookDetailRepository @Inject constructor(
             intro = online?.intro?.takeIf { it.isNotBlank() },
             kind = online?.kind?.takeIf { it.isNotBlank() },
             sourceName = online?.let { sourceDao.getById(it.sourceId)?.name },
-            chapterCount = chapters.size,
-            lastChapterTitle = online?.lastChapter?.takeIf { it.isNotBlank() } ?: chapters.lastOrNull()?.title,
+            chapterCount = chapterCount,
+            lastChapterTitle = online?.lastChapter?.takeIf { it.isNotBlank() } ?: chapterDao.getLastByBookId(bookId)?.title,
             fileSize = file?.fileSize,
             hasReadingProgress = progress != null,
             progressPercent = progress?.progressPercent?.coerceIn(0f, 100f),
             progressChapterTitle = progress?.chapterTitle?.takeIf { it.isNotBlank() },
-            progressChapterIndex = progress?.chapterIndex?.coerceIn(0, (chapters.size - 1).coerceAtLeast(0)),
+            progressChapterIndex = progress?.chapterIndex?.coerceIn(0, (chapterCount - 1).coerceAtLeast(0)),
             newChapterCount = online?.newChapterCount ?: 0,
         )
     }
 
     suspend fun loadChapters(bookId: String): List<Chapter> =
         chapterDao.getByBookId(bookId).map { it.asModel() }
+
+    suspend fun loadChapterPreview(bookId: String, currentIndex: Int?): List<Chapter> {
+        if (currentIndex == null) return emptyList()
+        return chapterDao.getByIndexRange(bookId, (currentIndex - 1).coerceAtLeast(0), currentIndex + 1)
+            .map { it.asModel() }
+    }
 }

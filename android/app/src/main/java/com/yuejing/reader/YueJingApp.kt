@@ -243,6 +243,9 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                     onReadBook = { navController.navigate(ReaderRoute(it)) },
                     onManualSearch = { navController.navigate(LibraryRoute(searchKeyword = it)) },
                     onManageSources = { navController.navigate(LibraryRoute(manageSources = true)) },
+                    onReadAnnotation = { bookId, chapterIndex, charOffset ->
+                        navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
+                    },
                     onReadChapter = { bookId, chapterIndex ->
                         navController.navigate(
                             ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0),

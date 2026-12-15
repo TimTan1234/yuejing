@@ -296,6 +296,10 @@ internal class FakeChapterDao : ChapterDao {
         rows[i] = rows[i].copy(isCached = true)
     }
     override suspend fun getByBookId(bookId: String) = rows.filter { it.bookId == bookId }.sortedBy { it.chapterIndex }
+    override suspend fun getByIndexRange(bookId: String, startIndex: Int, endIndex: Int) =
+        getByBookId(bookId).filter { it.chapterIndex in startIndex..endIndex }
+    override suspend fun countByBookId(bookId: String) = rows.count { it.bookId == bookId }
+    override suspend fun getLastByBookId(bookId: String) = getByBookId(bookId).lastOrNull()
     override suspend fun insert(entity: ChapterEntity): Long = TODO()
     override suspend fun update(entity: ChapterEntity) = TODO()
     override suspend fun getById(id: Long) = TODO()
