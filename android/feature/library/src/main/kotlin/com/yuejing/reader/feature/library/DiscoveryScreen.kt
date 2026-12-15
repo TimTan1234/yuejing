@@ -61,6 +61,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.LazyListState
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,6 +173,21 @@ internal fun DiscoveryScreen(
     LaunchedEffect(Unit) {
         vm.refreshIfStale()
     }
+    val holder = rememberSaveableStateHolder()
+    holder.SaveableStateProvider(uiState.selectedPlatform.id) {
+        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiscoveryPlatformContent(
+    uiState: DiscoveryUiState,
+    vm: DiscoveryViewModel,
+    onLibrary: () -> Unit,
+    onSearchSources: (String) -> Unit,
+    onOpenBookDetail: (String?, String?) -> Unit,
+) {
     val selectedPlatform = uiState.selectedPlatform
     val availablePlatforms = uiState.availablePlatforms
     val loaded = uiState.boards
@@ -181,16 +200,6 @@ internal fun DiscoveryScreen(
     var category by rememberSaveable { mutableStateOf("") }
     var pickCategory by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf("") }
-
-    // Reset incompatible channel & filters when switching platforms.
-    LaunchedEffect(selectedPlatform) {
-        if (channel !in channelsFor(selectedPlatform)) {
-            channel = defaultChannelFor(selectedPlatform)
-        }
-        query = ""
-        category = ""
-        expanded = ""
-    }
 
     fun openDetail(book: RankedBook) {
         val localBookId = uiState.matchedLocalBookIds[book.compositeId]
@@ -261,7 +270,6 @@ internal fun DiscoveryScreen(
         }
     }
 
-    val placeholderTitle = all.getOrNull(if (all.isEmpty()) 0 else tickerIndex % all.size)?.title
     val focused = boards.find { it.slug == expanded }
     val filtering = query.isNotBlank() || category.isNotEmpty()
     val rows: List<RankedBook> = remember(filtering, all, category, query, focused, channel) {
@@ -278,15 +286,31 @@ internal fun DiscoveryScreen(
         }
     }
 
-    val featuredList = rememberLazyListState()
-    val resultsList = rememberLazyListState()
-    var previousChannel by rememberSaveable { mutableStateOf(channel) }
-    LaunchedEffect(channel) {
-        if (channel != previousChannel) featuredList.scrollToItem(0)
-        previousChannel = channel
-    }
-    LaunchedEffect(query, category, expanded) { resultsList.scrollToItem(0) }
     val isResultMode = filtering || focused != null
+    val featuredContext = "${selectedPlatform.id}/${channel.name}/featured"
+    val resultsContext = "${selectedPlatform.id}/${channel.name}/$expanded/$category/$query"
+    val featuredList = rememberSaveable(featuredContext, saver = LazyListState.Saver) { LazyListState() }
+    val resultsList = rememberSaveable(resultsContext, saver = LazyListState.Saver) { LazyListState() }
+    val positionContext = if (isResultMode) resultsContext else featuredContext
+    val activeList = if (isResultMode) resultsList else featuredList
+    val listKeys = if (isResultMode) rows.map { "book:${it.compositeId}" } else buildList {
+        if (bannerEntries.isNotEmpty()) add("banner_${channel.name}")
+        add("quick_actions")
+        if (sections.isEmpty()) add("empty_channel")
+        addAll(sections.map { it.slug })
+        if (batchBooks.isNotEmpty()) add("everyone_watching")
+    }
+    LaunchedEffect(positionContext, listKeys, uiState.isInitialLoading) {
+        if (uiState.isInitialLoading || listKeys.isEmpty()) return@LaunchedEffect
+        val (index, offset) = vm.restorePosition(positionContext, listKeys)
+        activeList.scrollToItem(index, offset)
+        snapshotFlow {
+            val first = activeList.layoutInfo.visibleItemsInfo.firstOrNull()
+            Triple(first?.key?.toString(), activeList.firstVisibleItemScrollOffset, activeList.firstVisibleItemIndex)
+        }.distinctUntilChanged().collect { (key, offset, index) ->
+            if (key != null && key in listKeys) vm.savePosition(positionContext, key, offset, index)
+        }
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
     val exitResultMode: () -> Unit = {
         keyboardController?.hide()
@@ -336,9 +360,7 @@ internal fun DiscoveryScreen(
                         Spacer(Modifier.width(8.dp))
                         Box(Modifier.weight(1f)) {
                             if (query.isEmpty()) {
-                                val hint = if (placeholderTitle != null) {
-                                    stringResource(R.string.discovery_search_book_hint, placeholderTitle)
-                                } else stringResource(R.string.discovery_search_placeholder)
+                                val hint = stringResource(R.string.discovery_search_placeholder)
                                 Text(hint, fontSize = 14.sp, color = colors.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -581,7 +603,7 @@ internal fun DiscoveryScreen(
                         )
                     }
                 }
-                itemsIndexed(rows, key = { _, book -> book.id }) { index, book ->
+                itemsIndexed(rows, key = { _, book -> "book:${book.compositeId}" }) { index, book ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -612,7 +634,7 @@ internal fun DiscoveryScreen(
                         ) {
                             DiscoveryBannerPager(
                                 entries = bannerEntries,
-                                onBookClick = ::openDetail,
+                                onBoardClick = { slug -> expanded = slug },
                             )
                         }
                     }
@@ -665,7 +687,7 @@ internal fun DiscoveryScreen(
                 }
 
                 if (sections.isEmpty()) {
-                    item {
+                    item(key = "empty_channel") {
                         Text(
                             text = stringResource(R.string.discovery_empty_channel),
                             color = colors.onSurfaceVariant,
@@ -766,7 +788,7 @@ internal fun DiscoveryScreen(
 @Composable
 private fun DiscoveryBannerPager(
     entries: List<BannerEntry>,
-    onBookClick: (RankedBook) -> Unit,
+    onBoardClick: (String) -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val fontScale = LocalDensity.current.fontScale
@@ -816,7 +838,7 @@ private fun DiscoveryBannerPager(
                     .fillMaxWidth()
                     .height(bannerHeight)
                     .background(tokens.discoveryHeroBackground)
-                    .clickable { onBookClick(entry.book) },
+                    .clickable { onBoardClick(entry.board.slug) },
             ) {
                 Image(
                     painter = painterResource(bannerRes),
@@ -845,7 +867,7 @@ private fun DiscoveryBannerPager(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = entry.book.title,
+                        text = entry.board.name,
                         fontFamily = FontFamily.Serif,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -857,7 +879,7 @@ private fun DiscoveryBannerPager(
                     Text(
                         text = stringResource(
                             R.string.discovery_hero_rank,
-                            entry.board.name,
+                            entry.book.title,
                             entry.book.rank,
                         ),
                         color = tokens.goldAccent.copy(alpha = 0.92f),
@@ -1242,13 +1264,13 @@ private fun DiscoveryCover(book: RankedBook, modifier: Modifier) {
         modifier
             .aspectRatio(0.75f)
             .clip(RoundedCornerShape(6.dp))
-            .background(tokens.discoveryCoverPlaceholder),
+            .background(Color(com.yuejing.reader.core.model.bookCoverPlaceholderArgb(book.title))),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = book.title,
             modifier = Modifier.padding(5.dp),
-            color = tokens.discoveryOnCoverPlaceholder,
+            color = Color.White,
             fontFamily = FontFamily.Serif,
             maxLines = 3,
             fontSize = 12.sp,

@@ -103,6 +103,7 @@ internal class ReaderCanvasView(
     private var dragOffsetX = 0f
     private var curlTouchX = 0f
     private var curlTouchY = 0f
+    private var curlCorner = CurlCorner.MIDDLE
     private var downX = 0f
     private var downY = 0f
     private var isDragging = false
@@ -240,7 +241,7 @@ internal class ReaderCanvasView(
                     DragDirection.NEXT -> {
                         val under = nextBitmap
                         if (triple.next != null && under != null) {
-                            geom.update(CurlCorner.MIDDLE, curlTouchX, curlTouchY)
+                            geom.update(curlCorner, curlTouchX, curlTouchY)
                             curlRenderer.draw(canvas, curr, under, geom, bg)
                             return
                         }
@@ -332,6 +333,11 @@ internal class ReaderCanvasView(
                 dragOffsetX = 0f
                 downX = event.x
                 downY = event.y
+                curlCorner = when {
+                    event.y < height * 0.30f -> CurlCorner.TOP_RIGHT
+                    event.y > height * 0.70f -> CurlCorner.BOTTOM_RIGHT
+                    else -> CurlCorner.MIDDLE
+                }
                 isDragging = false
 
                 // 选区存在时优先检测是否命中水滴手柄
@@ -412,14 +418,14 @@ internal class ReaderCanvasView(
                                 } else {
                                     (w + dragOffsetX).coerceIn(w * 0.88f, w)
                                 }
-                                // Vertical crease only, like a book spine: the fold ignores finger height.
-                                curlTouchY = h / 2f
+                                curlTouchY = event.y.coerceIn(0f, h)
                             }
 
                             DragDirection.PREV -> {
                                 // 上一页从左侧 (0) 反向卷回到右侧 (w)
                                 // Previous page starts fully turned (-w) and flattens at w.
                                 curlTouchX = -w + 2f * dragOffsetX.coerceIn(0f, w)
+                                curlCorner = CurlCorner.MIDDLE
                                 curlTouchY = h / 2f
                             }
 
@@ -479,9 +485,13 @@ internal class ReaderCanvasView(
                 if (dragDirection != DragDirection.NONE && dragOffsetX != 0f) {
                     if (isCurlMode) {
                         val w = width.toFloat()
-                        val h = height.toFloat()
                         val resetX = if (dragDirection == DragDirection.PREV) -w else w
-                        animateCurlTo(resetX, h / 2f, turnAction = null)
+                        val resetY = when (curlCorner) {
+                            CurlCorner.TOP_RIGHT -> 0f
+                            CurlCorner.BOTTOM_RIGHT -> height.toFloat()
+                            CurlCorner.MIDDLE -> height / 2f
+                        }
+                        animateCurlTo(resetX, resetY, turnAction = null)
                     } else {
                         animateTo(0f, turnAction = null)
                     }
@@ -506,6 +516,7 @@ internal class ReaderCanvasView(
             dragDirection = DragDirection.NEXT
             dragOffsetX = 0f
             if (isCurlMode) {
+                curlCorner = CurlCorner.MIDDLE
                 curlTouchX = w
                 curlTouchY = h / 2f
                 animateCurlTo(-w, h / 2f) { commitTurnNext() }
@@ -525,6 +536,7 @@ internal class ReaderCanvasView(
             dragDirection = DragDirection.PREV
             dragOffsetX = 0f
             if (isCurlMode) {
+                curlCorner = CurlCorner.MIDDLE
                 curlTouchX = -w
                 curlTouchY = h / 2f
                 animateCurlTo(w, h / 2f) { commitTurnPrev() }
@@ -700,9 +712,19 @@ internal class ReaderCanvasView(
                     (abs(dragOffsetX) > w / 4f || velocityX < -flingVelocityThresholdPx)
                 if (isCurlMode) {
                     if (canTurn) {
-                        animateCurlTo(-w, h / 2f) { commitTurnNext() }
+                        val anchorY = when (curlCorner) {
+                            CurlCorner.TOP_RIGHT -> 0f
+                            CurlCorner.BOTTOM_RIGHT -> h
+                            CurlCorner.MIDDLE -> h / 2f
+                        }
+                        animateCurlTo(-w, anchorY) { commitTurnNext() }
                     } else {
-                        animateCurlTo(w, h / 2f, turnAction = null)
+                        val anchorY = when (curlCorner) {
+                            CurlCorner.TOP_RIGHT -> 0f
+                            CurlCorner.BOTTOM_RIGHT -> h
+                            CurlCorner.MIDDLE -> h / 2f
+                        }
+                        animateCurlTo(w, anchorY, turnAction = null)
                     }
                 } else {
                     if (canTurn) {
@@ -739,6 +761,15 @@ internal class ReaderCanvasView(
         pageAnimator?.cancel()
         val startX = curlTouchX
         val startY = curlTouchY
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            curlTouchX = targetX
+            curlTouchY = targetY
+            dragOffsetX = 0f
+            dragDirection = DragDirection.NONE
+            turnAction?.invoke()
+            invalidate()
+            return
+        }
         if (abs(targetX - startX) < 0.5f && abs(targetY - startY) < 0.5f) {
             dragOffsetX = 0f
             dragDirection = DragDirection.NONE
@@ -747,7 +778,9 @@ internal class ReaderCanvasView(
             return
         }
         pageAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = CURL_ANIMATION_DURATION_MS
+            duration = (CURL_ANIMATION_DURATION_MS *
+                (hypot(targetX - startX, targetY - startY) / maxOf(width.toFloat(), height.toFloat(), 1f)))
+                .toLong().coerceIn(120L, CURL_ANIMATION_DURATION_MS)
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val f = anim.animatedValue as Float

@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +62,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -70,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuejing.reader.core.data.ShelfCoverResult
@@ -84,6 +88,18 @@ import com.yuejing.reader.core.model.ShelfSortOrder
 import com.yuejing.reader.core.model.ShelfViewMode
 import com.yuejing.reader.core.model.ShelfWallpaper
 import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.model.BookReadingProgressState
+import com.yuejing.reader.core.model.readingProgressDisplay
+
+private fun shelfFilterMatches(item: ShelfItem.BookItem, filter: String): Boolean {
+    val state = readingProgressDisplay(item.progressPercent, item.book.readStatus, item.book.lastReadAt != null).state
+    return when (filter) {
+        "reading" -> state != BookReadingProgressState.UNREAD && state != BookReadingProgressState.FINISHED
+        "updates" -> item.newChapterCount > 0
+        "finished" -> state == BookReadingProgressState.FINISHED
+        else -> true
+    }
+}
 
 @Composable
 fun BookshelfScreen(
@@ -191,6 +207,19 @@ internal fun BookshelfScreenContent(
     val isOverlayBar = uiState.isSearching || uiState.isManaging
     val density = LocalDensity.current
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    var shelfFilter by rememberSaveable { mutableStateOf("all") }
+    val filteredItems = remember(uiState.shelfItems, shelfFilter) {
+        if (shelfFilter == "all") uiState.shelfItems else uiState.shelfItems.mapNotNull { item ->
+            when (item) {
+                is ShelfItem.BookItem -> item.takeIf { shelfFilterMatches(it, shelfFilter) }
+                is ShelfItem.GroupItem -> item.copy(books = item.books.filter { shelfFilterMatches(it, shelfFilter) })
+                    .takeIf { it.books.isNotEmpty() }
+            }
+        }
+    }
+    val filteredBookCount = remember(filteredItems) {
+        filteredItems.sumOf { if (it is ShelfItem.GroupItem) it.books.size else 1 }
+    }
 
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
@@ -233,6 +262,7 @@ internal fun BookshelfScreenContent(
         val columns = computeBookshelfColumns(gridWidth)
         val headerHeight = if (maxHeight < 420.dp) 168.dp else (maxWidth / 2f).coerceIn(224.dp, 264.dp)
         val gridRows = remember(uiState.shelfItems, columns) { uiState.shelfItems.chunked(columns) }
+        val visibleGridRows = remember(filteredItems, columns) { filteredItems.chunked(columns) }
         when {
             uiState.isManaging -> YueJingSubPageScaffold {
                 val allSelected = uiState.allBookIds.isNotEmpty() &&
@@ -440,9 +470,43 @@ internal fun BookshelfScreenContent(
                             onEnterManageMode = onEnterManageMode,
                         )
                     }
+                    item(key = "shelf_filters") {
+                        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(bottom = 8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf("all", "reading", "updates", "finished").forEach { key ->
+                                    val selected = shelfFilter == key
+                                    val label = stringResource(when (key) {
+                                        "reading" -> R.string.bookshelf_filter_reading
+                                        "updates" -> R.string.bookshelf_filter_updates
+                                        "finished" -> R.string.bookshelf_filter_finished
+                                        else -> R.string.bookshelf_filter_all
+                                    })
+                                    Text(
+                                        text = label,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { shelfFilter = key }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.bookshelf_filter_count, filteredBookCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
 
                     when {
-                        uiState.shelfItems.isEmpty() -> {
+                        filteredItems.isEmpty() -> {
                             item(key = "empty_shelf") {
                                 Box(
                                     modifier = Modifier
@@ -450,14 +514,17 @@ internal fun BookshelfScreenContent(
                                         .fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    BookshelfEmptyContent()
+                                    if (uiState.shelfItems.isEmpty()) BookshelfEmptyContent() else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(stringResource(R.string.bookshelf_filter_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        TextButton(onClick = { shelfFilter = "all" }) { Text(stringResource(R.string.bookshelf_filter_clear)) }
+                                    }
                                 }
                             }
                         }
 
                         uiState.viewMode == ShelfViewMode.GRID -> {
-                            itemsIndexed(
-                                items = gridRows,
+                                itemsIndexed(
+                                items = visibleGridRows,
                                 key = { index, row -> gridRowKey(index, row) },
                             ) { _, rowItems ->
                                 BookshelfGridRow(
@@ -477,8 +544,8 @@ internal fun BookshelfScreenContent(
                         }
 
                         else -> {
-                            items(
-                                items = uiState.shelfItems,
+                                items(
+                                items = filteredItems,
                                 key = { item ->
                                     when (item) {
                                         is ShelfItem.BookItem -> "book:${item.book.id}"

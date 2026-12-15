@@ -241,6 +241,7 @@ internal fun DetailBookSourceRow(
                     Text(
                         text = stringResource(
                             when (uiState.sourceSearchOutcome) {
+                                SourceSearchOutcome.STOPPED -> R.string.detail_search_stopped
                                 SourceSearchOutcome.SEARCH_FAILED -> R.string.book_detail_source_search_failed
                                 SourceSearchOutcome.NO_SOURCES -> R.string.book_detail_enable_sources_first
                                 SourceSearchOutcome.ALL_REQUESTS_FAILED -> R.string.book_detail_all_sources_failed
@@ -264,12 +265,12 @@ internal fun DetailBookSourceRow(
             }
         }
         val ranked = uiState.rankedDetail?.book
-        if (uiState.originalSiteInSourceRow && ranked != null) {
+        if (uiState.originalSiteInSourceRow && ranked != null && ranked.safePlatformUrl() != null) {
             val uriHandler = LocalUriHandler.current
             val context = LocalContext.current
             TextButton(
                 onClick = {
-                    runCatching { uriHandler.openUri(ranked.resolvedUrl) }.onFailure {
+                    runCatching { uriHandler.openUri(ranked.safePlatformUrl()!!) }.onFailure {
                         Toast.makeText(context, context.getString(R.string.discovery_open_url_failed), Toast.LENGTH_SHORT).show()
                     }
                 },

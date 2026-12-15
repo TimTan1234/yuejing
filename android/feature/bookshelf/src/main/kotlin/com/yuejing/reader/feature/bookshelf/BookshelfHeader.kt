@@ -413,46 +413,36 @@ internal fun RecentReadingSection(
                     modifier = Modifier
                         .weight(1f)
                         .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = bookItem.book.title,
-                        style = TextStyle(
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = bookItem.book.title,
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = tokens.shelfHeaderText,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (chapterTitle != null) {
-                            Text(
-                                text = chapterTitle,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = tokens.shelfHeaderSubtext,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Text(
-                                text = " · ",
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = tokens.shelfHeaderSubtext,
-                            )
-                        }
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         Text(
                             text = statusText,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = tokens.shelfHeaderSubtext,
                             maxLines = 1,
                             softWrap = false,
                         )
                     }
+                    Text(
+                        text = chapterTitle ?: stringResource(R.string.bookshelf_recent_chapter_empty),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = tokens.shelfHeaderSubtext,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

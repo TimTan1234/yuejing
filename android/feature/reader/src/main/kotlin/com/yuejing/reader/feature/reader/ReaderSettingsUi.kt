@@ -814,7 +814,7 @@ internal fun ReaderSettingsBottomSheet(
     onSelectPageTurnMode: (PageTurnMode) -> Unit,
     onOpenMoreSettings: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     var fontToDelete by remember { mutableStateOf<ReaderFont?>(null) }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
@@ -890,6 +890,99 @@ internal fun ReaderSettingsBottomSheet(
                         modifier = Modifier.weight(1f),
                     )
                 }
+
+                // 3. 字号：A−、当前值、A+（步进 0.5sp，14–32sp）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.reader_settings_font_size),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.secondaryText,
+                        modifier = Modifier.width(52.dp),
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        StepButton(
+                            label = stringResource(R.string.reader_settings_font_decrease),
+                            enabled = settings.fontSizeSp > 14f,
+                            colors = colors,
+                            onClick = { onStepFontSize(-0.5f) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.1f", settings.fontSizeSp),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.text,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(48.dp),
+                        )
+                        StepButton(
+                            label = stringResource(R.string.reader_settings_font_increase),
+                            enabled = settings.fontSizeSp < 32f,
+                            colors = colors,
+                            onClick = { onStepFontSize(0.5f) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+
+                // 4. 主题：5 个圆形色块
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.reader_settings_theme),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.secondaryText,
+                        modifier = Modifier.width(52.dp),
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val presets = listOf(
+                            ReaderColorPreset.MINIMAL_WHITE,
+                            ReaderColorPreset.PARCHMENT,
+                            ReaderColorPreset.EYE_CARE_GREEN,
+                            ReaderColorPreset.CHARCOAL_DARK,
+                            ReaderColorPreset.AMOLED_BLACK,
+                        )
+                        for (preset in presets) {
+                            val selected = preset == settings.colorPreset
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(preset.backgroundArgb))
+                                    .border(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) colors.accent else colors.divider,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable { onSelectTheme(preset) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
 
                 // 2. 字体两列圆角卡片网格（末尾为「＋ 导入字体」）
                 if (fontImportError != null) {
@@ -1012,97 +1105,6 @@ internal fun ReaderSettingsBottomSheet(
                             }
                             if (rowCells.size == 1) {
                                 Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-
-                // 3. 字号：A−、当前值、A+（步进 0.5sp，14–32sp）
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_font_size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.width(52.dp),
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        StepButton(
-                            label = stringResource(R.string.reader_settings_font_decrease),
-                            enabled = settings.fontSizeSp > 14f,
-                            colors = colors,
-                            onClick = { onStepFontSize(-0.5f) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f", settings.fontSizeSp),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.text,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(48.dp),
-                        )
-                        StepButton(
-                            label = stringResource(R.string.reader_settings_font_increase),
-                            enabled = settings.fontSizeSp < 32f,
-                            colors = colors,
-                            onClick = { onStepFontSize(0.5f) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                // 4. 主题：5 个圆形色块
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_theme),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.width(52.dp),
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val presets = listOf(
-                            ReaderColorPreset.MINIMAL_WHITE,
-                            ReaderColorPreset.PARCHMENT,
-                            ReaderColorPreset.EYE_CARE_GREEN,
-                            ReaderColorPreset.CHARCOAL_DARK,
-                            ReaderColorPreset.AMOLED_BLACK,
-                        )
-                        for (preset in presets) {
-                            val selected = preset == settings.colorPreset
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(preset.backgroundArgb))
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) colors.accent else colors.divider,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable { onSelectTheme(preset) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
                             }
                         }
                     }

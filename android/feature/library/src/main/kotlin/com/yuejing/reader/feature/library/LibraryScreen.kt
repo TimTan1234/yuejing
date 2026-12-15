@@ -93,6 +93,8 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     onReadBook: (String) -> Unit = {},
     onOpenBookDetail: (bookId: String?, rankedBookId: String?) -> Unit = { _, _ -> },
+    initialSearchKeyword: String? = null,
+    manageSources: Boolean = false,
 ) {
     val viewModel: LibraryViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -148,7 +150,8 @@ fun LibraryScreen(
     }
 
     var toolsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var onlineSearchKeyword by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var onlineSearchKeyword by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSearchKeyword) }
+    LaunchedEffect(manageSources) { if (manageSources) viewModel.openBookSources() }
     var onlineSearchSessionId by androidx.compose.runtime.saveable.rememberSaveable { mutableLongStateOf(0L) }
     BackHandler(enabled = onlineSearchKeyword == null && toolsOpen && uiState.currentPage == LibraryPage.Home) {
         toolsOpen = false

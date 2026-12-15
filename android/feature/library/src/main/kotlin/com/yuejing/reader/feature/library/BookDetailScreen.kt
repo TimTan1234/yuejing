@@ -92,6 +92,8 @@ fun BookDetailScreen(
     onReadBook: (String) -> Unit,
     onReadChapter: (bookId: String, chapterIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onManualSearch: (String) -> Unit = {},
+    onManageSources: () -> Unit = {},
 ) {
     val vm: BookDetailViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -317,6 +319,13 @@ fun BookDetailScreen(
                     onAddToShelf = { vm.addSelectedToShelf(openReaderAfter = false, onOpenReader = onReadBook) },
                     onOpenSourceSheet = vm::openSourceSheet,
                     onRetrySearch = vm::retrySourceSearch,
+                    onStopSearch = vm::stopSourceSearch,
+                    onManualSearch = {
+                        val book = uiState.rankedDetail?.book
+                        onManualSearch(listOfNotNull(book?.title, book?.author).filter { it.isNotBlank() }.joinToString(" "))
+                    },
+                    onManageSources = onManageSources,
+                    onOpenToc = vm::openTocSheet,
                 )
             }
         }
@@ -533,11 +542,10 @@ private fun DetailProgressAndStatusStrip(
             BookReadingProgressState.FINISHED,
             -> {
                 val detail = shelfDetail!!
-                val rawPercent = when (progressState) {
-                    BookReadingProgressState.FINISHED -> 100f
-                    else -> (detail.progressPercent ?: 0f).coerceIn(0f, 100f)
-                }
-                val displayPercent = rawPercent.roundToInt().coerceIn(0, 100)
+                val display = com.yuejing.reader.core.model.readingProgressDisplay(
+                    detail.progressPercent, detail.book.readStatus, detail.book.lastReadAt != null,
+                )
+                val displayPercent = display.percent
                 val chapterLabel = when {
                     !detail.progressChapterTitle.isNullOrBlank() ->
                         stringResource(R.string.book_detail_progress_reading, detail.progressChapterTitle!!)
@@ -563,6 +571,8 @@ private fun DetailProgressAndStatusStrip(
                     Text(
                         text = if (progressState == BookReadingProgressState.FINISHED) {
                             stringResource(R.string.book_detail_progress_finished)
+                        } else if (display.belowOnePercent) {
+                            stringResource(R.string.book_detail_progress_below_one)
                         } else {
                             stringResource(R.string.book_detail_progress_value, displayPercent)
                         },
@@ -572,7 +582,7 @@ private fun DetailProgressAndStatusStrip(
                     )
                 }
                 LinearProgressIndicator(
-                    progress = { (displayPercent / 100f).coerceIn(0f, 1f) },
+                    progress = { display.fraction },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)

@@ -94,4 +94,13 @@
     <string name="bookshelf_drawer_check_update">检查更新</string>
     <string name="bookshelf_drawer_more_actions">更多操作</string>
     <string name="bookshelf_drawer_caching_already">正在缓存</string>
+    <string name="bookshelf_status_below_one">&lt;1%</string>
+    <string name="bookshelf_recent_chapter_empty">阅读进度已记录</string>
+    <string name="bookshelf_filter_all">全部</string>
+    <string name="bookshelf_filter_reading">在读</string>
+    <string name="bookshelf_filter_updates">有更新</string>
+    <string name="bookshelf_filter_finished">已读完</string>
+    <string name="bookshelf_filter_count">%1$d 本</string>
+    <string name="bookshelf_filter_clear">清除筛选</string>
+    <string name="bookshelf_filter_empty">没有符合条件的书籍</string>
 </resources>

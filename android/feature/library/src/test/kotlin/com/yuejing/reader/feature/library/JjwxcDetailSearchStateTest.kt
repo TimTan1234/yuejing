@@ -71,13 +71,24 @@ class JjwxcDetailSearchStateTest {
     }
 
     @Test
-    fun localShelfDetailAndQidianGetNoJjwxcEntry() {
+    fun localShelfDetailGetsNoPlatformEntryAndQidianKeepsOneEntry() {
         val local = BookDetailUiState(isLoading = false, shelfDetail = shelved)
         assertFalse(local.originalSiteInSourceRow)
         assertFalse(local.originalSiteInBottomBar)
         val qidianShelved = detail(DiscoveryPlatform.QIDIAN).copy(shelfDetail = shelved, searchFinished = true)
-        assertFalse(qidianShelved.originalSiteInSourceRow)
+        assertTrue(qidianShelved.originalSiteInSourceRow)
         assertFalse(qidianShelved.originalSiteInBottomBar)
+    }
+
+    @Test
+    fun searchStopsWithoutDroppingAnAlreadyFoundCandidate() {
+        val candidate = group(hit("a"))
+        val found = detail(DiscoveryPlatform.QIDIAN).withSearchUpdate(candidate, state(done = 10))
+        val stopped = found.copy(searchFinished = true, searchStopped = true)
+        assertEquals(DetailActionState.READY, found.actionState)
+        assertEquals(DetailActionState.READY, stopped.actionState)
+        assertEquals(candidate, stopped.matchedGroup)
+        assertEquals(SourceSearchOutcome.STOPPED, stopped.copy(matchedGroup = null).sourceSearchOutcome)
     }
 
     @Test
@@ -132,7 +143,8 @@ class JjwxcDetailSearchStateTest {
         val b = hit("b")
         val c = hit("c")
         var ui = detail(DiscoveryPlatform.JJWXC)
-        assertTrue(ui.originalSiteInSourceRow) // searching, no hit yet
+        assertFalse(ui.originalSiteInSourceRow) // one platform exit lives in the fixed bottom bar while searching
+        assertTrue(ui.originalSiteInBottomBar)
 
         ui = ui.withSearchUpdate(group(b), state(done = 1))
         assertEquals(b, ui.activeHit)

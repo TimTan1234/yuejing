@@ -24,6 +24,7 @@ import com.yuejing.reader.core.model.SourceType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +49,9 @@ internal sealed interface ReaderCommentsState {
     data class Loaded(val items: List<ReaderComment>) : ReaderCommentsState
 }
 
-internal enum class SourceSearchOutcome { SEARCHING, SEARCH_FAILED, NO_SOURCES, ALL_REQUESTS_FAILED, NO_MATCH }
+internal enum class SourceSearchOutcome { SEARCHING, STOPPED, SEARCH_FAILED, NO_SOURCES, ALL_REQUESTS_FAILED, NO_MATCH }
+
+internal enum class DetailActionState { ON_SHELF, ADDING, RESELECT, READY, SEARCHING, TERMINAL }
 
 internal data class BookDetailUiState(
     val comments: ReaderCommentsState = ReaderCommentsState.Collapsed,
@@ -62,6 +65,9 @@ internal data class BookDetailUiState(
     val searchFinished: Boolean = true,
     /** The search itself threw; distinct from sources that answered with errors. */
     val searchFailed: Boolean = false,
+    val searchStopped: Boolean = false,
+    val searchSlow: Boolean = false,
+    val addError: String? = null,
     val sourceSheetOpen: Boolean = false,
     val sourceSelection: SourceSelectionState = SourceSelectionState(),
     val isAdding: Boolean = false,
@@ -75,6 +81,18 @@ internal data class BookDetailUiState(
     val isChangingSource: Boolean = false,
     val changeSourceError: String? = null,
 ) {
+    val existingBookId: String?
+        get() = shelfDetail?.book?.id ?: matchedGroup?.shelfBookId
+
+    val actionState: DetailActionState
+        get() = when {
+            existingBookId != null -> DetailActionState.ON_SHELF
+            isAdding -> DetailActionState.ADDING
+            selectedHitMissing -> DetailActionState.RESELECT
+            activeHit != null -> DetailActionState.READY
+            !searchFinished -> DetailActionState.SEARCHING
+            else -> DetailActionState.TERMINAL
+        }
     val activeHit: OnlineSearchHit?
         get() = sourceSelection.resolveActiveHit(matchedGroup?.hits.orEmpty())
 
@@ -86,17 +104,17 @@ internal data class BookDetailUiState(
      * matched or shelved; otherwise (finished without a match) the bottom bar has it.
      */
     val originalSiteInSourceRow: Boolean
-        get() = rankedDetail?.book?.platform == DiscoveryPlatform.JJWXC &&
-            (shelfDetail != null || matchedGroup != null || !searchFinished)
+        get() = rankedDetail != null && actionState in setOf(DetailActionState.ON_SHELF, DetailActionState.READY)
 
     /** The bottom bar offers the original site (with retry) only when the remote search ended without a match. */
     val originalSiteInBottomBar: Boolean
-        get() = rankedDetail != null && shelfDetail == null && matchedGroup == null && searchFinished
+        get() = rankedDetail != null && !originalSiteInSourceRow
 
     /** What the source row says when there is no candidate; checked top-down. */
     val sourceSearchOutcome: SourceSearchOutcome
         get() = when {
             !searchFinished -> SourceSearchOutcome.SEARCHING
+            searchStopped -> SourceSearchOutcome.STOPPED
             searchFailed -> SourceSearchOutcome.SEARCH_FAILED
             totalSources == 0 -> SourceSearchOutcome.NO_SOURCES
             failedSources >= totalSources -> SourceSearchOutcome.ALL_REQUESTS_FAILED
@@ -111,6 +129,9 @@ internal data class BookDetailUiState(
         failedSources = 0,
         searchFinished = false,
         searchFailed = false,
+        searchStopped = false,
+        searchSlow = false,
+        addError = null,
         sourceSheetOpen = false,
         sourceSelection = sourceSelection.reset(),
     )
@@ -146,6 +167,7 @@ internal class BookDetailViewModel @Inject constructor(
     val toastEvents = _toastEvents.receiveAsFlow()
 
     private var searchJob: Job? = null
+    private var slowSearchJob: Job? = null
     private var searchGeneration = 0
     private var changeSourceJob: Job? = null
 
@@ -231,9 +253,16 @@ internal class BookDetailViewModel @Inject constructor(
     }
 
     private fun startAutoSourceSearch(ranked: RankedBook) {
-        searchJob?.cancel()
         val generation = ++searchGeneration
+        searchJob?.cancel()
+        slowSearchJob?.cancel()
         _uiState.update { it.withSearchStarted() }
+        slowSearchJob = viewModelScope.launch {
+            delay(8_000)
+            if (generation == searchGeneration) _uiState.update {
+                it.copy(searchSlow = !it.searchFinished && it.activeHit == null)
+            }
+        }
         searchJob = viewModelScope.launch {
             matchSourceSearch(ranked)
                 // Only search errors land here; shelf loading below is handled on its own.
@@ -282,8 +311,14 @@ internal class BookDetailViewModel @Inject constructor(
         }
 
     fun retrySourceSearch() {
+        if (_uiState.value.isAdding || _uiState.value.existingBookId != null) return
         val ranked = _uiState.value.rankedDetail?.book ?: return
         startAutoSourceSearch(ranked)
+    }
+
+    fun stopSourceSearch() {
+        finishSearch()
+        _uiState.update { it.copy(searchStopped = true, searchSlow = false) }
     }
 
     fun openSourceSheet() {
@@ -449,13 +484,17 @@ internal class BookDetailViewModel @Inject constructor(
         }
         val hit = state.activeHit ?: return
 
+        // Lock the source and URL before yielding; late results and rapid taps cannot change it.
+        _uiState.update { it.copy(isAdding = true, addError = null, sourceSelection = it.sourceSelection.onUserSelect(hit)) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isAdding = true) }
             try {
                 val newBookId = onlineBookRepository.addToShelf(hit)
                 // Late search results must not overwrite the shelved state.
                 finishSearch()
-                val loaded = bookDetailRepository.load(newBookId)
+                _uiState.update { it.copy(matchedGroup = group.copy(shelfBookId = newBookId)) }
+                val loaded = try {
+                    bookDetailRepository.load(newBookId)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 _uiState.update {
                     it.copy(
                         isAdding = false,
@@ -472,7 +511,7 @@ internal class BookDetailViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update { it.copy(isAdding = false) }
+                _uiState.update { it.copy(isAdding = false, addError = e.userMessage(appContext)) }
                 _toastEvents.trySend(e.userMessage(appContext))
             }
         }
@@ -481,9 +520,12 @@ internal class BookDetailViewModel @Inject constructor(
     /** Stops the search and drops its late results; the UI never stays in "searching". */
     private fun finishSearch() {
         searchGeneration++
+        slowSearchJob?.cancel()
+        slowSearchJob = null
         searchJob?.cancel()
+        slowSearchJob?.cancel()
         searchJob = null
-        _uiState.update { it.copy(searchFinished = true) }
+        _uiState.update { it.copy(searchFinished = true, searchSlow = false) }
     }
 
     override fun onCleared() {

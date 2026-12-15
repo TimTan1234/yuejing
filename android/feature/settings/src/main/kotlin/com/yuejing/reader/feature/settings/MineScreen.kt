@@ -237,6 +237,33 @@ private fun MineHomeContent(
                 ),
             verticalArrangement = Arrangement.spacedBy(YueJingSpacing.SectionGap),
         ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    Triple(R.string.mine_shortcut_recent, MinePage.StatsDetail, "history"),
+                    Triple(R.string.mine_entry_notes, MinePage.NotesList, "notes"),
+                    Triple(R.string.mine_entry_backup, MinePage.Backup, "backup"),
+                ).forEach { (label, destination, _) ->
+                    Surface(
+                        color = tokens.cardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 58.dp).clickable { onNavigate(destination) },
+                    ) {
+                        Box(Modifier.padding(horizontal = 6.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(label),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             // 近 7 天阅读趋势
             Surface(
                 color = tokens.cardSurface,
@@ -396,15 +423,6 @@ private fun MineHomeContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    MineEntryRow(
-                        title = stringResource(R.string.mine_entry_stats),
-                        onClick = { onNavigate(MinePage.StatsDetail) },
-                    )
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = tokens.divider,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
                     MineEntryRow(
                         title = stringResource(R.string.mine_entry_notes),
                         onClick = { onNavigate(MinePage.NotesList) },

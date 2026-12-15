@@ -685,7 +685,7 @@ internal class PageRenderer(
     ) {
         val footerPaint = cachedFooterPaint ?: return
         val baseline = geometry.footerTopPx - footerFm.ascent
-        val percentLabel = String.format(Locale.US, "%.1f%%", progressPercent.coerceIn(0f, 100f))
+        val percentLabel = String.format(Locale.US, "%.1f%%", com.yuejing.reader.core.model.readingProgressDisplay(progressPercent).readerPercent)
 
         // 左侧：翻页模式显示「页/总页 + 2.5em + 百分比%」；滚动模式仅显示「百分比%」
         if (showPageNumber) {

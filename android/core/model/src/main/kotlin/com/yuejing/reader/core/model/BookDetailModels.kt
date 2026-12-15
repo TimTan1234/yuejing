@@ -35,16 +35,10 @@ data class ShelfBookDetail(
     val newChapterCount: Int,
 ) {
     fun readingProgressState(): BookReadingProgressState {
-        if (book.readStatus == ReadStatus.FINISHED) {
-            return BookReadingProgressState.FINISHED
-        }
-        val pct = if (hasReadingProgress) progressPercent?.coerceIn(0f, 100f) else null
-        return when {
-            pct != null && pct >= 100f -> BookReadingProgressState.FINISHED
-            pct != null && pct <= 0f -> BookReadingProgressState.ZERO_PERCENT
-            pct != null -> BookReadingProgressState.IN_PROGRESS
-            book.lastReadAt != null -> BookReadingProgressState.OPENED_NO_PROGRESS
-            else -> BookReadingProgressState.UNREAD
-        }
+        return readingProgressDisplay(
+            if (hasReadingProgress) progressPercent else null,
+            book.readStatus,
+            book.lastReadAt != null,
+        ).state
     }
 }

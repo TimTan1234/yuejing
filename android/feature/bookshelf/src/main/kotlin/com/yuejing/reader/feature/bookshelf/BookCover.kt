@@ -36,20 +36,8 @@ import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.ShelfItem
 import java.io.File
-import kotlin.math.abs
-import kotlin.math.floor
-
-/**
- * 生成文字封面使用的沉稳书封底色板（按书名哈希稳定选取）。
- */
-private val GeneratedCoverPalette = listOf(
-    Color(0xFF3A4F63), // 靛青
-    Color(0xFF4A5D4E), // 松绿
-    Color(0xFF6B4741), // 绛棕
-    Color(0xFF4F4A61), // 黛紫
-    Color(0xFF5C5346), // 赭褐
-    Color(0xFF3E5659), // 苍蓝
-)
+import com.yuejing.reader.core.model.readingProgressDisplay
+import com.yuejing.reader.core.model.bookCoverPlaceholderArgb
 
 @Composable
 internal fun BookCover(
@@ -110,8 +98,7 @@ private fun GeneratedTextCover(
     modifier: Modifier = Modifier,
 ) {
     val bgColor = remember(title) {
-        val index = abs(title.hashCode()) % GeneratedCoverPalette.size
-        GeneratedCoverPalette[index]
+        Color(bookCoverPlaceholderArgb(title))
     }
     Box(
         modifier = modifier
@@ -227,13 +214,15 @@ internal fun FolderThumbCover(
 internal fun bookReadStatusText(
     readStatus: ReadStatus,
     progressPercent: Float?,
-): String = when {
-    readStatus == ReadStatus.FINISHED -> stringResource(R.string.bookshelf_status_finished_full)
-    progressPercent != null && progressPercent > 0f -> {
-        val pct = floor(progressPercent.toDouble()).toInt().coerceIn(1, 99)
-        stringResource(R.string.bookshelf_status_read_percent, pct)
+): String {
+    val display = readingProgressDisplay(progressPercent, readStatus)
+    return when {
+        display.state == com.yuejing.reader.core.model.BookReadingProgressState.FINISHED ->
+            stringResource(R.string.bookshelf_status_finished_full)
+        display.belowOnePercent -> stringResource(R.string.bookshelf_status_below_one)
+        progressPercent != null -> stringResource(R.string.bookshelf_status_read_percent, display.percent)
+        else -> stringResource(R.string.bookshelf_status_unread)
     }
-    else -> stringResource(R.string.bookshelf_status_unread)
 }
 
 /** 书架卡片状态行：缓存中 > 新章未读 > 阅读进度；返回 (文案, 是否显示新章强调圆点)。 */

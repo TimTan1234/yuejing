@@ -170,13 +170,13 @@ internal fun DetailCover(
         modifier = modifier
             .aspectRatio(0.75f)
             .clip(RoundedCornerShape(8.dp))
-            .background(tokens.discoveryCoverPlaceholder),
+            .background(androidx.compose.ui.graphics.Color(com.yuejing.reader.core.model.bookCoverPlaceholderArgb(title))),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = title,
             modifier = Modifier.padding(8.dp),
-            color = tokens.discoveryOnCoverPlaceholder,
+            color = androidx.compose.ui.graphics.Color.White,
             fontFamily = FontFamily.Serif,
             maxLines = 3,
             fontSize = 14.sp,

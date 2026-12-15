@@ -27,6 +27,7 @@
     <string name="mine_entry_notes">笔记</string>
     <string name="mine_entry_backup">备份与恢复</string>
     <string name="mine_entry_about">关于</string>
+    <string name="mine_shortcut_recent">最近读过</string>
 
     <!-- 阅读统计详情 -->
     <string name="mine_stats_title">阅读统计</string>

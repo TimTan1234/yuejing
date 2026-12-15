@@ -3,6 +3,11 @@ package com.yuejing.reader
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import android.view.Window
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -42,6 +47,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.yuejing.reader.feature.bookshelf.BookshelfScreen
 import com.yuejing.reader.feature.library.BookDetailRoute
 import com.yuejing.reader.feature.library.BookDetailScreen
@@ -55,7 +61,7 @@ import kotlinx.serialization.Serializable
 object BookshelfRoute
 
 @Serializable
-object LibraryRoute
+data class LibraryRoute(val searchKeyword: String? = null, val manageSources: Boolean = false)
 
 @Serializable
 object MineRoute
@@ -68,7 +74,7 @@ private data class TopLevelTab<T : Any>(
 
 private val tabs = listOf(
     TopLevelTab(BookshelfRoute, R.string.tab_bookshelf, R.drawable.nav_shelf),
-    TopLevelTab(LibraryRoute, R.string.tab_library, R.drawable.nav_featured),
+    TopLevelTab(LibraryRoute(), R.string.tab_library, R.drawable.nav_featured),
     TopLevelTab(MineRoute, R.string.tab_mine, R.drawable.nav_mine),
 )
 
@@ -181,6 +187,10 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
         NavHost(
             navController = navController,
             startDestination = BookshelfRoute,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
             modifier = if (isFullScreen) {
                 Modifier
             } else {
@@ -197,7 +207,10 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 )
             }
             composable<LibraryRoute> {
+                val route = it.toRoute<LibraryRoute>()
                 LibraryScreen(
+                    initialSearchKeyword = route.searchKeyword,
+                    manageSources = route.manageSources,
                     modifier = contentWidth,
                     onReadBook = { navController.navigate(ReaderRoute(it)) },
                     onOpenBookDetail = { bookId, rankedBookId ->
@@ -215,13 +228,21 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                     },
                 )
             }
-            composable<ReaderRoute> { ReaderScreen(onBack = { navController.popBackStack() }) }
-            composable<BookDetailRoute> {
+            composable<ReaderRoute>(
+                enterTransition = { slideInHorizontally(tween(180)) { it / 12 } },
+                popExitTransition = { slideOutHorizontally(tween(180)) { it / 12 } },
+            ) { ReaderScreen(onBack = { navController.popBackStack() }) }
+            composable<BookDetailRoute>(
+                enterTransition = { slideInHorizontally(tween(220)) { it } },
+                popExitTransition = { slideOutHorizontally(tween(180)) { it } },
+            ) {
                 BookDetailScreen(
                     modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .then(contentWidth),
                     onBack = { navController.popBackStack() },
                     onReadBook = { navController.navigate(ReaderRoute(it)) },
+                    onManualSearch = { navController.navigate(LibraryRoute(searchKeyword = it)) },
+                    onManageSources = { navController.navigate(LibraryRoute(manageSources = true)) },
                     onReadChapter = { bookId, chapterIndex ->
                         navController.navigate(
                             ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0),

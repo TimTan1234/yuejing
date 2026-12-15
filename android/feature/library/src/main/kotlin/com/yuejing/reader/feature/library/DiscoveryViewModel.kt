@@ -1,6 +1,7 @@
 package com.yuejing.reader.feature.library
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.yuejing.reader.core.data.BookshelfRepository
 import com.yuejing.reader.core.data.DiscoveryRefreshOutcome
@@ -36,9 +37,21 @@ internal data class DiscoveryUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 internal class DiscoveryViewModel @Inject constructor(
+    private val savedStateHandle: SavedStateHandle,
     private val discoveryRepository: DiscoveryRepository,
     shelf: BookshelfRepository,
 ) : ViewModel() {
+    fun savePosition(context: String, itemKey: String, offset: Int, index: Int) {
+        savedStateHandle["discovery.position.$context"] = arrayListOf(itemKey, offset.toString(), index.toString())
+    }
+
+    fun restorePosition(context: String, keys: List<String>): Pair<Int, Int> {
+        val saved = savedStateHandle.get<ArrayList<String>>("discovery.position.$context")
+            ?.takeIf { it.size >= 3 } ?: return 0 to 0
+        val exact = keys.indexOf(saved.first())
+        return if (exact >= 0) exact to (saved.getOrNull(1)?.toIntOrNull() ?: 0)
+        else (saved.getOrNull(2)?.toIntOrNull() ?: 0).coerceIn(0, (keys.size - 1).coerceAtLeast(0)) to 0
+    }
     private val availablePlatforms: List<DiscoveryPlatform> = discoveryRepository.availablePlatforms()
     private val selectedPlatform = MutableStateFlow(discoveryRepository.readSavedPlatform())
     private val pullRefreshingPlatforms = MutableStateFlow<Set<DiscoveryPlatform>>(emptySet())
