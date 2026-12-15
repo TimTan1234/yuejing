@@ -10,6 +10,10 @@ internal object IntroTextCleaner {
     private val LONG_ELLIPSIS = Regex("[.…。]{3,}")
     private val HORIZONTAL_SPACES = Regex("[ \\t\\u00A0\\u3000]+")
     private val EXCESS_NEWLINES = Regex("\\n{3,}")
+    private val DECORATIVE_ONLY_LINE = Regex("""^[\s\-=*_~#·•…☆★◆◇■□※「」{}【】<>|丨｜—–]{3,}$""")
+    private val TRAILING_TEMPLATE_LINE = Regex(
+        """^(?:本书由.{0,40}(?:整理|制作|收集)|本站所有小说均来自网络|本作品来自互联网|欢迎广大书友收藏)[。！!，,、；;\s]*$""",
+    )
 
     /**
      * High-confidence QQ群 / 微博 / 微信 推荐 promotional boilerplate, e.g.:
@@ -66,9 +70,9 @@ internal object IntroTextCleaner {
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .split('\n')
-            .joinToString("\n") { line ->
-                line.replace(HORIZONTAL_SPACES, " ").trim()
-            }
+            .map { line -> line.replace(HORIZONTAL_SPACES, " ").trim() }
+            .filterNot { line -> line.matches(DECORATIVE_ONLY_LINE) || line.matches(TRAILING_TEMPLATE_LINE) }
+            .joinToString("\n")
             .replace(EXCESS_NEWLINES, "\n\n")
             .trim()
 

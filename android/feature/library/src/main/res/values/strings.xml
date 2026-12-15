@@ -226,6 +226,10 @@
     <string name="discovery_channel_romance">言情</string>
     <string name="discovery_channel_danmei">纯爱</string>
     <string name="discovery_search_results">搜索结果</string>
+    <string name="discovery_recent_searches">历史</string>
+    <string name="discovery_clear_recent_searches">清除搜索历史</string>
+    <string name="discovery_finished_books">完本精选</string>
+    <string name="discovery_refresh_stale">刷新失败，当前显示缓存榜单</string>
     <string name="discovery_board_date">榜单日期 · %1$s</string>
     <string name="discovery_board_date_historical">榜单日期 · %1$s（历史数据）</string>
     <string name="discovery_board_date_compact_historical">%1$s · 历史数据</string>

@@ -32,6 +32,7 @@ internal data class DiscoveryUiState(
     val isRefreshing: Boolean = false,
     val isInitialLoading: Boolean = true,
     val lastRefreshFailed: Boolean = false,
+    val recentSearches: List<String> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,22 +42,25 @@ internal class DiscoveryViewModel @Inject constructor(
     private val discoveryRepository: DiscoveryRepository,
     shelf: BookshelfRepository,
 ) : ViewModel() {
-    fun savePosition(context: String, itemKey: String, offset: Int, index: Int) {
-        savedStateHandle["discovery.position.$context"] = arrayListOf(itemKey, offset.toString(), index.toString())
+    fun savePosition(context: String, itemKey: String, offset: Int, index: Int, groupKey: String = "") {
+        savedStateHandle["discovery.position.$context"] =
+            arrayListOf(itemKey, offset.toString(), index.toString(), groupKey)
     }
 
-    fun restorePosition(context: String, keys: List<String>): Pair<Int, Int> {
+    fun restorePosition(context: String, keys: List<String>, groupFallbacks: Map<String, String> = emptyMap()): Pair<Int, Int> {
         val saved = savedStateHandle.get<ArrayList<String>>("discovery.position.$context")
             ?.takeIf { it.size >= 3 } ?: return 0 to 0
-        val exact = keys.indexOf(saved.first())
-        return if (exact >= 0) exact to (saved.getOrNull(1)?.toIntOrNull() ?: 0)
-        else (saved.getOrNull(2)?.toIntOrNull() ?: 0).coerceIn(0, (keys.size - 1).coerceAtLeast(0)) to 0
+        return restoreDiscoveryPosition(DiscoveryPosition(saved[0], saved[1].toIntOrNull() ?: 0,
+            saved[2].toIntOrNull() ?: 0, saved.getOrNull(3).orEmpty()), keys, groupFallbacks)
     }
     private val availablePlatforms: List<DiscoveryPlatform> = discoveryRepository.availablePlatforms()
     private val selectedPlatform = MutableStateFlow(discoveryRepository.readSavedPlatform())
     private val pullRefreshingPlatforms = MutableStateFlow<Set<DiscoveryPlatform>>(emptySet())
     private val autoRefreshingPlatforms = MutableStateFlow<Set<DiscoveryPlatform>>(emptySet())
     private val failedPlatforms = MutableStateFlow<Set<DiscoveryPlatform>>(emptySet())
+    private val recentSearches = MutableStateFlow(
+        savedStateHandle.get<ArrayList<String>>(RECENT_SEARCHES_KEY).orEmpty().toList(),
+    )
 
     // Pair platform and its boards atomically inside flatMapLatest so platform and boards never desync.
     private val currentPlatformBoards = selectedPlatform.flatMapLatest { platform ->
@@ -67,7 +71,7 @@ internal class DiscoveryViewModel @Inject constructor(
             .onStart { emit(platform to null) }
     }
 
-    val uiState: StateFlow<DiscoveryUiState> = combine(
+    private val baseUiState = combine(
         currentPlatformBoards,
         shelf.observeBooks(),
         pullRefreshingPlatforms,
@@ -86,6 +90,9 @@ internal class DiscoveryViewModel @Inject constructor(
             isInitialLoading = isInitialLoading,
             lastRefreshFailed = platform in failedSet,
         )
+    }
+    val uiState: StateFlow<DiscoveryUiState> = combine(baseUiState, recentSearches) { state, searches ->
+        state.copy(recentSearches = searches)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -101,6 +108,18 @@ internal class DiscoveryViewModel @Inject constructor(
         selectedPlatform.value = platform
         discoveryRepository.saveSelectedPlatform(platform)
         refreshIfStale(platform)
+    }
+
+    fun recordSearch(query: String) {
+        val trimmed = query.trim().takeIf { it.isNotEmpty() } ?: return
+        val updated = (listOf(trimmed) + recentSearches.value.filterNot { it.equals(trimmed, true) }).take(8)
+        recentSearches.value = updated
+        savedStateHandle[RECENT_SEARCHES_KEY] = ArrayList(updated)
+    }
+
+    fun clearRecentSearches() {
+        recentSearches.value = emptyList()
+        savedStateHandle[RECENT_SEARCHES_KEY] = arrayListOf<String>()
     }
 
     fun refreshIfStale(platform: DiscoveryPlatform = selectedPlatform.value) {
@@ -152,5 +171,9 @@ internal class DiscoveryViewModel @Inject constructor(
                     }
                 }
             }
+    }
+
+    private companion object {
+        const val RECENT_SEARCHES_KEY = "discovery.recentSearches"
     }
 }

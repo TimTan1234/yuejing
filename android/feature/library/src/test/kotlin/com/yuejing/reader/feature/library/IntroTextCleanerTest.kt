@@ -114,4 +114,30 @@ class IntroTextCleanerTest {
         val twice = cleanIntro(once, bookTitle = "夜无疆")
         assertEquals(once, twice)
     }
+
+    @Test
+    fun removesStandaloneDecorationAndExplicitTemplateLinesWithoutChangingProse() {
+        val raw = """明日清晨，林舟推开了旧书店的门。
+            |★★★★★★★★
+            |他没有想到，书架后面竟藏着一封警告信。
+            |本书由星河整理制作
+            |———
+            |各位书友如果觉得《旧书店》还不错，请不要忘记向QQ群和微博里的朋友推荐哦！""".trimMargin()
+        assertEquals(
+            "明日清晨，林舟推开了旧书店的门。\n他没有想到，书架后面竟藏着一封警告信。",
+            cleanIntro(raw, "旧书店"),
+        )
+    }
+
+    @Test
+    fun preservesDialogueNumbersAndWarningLinesAroundDecorations() {
+        val raw = """“第 37 号档案在哪里？”她问。
+            |※※※※※※
+            |【作品警告：涉及失踪案件与虚构地点】
+            |“在三楼。”他回答。""".trimMargin()
+        assertEquals(
+            "“第 37 号档案在哪里？”她问。\n【作品警告：涉及失踪案件与虚构地点】\n“在三楼。”他回答。",
+            cleanIntro(raw, "档案室"),
+        )
+    }
 }

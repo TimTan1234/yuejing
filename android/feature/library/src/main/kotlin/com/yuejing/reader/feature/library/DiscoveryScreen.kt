@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +34,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material3.IconButton
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import androidx.compose.foundation.selection.selectable
@@ -39,7 +44,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.semantics.Role
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
@@ -53,6 +57,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -158,7 +164,6 @@ private data class BannerEntry(
     val book: RankedBook,
 )
 
-private val FINISHED_BOOK_STATUSES = setOf("完结", "完本", "已完结")
 private const val BANNER_ROTATE_INTERVAL_MS = 5_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,6 +205,11 @@ private fun DiscoveryPlatformContent(
     var category by rememberSaveable { mutableStateOf("") }
     var pickCategory by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember(selectedPlatform) { mutableStateOf(false) }
+    var expandSearchFromCompact by remember { mutableStateOf(false) }
+    var recentSearchMenuOpen by remember { mutableStateOf(false) }
+    var compactPlatformMenuOpen by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember(selectedPlatform) { FocusRequester() }
 
     fun openDetail(book: RankedBook) {
         val localBookId = uiState.matchedLocalBookIds[book.compositeId]
@@ -219,7 +229,7 @@ private fun DiscoveryPlatformContent(
             }
         }.map { board ->
             if (channel == DiscoveryChannel.FINISHED) {
-                board.copy(books = board.books.filter { it.status in FINISHED_BOOK_STATUSES })
+                board.copy(books = board.books.filter(RankedBook::isFinishedDiscoveryBook))
             } else {
                 board
             }
@@ -244,11 +254,10 @@ private fun DiscoveryPlatformContent(
                 if (result.size >= 3) break
             }
         }
-        result.take(3)
+        result.take(1)
     }
-
-    val oneLiners = remember(channelBooks) {
-        channelBooks.filter { it.intro.isNotBlank() }.take(8)
+    val previewSections = remember(sections) {
+        discoveryPreviewSections(sections, bannerEntries.firstOrNull()?.book?.compositeId)
     }
 
     var batchSeed by remember(channel, channelBooks) { mutableIntStateOf(0) }
@@ -258,15 +267,6 @@ private fun DiscoveryPlatformContent(
         } else {
             val offset = (batchSeed * 4) % channelBooks.size
             (0 until 4).map { idx -> channelBooks[(offset + idx) % channelBooks.size] }
-        }
-    }
-
-    var tickerIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(all.size) {
-        if (all.isEmpty()) return@LaunchedEffect
-        while (true) {
-            delay(BANNER_ROTATE_INTERVAL_MS)
-            tickerIndex++
         }
     }
 
@@ -281,7 +281,7 @@ private fun DiscoveryPlatformContent(
             }
         } else {
             focused?.books.orEmpty().filter {
-                channel != DiscoveryChannel.FINISHED || it.status in FINISHED_BOOK_STATUSES
+                channel != DiscoveryChannel.FINISHED || it.isFinishedDiscoveryBook()
             }
         }
     }
@@ -293,22 +293,100 @@ private fun DiscoveryPlatformContent(
     val resultsList = rememberSaveable(resultsContext, saver = LazyListState.Saver) { LazyListState() }
     val positionContext = if (isResultMode) resultsContext else featuredContext
     val activeList = if (isResultMode) resultsList else featuredList
-    val listKeys = if (isResultMode) rows.map { "book:${it.compositeId}" } else buildList {
-        if (bannerEntries.isNotEmpty()) add("banner_${channel.name}")
-        add("quick_actions")
-        if (sections.isEmpty()) add("empty_channel")
-        addAll(sections.map { it.slug })
-        if (batchBooks.isNotEmpty()) add("everyone_watching")
+    val listKeys = when {
+        uiState.isInitialLoading -> listOf("initial_loading")
+        boards.isEmpty() && (uiState.lastRefreshFailed || selectedPlatform == DiscoveryPlatform.JJWXC) ->
+            listOf("platform_empty_offline")
+        isResultMode -> buildList {
+            if (uiState.lastRefreshFailed) add("refresh_warning")
+            addAll(rows.map { "book:${it.compositeId}" })
+        }
+        else -> buildList {
+            if (uiState.lastRefreshFailed) add("refresh_warning")
+            if (bannerEntries.isNotEmpty()) add("banner_${channel.name}")
+            add("quick_actions")
+            if (sections.isEmpty()) add("empty_channel")
+            previewSections.forEach { section ->
+                add(section.headerKey)
+                if (section.coverGrid) section.books.chunked(3).forEach { row ->
+                    add("cover-row:${section.key}:${row.first().compositeId}")
+                } else section.books.forEach { add(section.bookKey(it)) }
+            }
+            if (batchBooks.isNotEmpty()) add("everyone_watching")
+        }
     }
+    var compactHeader by rememberSaveable(selectedPlatform.id) { mutableStateOf(false) }
+    val latestSearchFocused by androidx.compose.runtime.rememberUpdatedState(searchFocused)
+    val headerCollapseThreshold = with(LocalDensity.current) { 72.dp.roundToPx() }
+    LaunchedEffect(activeList, headerCollapseThreshold) {
+        var previousVisible = emptyList<Pair<Any, Int>>()
+        var upwardDistance = 0
+        var downwardDistance = 0
+        snapshotFlow { activeList.layoutInfo.visibleItemsInfo.map { it.key to it.offset } }
+            .collect { visible ->
+                if (latestSearchFocused || isResultMode || visible.isEmpty()) {
+                    previousVisible = visible
+                    return@collect
+                }
+                val shared = previousVisible.firstNotNullOfOrNull { (key, oldOffset) ->
+                    visible.firstOrNull { it.first == key }?.let { oldOffset - it.second }
+                }
+                if (shared != null && shared != 0) {
+                    if (shared > 0) {
+                        upwardDistance += shared
+                        downwardDistance = 0
+                        if (upwardDistance >= headerCollapseThreshold) {
+                            compactHeader = true
+                            upwardDistance = 0
+                        }
+                    } else {
+                        downwardDistance += -shared
+                        upwardDistance = 0
+                        if (downwardDistance >= headerCollapseThreshold) {
+                            compactHeader = false
+                            expandSearchFromCompact = false
+                            downwardDistance = 0
+                        }
+                    }
+                }
+                previousVisible = visible
+            }
+    }
+    LaunchedEffect(expandSearchFromCompact) {
+        if (expandSearchFromCompact) searchFocusRequester.requestFocus()
+    }
+    val isCompactTopBar = compactHeader && !searchFocused && !expandSearchFromCompact && !isResultMode
     LaunchedEffect(positionContext, listKeys, uiState.isInitialLoading) {
         if (uiState.isInitialLoading || listKeys.isEmpty()) return@LaunchedEffect
-        val (index, offset) = vm.restorePosition(positionContext, listKeys)
+        val groupFallbacks = buildMap {
+            if (isResultMode) {
+                sections.forEach { board ->
+                    rows.firstOrNull { result -> board.books.any { it.compositeId == result.compositeId } }
+                        ?.let { put(board.slug, "book:${it.compositeId}") }
+                }
+            } else {
+                previewSections.forEach { section ->
+                    put(section.key, section.headerKey)
+                    if (section.board.slug !in this) put(section.board.slug, section.headerKey)
+                }
+            }
+        }
+        val (index, offset) = vm.restorePosition(positionContext, listKeys, groupFallbacks)
         activeList.scrollToItem(index, offset)
         snapshotFlow {
             val first = activeList.layoutInfo.visibleItemsInfo.firstOrNull()
             Triple(first?.key?.toString(), activeList.firstVisibleItemScrollOffset, activeList.firstVisibleItemIndex)
         }.distinctUntilChanged().collect { (key, offset, index) ->
-            if (key != null && key in listKeys) vm.savePosition(positionContext, key, offset, index)
+            if (key != null && key in listKeys) {
+                val bookId = key.removePrefix("book:")
+                val groupKey = if (key.startsWith("book:")) {
+                    sections.firstOrNull { board -> board.books.any { it.compositeId == bookId } }?.slug.orEmpty()
+                } else previewSections.firstOrNull { section ->
+                    section.headerKey == key || section.books.any { section.bookKey(it) == key } ||
+                        key.startsWith("cover-row:${section.key}:")
+                }?.let { it.key } ?: key
+                vm.savePosition(positionContext, key, offset, index, groupKey)
+            }
         }
     }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -326,7 +404,7 @@ private fun DiscoveryPlatformContent(
 
     Column(Modifier.fillMaxSize().background(tokens.pageBackground)) {
         // 顶栏：胶囊搜索框（占位文字轮播书名）+ 图标文字书库入口
-        Row(
+        if (!isCompactTopBar) Row(
             Modifier
                 .fillMaxWidth()
                 .background(tokens.pageBackground)
@@ -336,7 +414,11 @@ private fun DiscoveryPlatformContent(
             BasicTextField(
                 value = query,
                 onValueChange = { query = it; expanded = "" },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
+                    .onFocusChanged { state ->
+                        searchFocused = state.isFocused
+                        if (state.isFocused) expandSearchFromCompact = false
+                    },
                 singleLine = true,
                 textStyle = TextStyle(color = colors.onSurface, fontSize = 14.sp),
                 cursorBrush = Brush.linearGradient(listOf(colors.primary, colors.primary)),
@@ -345,6 +427,7 @@ private fun DiscoveryPlatformContent(
                     val trimmed = query.trim()
                     if (trimmed.isNotEmpty()) {
                         keyboardController?.hide()
+                        vm.recordSearch(trimmed)
                         onSearchSources(trimmed)
                     }
                 }),
@@ -369,6 +452,30 @@ private fun DiscoveryPlatformContent(
                     }
                 },
             )
+            if (uiState.recentSearches.isNotEmpty()) {
+                Box {
+                    TextButton(onClick = { recentSearchMenuOpen = true }) {
+                        Text(stringResource(R.string.discovery_recent_searches), maxLines = 1)
+                    }
+                    DropdownMenu(expanded = recentSearchMenuOpen, onDismissRequest = { recentSearchMenuOpen = false }) {
+                        uiState.recentSearches.forEach { recent ->
+                            DropdownMenuItem(
+                                text = { Text(recent, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                onClick = {
+                                    query = recent
+                                    category = ""
+                                    expanded = ""
+                                    recentSearchMenuOpen = false
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.discovery_clear_recent_searches)) },
+                            onClick = { vm.clearRecentSearches(); recentSearchMenuOpen = false },
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.width(6.dp))
             Row(
                 modifier = Modifier
@@ -460,6 +567,67 @@ private fun DiscoveryPlatformContent(
                         }
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
+                }
+            }
+        } else if (isCompactTopBar) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = YueJingSpacing.MinTouchTarget)
+                    .clickable { compactHeader = false; expandSearchFromCompact = false }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val platformLabel = stringResource(if (selectedPlatform == DiscoveryPlatform.JJWXC)
+                    R.string.discovery_platform_jjwxc else R.string.discovery_platform_qidian)
+                if (availablePlatforms.size > 1) {
+                    Box {
+                        TextButton(onClick = { compactPlatformMenuOpen = true }) {
+                            Text(platformLabel, maxLines = 1)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(expanded = compactPlatformMenuOpen, onDismissRequest = { compactPlatformMenuOpen = false }) {
+                            availablePlatforms.forEach { platform ->
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (platform == DiscoveryPlatform.JJWXC)
+                                        R.string.discovery_platform_jjwxc else R.string.discovery_platform_qidian)) },
+                                    onClick = {
+                                        compactPlatformMenuOpen = false
+                                        vm.selectPlatform(platform)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(platformLabel, modifier = Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+                }
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    platformChannels.forEach { tab ->
+                        val selected = channel == tab
+                        Text(
+                            text = stringResource(tab.labelRes),
+                            modifier = Modifier.heightIn(min = YueJingSpacing.MinTouchTarget).clickable {
+                                channel = tab
+                                category = ""
+                                query = ""
+                                expanded = ""
+                                compactHeader = false
+                            }.padding(horizontal = 3.dp),
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                IconButton(onClick = { expandSearchFromCompact = true }) {
+                    Icon(Icons.Default.Search, contentDescription = stringResource(R.string.discovery_search_placeholder))
+                }
+                IconButton(onClick = onLibrary) {
+                    Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.discovery_library_entry))
                 }
             }
         } else {
@@ -594,6 +762,9 @@ private fun DiscoveryPlatformContent(
                     }
                 }
             } else if (isResultMode) {
+                if (uiState.lastRefreshFailed && boards.isNotEmpty()) {
+                    item(key = "refresh_warning") { DiscoveryRefreshWarning(vm::refresh) }
+                }
                 if (rows.isEmpty()) {
                     item {
                         Text(
@@ -625,6 +796,9 @@ private fun DiscoveryPlatformContent(
                     }
                 }
             } else {
+                if (uiState.lastRefreshFailed && boards.isNotEmpty()) {
+                    item(key = "refresh_warning") { DiscoveryRefreshWarning(vm::refresh) }
+                }
                 if (bannerEntries.isNotEmpty()) {
                     item(key = "banner_${channel.name}") {
                         Box(
@@ -657,10 +831,9 @@ private fun DiscoveryPlatformContent(
                             QuickAction.entries
                         }
                     }
-                    QuickActionAndTickerCard(
+                    QuickActionCard(
                         platform = selectedPlatform,
                         actions = visibleQuickActions,
-                        oneLinerBook = oneLiners.getOrNull(if (oneLiners.isEmpty()) 0 else tickerIndex % oneLiners.size),
                         onAction = { action ->
                             keyboardController?.hide()
                             if (action == QuickAction.CATEGORY) {
@@ -682,7 +855,6 @@ private fun DiscoveryPlatformContent(
                                     ?: boards.firstOrNull { it.slug.contains(keyword) })?.slug.orEmpty()
                             }
                         },
-                        onOneLinerClick = ::openDetail,
                     )
                 }
 
@@ -696,28 +868,23 @@ private fun DiscoveryPlatformContent(
                     }
                 }
 
-                items(sections, key = { it.slug }) { board ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(tokens.cardSurface)
-                            .padding(bottom = 6.dp),
-                    ) {
+                previewSections.forEach { section ->
+                    item(key = section.headerKey) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().background(tokens.cardSurface)
                                 .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = board.name,
+                                    text = if (section.coverGrid) stringResource(R.string.discovery_finished_books)
+                                        else section.board.name,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.onSurface,
                                 )
                                 Text(
-                                    text = formatCompactBoardDateLabel(board),
+                                    text = formatCompactBoardDateLabel(section.board),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
                                 )
@@ -726,28 +893,52 @@ private fun DiscoveryPlatformContent(
                                 text = stringResource(R.string.discovery_more),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { expanded = board.slug }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                                    expanded = section.board.slug
+                                }.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
-                        val previewBooks = board.books.take(3)
-                        previewBooks.forEachIndexed { index, book ->
-                            if (index > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
+                    }
+                    if (section.coverGrid) {
+                        items(
+                            items = section.books.chunked(3),
+                            key = { row -> "cover-row:${section.key}:${row.first().compositeId}" },
+                        ) { row ->
+                            Row(
+                                Modifier.fillMaxWidth().background(tokens.cardSurface).padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                row.forEach { book ->
+                                    Column(
+                                        Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { openDetail(book) }
+                                            .padding(bottom = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        DiscoveryCover(book, Modifier.fillMaxWidth())
+                                        Text(book.title, style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium, color = colors.onSurface,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(book.category, style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else {
+                        items(section.books, key = section::bookKey) { book ->
+                            Column(Modifier.fillMaxWidth().background(tokens.cardSurface)) {
+                                if (section.books.firstOrNull() != book) {
+                                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), 0.5.dp, tokens.divider)
+                                }
+                                DiscoveryBookRow(
+                                    book = book,
+                                    metaSeparator = metaSeparator,
+                                    showRankNumber = false,
+                                    showRankTag = true,
+                                    onClick = { openDetail(book) },
                                 )
                             }
-                            DiscoveryBookRow(
-                                book = book,
-                                metaSeparator = metaSeparator,
-                                showRankNumber = false,
-                                showRankTag = true,
-                                onClick = { openDetail(book) },
-                            )
                         }
                     }
                 }
@@ -782,6 +973,19 @@ private fun DiscoveryPlatformContent(
                 pickCategory = false
             },
         )
+    }
+}
+
+@Composable
+private fun DiscoveryRefreshWarning(onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().background(colors.errorContainer).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.discovery_refresh_stale), modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall, color = colors.onErrorContainer)
+        TextButton(onClick = onRetry) { Text(stringResource(R.string.library_browse_retry)) }
     }
 }
 
@@ -916,12 +1120,10 @@ private fun DiscoveryBannerPager(
 }
 
 @Composable
-private fun QuickActionAndTickerCard(
+private fun QuickActionCard(
     platform: DiscoveryPlatform,
     actions: List<QuickAction>,
-    oneLinerBook: RankedBook?,
     onAction: (QuickAction) -> Unit,
-    onOneLinerClick: (RankedBook) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val tokens = YueJingThemeTokens.extendedColors
@@ -962,50 +1164,10 @@ private fun QuickActionAndTickerCard(
                 }
             }
         }
-        if (oneLinerBook != null) {
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                thickness = 0.5.dp,
-                color = tokens.divider,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOneLinerClick(oneLinerBook) }
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (oneLinerBook.category.isNotBlank()) {
-                    Text(
-                        text = oneLinerBook.category,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.tagChipText,
-                        modifier = Modifier
-                            .background(tokens.tagChipBackground, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                Text(
-                    text = firstSentence(oneLinerBook.intro),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
     }
 }
 
-// All artwork shares a 40-unit viewport. Cache paths across ticker updates.
+// All artwork shares a 40-unit viewport.
 @Composable
 private fun QuickActionArt(action: QuickAction, tint: Color) {
     val silhouette = remember(action) {
@@ -1213,12 +1375,6 @@ private fun DiscoveryBookRow(
             }
         }
     }
-}
-
-private fun firstSentence(intro: String): String {
-    val trimmed = cleanIntro(intro)
-    val endIdx = trimmed.indexOfFirst { it == '。' || it == '！' || it == '？' || it == '\n' }
-    return if (endIdx >= 0) trimmed.substring(0, endIdx + 1) else trimmed
 }
 
 @Composable
