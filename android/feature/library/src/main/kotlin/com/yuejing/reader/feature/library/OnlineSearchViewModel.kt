@@ -37,6 +37,14 @@ internal data class OnlineSearchUiState(
     val addError: String? = null,
     val pendingAddedToastEventId: Long? = null,
 ) {
+    val emptyResultTitle: Int
+        get() = when {
+            submittedQuery.isBlank() -> R.string.online_search_prompt
+            searchState.totalSources == 0 -> R.string.book_detail_enable_sources_first
+            searchState.failedSources >= searchState.totalSources -> R.string.book_detail_all_sources_failed
+            else -> R.string.online_search_empty
+        }
+
     val activeHit: OnlineSearchHit?
         get() = sourceSelection.resolveActiveHit(selectedGroup?.hits.orEmpty())
 

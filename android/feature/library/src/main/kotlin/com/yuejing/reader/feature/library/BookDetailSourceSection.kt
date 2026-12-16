@@ -253,7 +253,7 @@ internal fun DetailBookSourceRow(
                         text = stringResource(
                             when (uiState.sourceSearchOutcome) {
                                 SourceSearchOutcome.NOT_STARTED -> R.string.detail_search_sources
-                                SourceSearchOutcome.STOPPED -> R.string.detail_search_stopped
+                                SourceSearchOutcome.STOPPED -> R.string.detail_search_stopped_empty
                                 SourceSearchOutcome.SEARCH_FAILED -> R.string.book_detail_source_search_failed
                                 SourceSearchOutcome.NO_SOURCES -> R.string.book_detail_enable_sources_first
                                 SourceSearchOutcome.ALL_REQUESTS_FAILED -> R.string.book_detail_all_sources_failed

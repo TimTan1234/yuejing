@@ -11,6 +11,19 @@ import org.junit.Test
 
 class OnlineSearchUiStateTest {
 
+    @Test
+    fun ordinarySearchDistinguishesIdleNoSourcesFailureAndNoMatch() {
+        val idle = OnlineSearchUiState().withNewSession(1, " ")
+        assertEquals(R.string.online_search_prompt, idle.emptyResultTitle)
+        val submitted = idle.withNewSession(2, "渡口")
+        val finished = submitted.searchState.copy(finished = true)
+        assertEquals(R.string.book_detail_enable_sources_first, submitted.withSearchUpdate(finished).emptyResultTitle)
+        val failed = finished.copy(totalSources = 2, doneSources = 2, failedSources = 2)
+        assertEquals(R.string.book_detail_all_sources_failed, submitted.withSearchUpdate(failed).emptyResultTitle)
+        assertEquals(R.string.online_search_empty,
+            submitted.withSearchUpdate(failed.copy(failedSources = 1)).emptyResultTitle)
+    }
+
     private fun hit(sourceId: String, url: String) = OnlineSearchHit(
         sourceId = sourceId,
         sourceName = "源-$sourceId",

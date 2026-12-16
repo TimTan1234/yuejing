@@ -175,8 +175,8 @@ internal fun OnlineSearchPage(
                         contentAlignment = Alignment.Center,
                     ) {
                         YueJingEmptyState(
-                            title = stringResource(R.string.online_search_empty),
-                            subtitle = if (searchState.failedSources > 0) {
+                            title = stringResource(uiState.emptyResultTitle),
+                            subtitle = if (searchState.failedSources in 1 until searchState.totalSources) {
                                 stringResource(
                                     R.string.online_search_failed_sources,
                                     searchState.failedSources,
