@@ -37,6 +37,7 @@ class OnlineExactSearchTest {
     private val chapters = FakeChapterDao()
     private val online = FakeOnlineBookDao()
     private lateinit var dir: java.io.File
+    @Volatile private var slowFirst = false
     @Volatile private var tocBroken = false
     private val requests = AtomicInteger()
     private val goodUrls = setOf("/a-ok", "/b-ok", "/b-colon")
@@ -65,6 +66,8 @@ class OnlineExactSearchTest {
                     val path = request.path.orEmpty()
                     return when {
                         // Higher-weight source answers first; one correct hit surrounded by wrong ones.
+                        path.startsWith("/a/search") && slowFirst -> MockResponse()
+                            .setBody(row("/a-ok", "小师妹", "纪婴")).setBodyDelay(4, TimeUnit.SECONDS)
                         path.startsWith("/a/search") -> MockResponse().setBody(
                             row("/a-trunc", "小师妹", "纪婴…") + row("/a-prefix", "小师妹", "纪") +
                                 row("/a-longer", "小师妹", "纪婴甲") + row("/a-ok", "小师妹", "作者：纪婴") +
@@ -134,6 +137,16 @@ class OnlineExactSearchTest {
             }
         }
         assertEquals(1, pauses)
+    }
+
+    @Test
+    fun slowPreferredResultsStillArriveAfterBackupStarts() = withRepo(extra = 10) { repo ->
+        slowFirst = true
+        val gate = DetailSearchGate()
+        val updates = repo.searchDetail("小师妹", "纪婴", true, gate).toList()
+        assertTrue(updates.any { it.doneSources >= 10 && it.groups.single().hits.none { hit -> hit.sourceId == "a" } })
+        assertTrue(updates.last().groups.single().hits.any { it.sourceId == "a" })
+        assertEquals(13, requests.get())
     }
 
     @Test

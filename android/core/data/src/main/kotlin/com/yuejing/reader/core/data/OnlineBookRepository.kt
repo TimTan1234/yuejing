@@ -329,17 +329,24 @@ class OnlineBookRepository internal constructor(
         val gate = Semaphore(SEARCH_PARALLELISM)
         val stages = if (continuation == null) listOf(sources.indices)
             else searchStages(sources.size, scores.values.count { it.second })
+        val pending = mutableListOf<Job>()
+        suspend fun flushSamples() {
+            val batch = lock.withLock { samples.toMap().also { samples.clear() } }
+            if (batch.isNotEmpty()) withContext(Dispatchers.IO) { history.searches(batch) }
+        }
         var fullSearch = false
         for ((index, stage) in stages.withIndex()) {
             val allRemaining = stage.first >= minOf(4, scores.values.count { it.second }) + 40
             if (continuation != null && !fullSearch && index > 0 &&
-                (allRemaining || arrived.distinctBy { it.hit.sourceId }.size >= 2)) {
+                (allRemaining || lock.withLock { arrived.distinctBy { it.hit.sourceId }.size >= 2 })) {
+                pending.joinAll()
+                flushSamples()
                 publish(false, paused = true)
                 continuation.awaitContinuation()
                 fullSearch = true
                 publish(false)
             }
-            stage.map { rank ->
+            pending += stage.map { rank ->
                 val entity = sources[rank]
                 launch {
                     var start = 0L
@@ -388,17 +395,25 @@ class OnlineBookRepository internal constructor(
                             )
                         }
                         if (continuation != null) {
-                            samples[entity.id] = (if (found == null) null else arrived.size > previous) to elapsed
+                            if (arrived.size > previous) {
+                                // A reader may stop or leave as soon as a matching source appears.
+                                withContext(Dispatchers.IO) { history.searches(mapOf(entity.id to (true to elapsed))) }
+                            } else {
+                                samples[entity.id] = (if (found == null) null else false) to elapsed
+                            }
                         }
                         publish(false)
                     }
                 }
-            }.joinAll()
-            if (samples.isNotEmpty()) {
-                withContext(Dispatchers.IO) { history.searches(samples) }
-                samples.clear()
+            }
+            // Give preferred sources a head start. Slow calls keep their permit and can still match.
+            if (index < stages.lastIndex && !fullSearch) {
+                withTimeoutOrNull(1800L) { pending.joinAll() }
+                flushSamples()
             }
         }
+        pending.joinAll()
+        flushSamples()
         lock.withLock { publish(true) }
     }
 
@@ -578,15 +593,21 @@ class OnlineBookRepository internal constructor(
     /** Caches [count] chapters (all when null) from [fromIndex], skipping cached ones. Returns false when this book already has a job. */
     fun startCaching(bookId: String, fromIndex: Int, count: Int?): Boolean {
         val job = scope.launch(start = CoroutineStart.LAZY) { runCaching(bookId, fromIndex, count) }
-        if (cacheJobs.putIfAbsent(bookId, job) != null) {
-            job.cancel()
-            return false
-        }
-        setProgress(bookId, CacheProgress(0, 0, 0, true, null))
-        job.invokeOnCompletion {
-            // Progress is finalised before the job is released so a new start cannot be overwritten.
-            progress.update { m -> m[bookId]?.let { m + (bookId to it.copy(running = false)) } ?: m }
-            cacheJobs.remove(bookId, job)
+        synchronized(cacheJobs) {
+            if (cacheJobs.putIfAbsent(bookId, job) != null) {
+                job.cancel()
+                return false
+            }
+            setProgress(bookId, CacheProgress(0, 0, 0, true, null))
+            job.invokeOnCompletion {
+                // A collector may restart synchronously on the final update. Release the slot
+                // first and exclude concurrent starts until this job publishes its final state.
+                synchronized(cacheJobs) {
+                    if (cacheJobs.remove(bookId, job)) {
+                        progress.update { m -> m[bookId]?.let { m + (bookId to it.copy(running = false)) } ?: m }
+                    }
+                }
+            }
         }
         job.start()
         return true

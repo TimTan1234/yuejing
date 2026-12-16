@@ -1008,7 +1008,16 @@ private fun DetailRankedDecisionSection(book: RankedBook, boardName: String) {
             }
         }
         val details = listOfNotNull(
-            book.metricText.takeIf { it.isNotBlank() && it != wordText },
+            book.metricText.takeIf { it.isNotBlank() && it != wordText }?.let { value ->
+                val label = when {
+                    book.platform != com.yuejing.reader.core.model.DiscoveryPlatform.JJWXC -> ""
+                    boardName.endsWith("月榜") -> "作品积分"
+                    boardName.endsWith("收入金榜") -> "七日销量"
+                    boardName.endsWith("完结金榜") -> "完结收益"
+                    else -> ""
+                }
+                if (label.isBlank() || value.contains(label)) value else "$label $value"
+            },
             book.lastChapterUpdatedAt.takeIf(String::isNotBlank)?.let {
                 "${stringResource(R.string.book_detail_last_updated_label)} $it"
             },

@@ -227,6 +227,15 @@ class OnlineBookUpdateTest {
     }
 
     @Test
+    fun completedCacheCanRestartImmediately() = withRepo { repo, _ ->
+        val id = shelve(repo)
+        repeat(40) {
+            assertTrue(repo.startCaching(id, 0, 0))
+            assertEquals(0, awaitFinished(repo, id).total)
+        }
+    }
+
+    @Test
     fun secondStartIsRejectedAndCancelStopsTheJob() = withRepo { repo, _ ->
         val id = shelve(repo)
         slowChapters = true
