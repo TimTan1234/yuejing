@@ -1399,14 +1399,17 @@ private fun DiscoveryBookRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = remember(book.intro, book.title) { cleanIntro(book.intro, book.title) },
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                color = colors.onSurfaceVariant,
-            )
+            val intro = remember(book.intro, book.title) { rankedIntro(book.intro, book.title) }
+            if (intro.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = intro,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = colors.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),

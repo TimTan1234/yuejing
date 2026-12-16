@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -391,7 +392,7 @@ internal fun RecentReadingSection(
             .clickable(onClick = onContinueReading)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        val stackButtonBelow = maxWidth < 290.dp || fontScale >= 1.5f
+        val stackButtonBelow = maxWidth < 290.dp || fontScale >= 1.25f
 
         val infoRow: @Composable (Modifier) -> Unit = { rowModifier ->
             Row(
@@ -439,7 +440,7 @@ internal fun RecentReadingSection(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                            modifier = Modifier.width(64.dp),
+                            modifier = Modifier.widthIn(min = 64.dp),
                         )
                     }
                     Text(
@@ -447,7 +448,7 @@ internal fun RecentReadingSection(
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                         color = tokens.shelfHeaderSubtext,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
