@@ -1266,16 +1266,28 @@ private fun ReaderBrightnessControl(
         if (brightness >= 0f) brightness else systemBrightness,
     ) }
     val followingSystem = brightness < 0f
+    val label = stringResource(R.string.reader_brightness)
+    val valueText = if (followingSystem) stringResource(R.string.reader_brightness_auto)
+        else "${(brightness * 100).roundToInt()}%"
     Column {
-        SettingSwitchRow(
-            label = stringResource(R.string.reader_brightness_system), checked = followingSystem,
-            colors = colors,
-            onCheckedChange = { checked -> onChange(if (checked) -1f else manualBrightness) },
-        )
-        SettingSliderRow(
-            label = stringResource(R.string.reader_brightness),
-            valueText = if (followingSystem) stringResource(R.string.reader_brightness_auto)
-                else "${(brightness * 100).roundToInt()}%",
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$label  $valueText",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.text,
+            )
+            SettingSwitchRow(
+                label = stringResource(R.string.reader_brightness_system),
+                checked = followingSystem,
+                colors = colors,
+                modifier = Modifier,
+                onCheckedChange = { checked -> onChange(if (checked) -1f else manualBrightness) },
+            )
+        }
+        SettingSlider(
+            label = label,
+            valueText = valueText,
             value = if (followingSystem) manualBrightness else brightness,
             valueRange = 0.05f..1f, steps = 0, colors = colors,
             onValueChange = { value -> manualBrightness = value; onChange(value) },
@@ -1761,21 +1773,39 @@ private fun SettingSliderRow(
                 color = colors.secondaryText,
             )
         }
-        Slider(
-            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onValueChangeFinished,
-            valueRange = valueRange,
-            steps = steps,
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accent,
-                activeTrackColor = colors.accent,
-                inactiveTrackColor = colors.divider,
-                activeTickColor = Color.Transparent,
-                inactiveTickColor = Color.Transparent,
-            ),
-        )
+        SettingSlider(label, valueText, value, valueRange, steps, colors, onValueChange, onValueChangeFinished)
     }
+}
+
+@Composable
+private fun SettingSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    colors: ReaderPanelColors,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    Slider(
+        modifier = Modifier.semantics {
+            contentDescription = label
+            stateDescription = valueText
+        },
+        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = valueRange,
+        steps = steps,
+        colors = SliderDefaults.colors(
+            thumbColor = colors.accent,
+            activeTrackColor = colors.accent,
+            inactiveTrackColor = colors.divider,
+            activeTickColor = Color.Transparent,
+            inactiveTickColor = Color.Transparent,
+        ),
+    )
 }
 
 @Composable
@@ -1784,10 +1814,10 @@ private fun SettingSwitchRow(
     checked: Boolean,
     colors: ReaderPanelColors,
     onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1795,6 +1825,7 @@ private fun SettingSwitchRow(
     ) {
         Text(
             text = label,
+            modifier = Modifier.padding(end = 8.dp),
             style = MaterialTheme.typography.bodyLarge,
             color = colors.text,
         )
