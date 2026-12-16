@@ -59,11 +59,15 @@ internal fun DetailHeader(
     author: String,
     coverModel: Any?,
     meta: String,
+    rankedId: String?,
+    interactive: Boolean,
     scrollOffset: () -> Int,
     onAuthor: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
+    val context = LocalContext.current
+    var coverTint by remember(coverModel) { mutableStateOf(androidx.compose.ui.graphics.Color.Transparent) }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -72,7 +76,22 @@ internal fun DetailHeader(
     ) {
         if (coverModel != null) {
             AsyncImage(
-                model = coverModel,
+                model = remember(context, coverModel) {
+                    coil.request.ImageRequest.Builder(context).data(coverModel)
+                        .allowHardware(false).size(128, 128).build()
+                },
+                onSuccess = { state ->
+                    val bitmap = (state.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                    if (bitmap != null && !bitmap.isRecycled && bitmap.config != android.graphics.Bitmap.Config.HARDWARE) {
+                        // Quantize a small grid; tint the backdrop with its most frequent color family.
+                        val pixels = IntArray(64) { i ->
+                            bitmap.getPixel((i % 8) * bitmap.width / 8, (i / 8) * bitmap.height / 8) and 0x00E0E0E0
+                        }
+                        pixels.toList().groupingBy { it }.eachCount().maxByOrNull { it.value }?.let {
+                            coverTint = androidx.compose.ui.graphics.Color(it.key or 0xFF000000.toInt()).copy(alpha = 0.26f)
+                        }
+                    }
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -84,6 +103,7 @@ internal fun DetailHeader(
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .background(coverTint)
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -121,7 +141,7 @@ internal fun DetailHeader(
                     DetailCover(
                         title = title,
                         coverModel = coverModel,
-                        modifier = Modifier.width(coverWidth).graphicsLayer {
+                        modifier = Modifier.width(coverWidth).coverTransition(rankedId, LocalOrigin.current?.slot).graphicsLayer {
                             val progress = (scrollOffset() / 72.dp.toPx()).coerceIn(0f, 1f)
                             scaleX = 1f - 0.35f * progress
                             scaleY = scaleX
@@ -144,12 +164,12 @@ internal fun DetailHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .clickable { titleExpanded = !titleExpanded },
+                                .clickable(enabled = interactive) { titleExpanded = !titleExpanded },
                         )
                         if (author.isNotBlank() && author != "未知") {
                             Text(
                                 text = "$author ›",
-                                modifier = Modifier.clickable(onClick = onAuthor).padding(vertical = 4.dp),
+                                modifier = Modifier.clickable(enabled = interactive, onClick = onAuthor).padding(vertical = 4.dp),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tokens.detailHeaderSecondary,
                                 maxLines = 2,

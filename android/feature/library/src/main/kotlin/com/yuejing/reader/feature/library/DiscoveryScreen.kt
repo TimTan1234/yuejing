@@ -3,6 +3,7 @@ package com.yuejing.reader.feature.library
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -213,7 +214,9 @@ private fun DiscoveryPlatformContent(
     if (showInsights) InsightPanel(vm.insights, query, onDismiss = { showInsights = false }, onSources = onSearchSources)
     val searchFocusRequester = remember(selectedPlatform) { FocusRequester() }
 
-    fun openDetail(book: RankedBook) {
+    val origin = LocalOrigin.current
+    fun openDetail(book: RankedBook, slot: String = "row") {
+        origin?.slot = slot
         val localBookId = uiState.matchedLocalBookIds[book.compositeId]
         onOpenBookDetail(localBookId, if (localBookId == null) book.compositeId else null)
     }
@@ -237,6 +240,18 @@ private fun DiscoveryPlatformContent(
             }
         }.filter { it.books.isNotEmpty() }
     }
+    val channelOffset = remember { androidx.compose.animation.core.Animatable(0f) }
+    var previousChannel by remember(selectedPlatform) { mutableStateOf(channel) }
+    LaunchedEffect(channel) {
+        if (previousChannel != channel) {
+            val direction = if (platformChannels.indexOf(channel) > platformChannels.indexOf(previousChannel)) 1f else -1f
+            previousChannel = channel
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                channelOffset.snapTo(direction)
+                channelOffset.animateTo(0f, androidx.compose.animation.core.tween(220))
+            } else channelOffset.snapTo(0f)
+        }
+    }
     val channelBooks = remember(sections) {
         sections.flatMap { it.books }.distinctBy { it.id }
     }
@@ -245,7 +260,8 @@ private fun DiscoveryPlatformContent(
         uiState.picks.filter { it.book.compositeId in ids }
     }
     val recent = remember(channelBooks) {
-        channelBooks.filter { it.lastChapterUpdatedAt.matches(Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}.*""")) }
+        val dated = Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}.*""")
+        channelBooks.filter { it.lastChapterUpdatedAt.matches(dated) }
             .sortedByDescending { it.lastChapterUpdatedAt }.take(12)
             .map { PersonalPick(it, it.lastChapterUpdatedAt.take(10)) }
     }
@@ -763,7 +779,10 @@ private fun DiscoveryPlatformContent(
         ) {
             LazyColumn(
                 state = if (filtering || focused != null) resultsList else featuredList,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    translationX = 28.dp.toPx() * channelOffset.value
+                    alpha = 1f - kotlin.math.abs(channelOffset.value) * 0.55f
+                },
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
             if (uiState.isInitialLoading) {
@@ -893,7 +912,7 @@ private fun DiscoveryPlatformContent(
 
                 if (picks.isNotEmpty()) item(key = "personal_picks") {
                     Spacer(sectionGap)
-                    DiscoveryShelf("猜你喜欢", picks, ::openDetail)
+                    DiscoveryShelf("猜你喜欢", picks) { openDetail(it, "猜你喜欢") }
                 }
                 if (sections.isEmpty()) {
                     item(key = "empty_channel") {
@@ -948,7 +967,7 @@ private fun DiscoveryPlatformContent(
                                             .padding(bottom = 16.dp),
                                         verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        DiscoveryCover(book, Modifier.fillMaxWidth())
+                                        DiscoveryCover(book, Modifier.fillMaxWidth(), "row")
                                         Text(book.title, style = MaterialTheme.typography.bodySmall,
                                             fontWeight = FontWeight.Medium, color = colors.onSurface,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -981,7 +1000,7 @@ private fun DiscoveryPlatformContent(
 
                 if (recent.isNotEmpty()) item(key = "recent_updates") {
                     Spacer(sectionGap)
-                    DiscoveryShelf("最近更新", recent, ::openDetail)
+                    DiscoveryShelf("最近更新", recent) { openDetail(it, "最近更新") }
                 }
                 if (batchBooks.isNotEmpty()) {
                     item(key = "everyone_watching") {
@@ -989,7 +1008,7 @@ private fun DiscoveryPlatformContent(
                         EveryoneWatchingCard(
                             books = batchBooks,
                             canRefresh = channelBooks.size > 4,
-                            onBookClick = ::openDetail,
+                            onBookClick = { openDetail(it, "everyone") },
                             onRefresh = { batchSeed++ },
                         )
                     }
@@ -1302,7 +1321,7 @@ private fun EveryoneWatchingCard(
                             .clickable { onBookClick(book) },
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        DiscoveryCover(book, Modifier.fillMaxWidth())
+                        DiscoveryCover(book, Modifier.fillMaxWidth(), "everyone")
                         Text(
                             text = book.title,
                             style = MaterialTheme.typography.bodySmall,
@@ -1370,7 +1389,7 @@ private fun DiscoveryBookRow(
                 modifier = Modifier.width(28.dp),
             )
         }
-        DiscoveryCover(book, Modifier.width(62.dp))
+        DiscoveryCover(book, Modifier.width(62.dp), "row")
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(
                 text = book.title,
@@ -1434,11 +1453,12 @@ private fun formatFocusedBoardDateLabel(board: BookBoard): String {
 }
 
 @Composable
-internal fun DiscoveryCover(book: RankedBook, modifier: Modifier) {
+internal fun DiscoveryCover(book: RankedBook, modifier: Modifier, slot: String? = null) {
     val context = LocalContext.current
     Box(
         modifier
             .aspectRatio(0.75f)
+            .coverTransition(book.compositeId, slot)
             .clip(RoundedCornerShape(6.dp))
             .background(Color(com.yuejing.reader.core.model.bookCoverPlaceholderArgb(book.title))),
         contentAlignment = Alignment.Center,
@@ -1479,7 +1499,7 @@ private fun DiscoveryShelf(title: String, choices: List<PersonalPick>, open: (Ra
                 val batch = choices.drop(index * 4).take(4)
                 batch.forEach { pick ->
                     Column(Modifier.weight(1f).clickable { open(pick.book) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        DiscoveryCover(pick.book, Modifier.fillMaxWidth())
+                        DiscoveryCover(pick.book, Modifier.fillMaxWidth(), title)
                         Text(pick.book.title, style = MaterialTheme.typography.bodySmall, color = colors.onSurface,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(pick.reason.removePrefix("相同标签 · ").removePrefix("常读分类 · "),

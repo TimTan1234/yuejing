@@ -152,8 +152,12 @@ fun BookDetailScreen(
         darkIcons = if (isScrolledPastHero) isLightSurface else false,
     )
 
-    LaunchedEffect(vm) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(vm, view) {
         vm.toastEvents.collect { msg ->
+            if (msg == BookDetailViewModel.ADDED_SIGNAL) {
+                view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
             val text = when (msg) {
                 BookDetailViewModel.ADDED_SIGNAL -> context.getString(R.string.online_detail_added_toast)
                 BookDetailViewModel.SOURCE_INVALID_SIGNAL -> context.getString(R.string.book_detail_source_invalid)
@@ -263,6 +267,8 @@ fun BookDetailScreen(
                                     author = author,
                                     coverModel = coverModel,
                                     meta = headerMeta,
+                                    rankedId = rankedDetail?.book?.compositeId,
+                                    interactive = !showSummary,
                                     onAuthor = { authorQuery = author },
                                     scrollOffset = { listState.firstVisibleItemScrollOffset },
                                 )
@@ -318,32 +324,32 @@ fun BookDetailScreen(
                                     DetailUnavailableToc(listOfNotNull(live.chapters?.let { "共 ${it} 章" }, live.chapter).joinToString(" · "))
                                 }
                             } else {
-                            rankedDetail.book.daoSearch?.let { edition ->
-                                item(key = "dao_search_edition") {
-                                    val handler = LocalUriHandler.current
-                                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.dao_latest_chapter, edition.latestChapter),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        edition.chapterCount?.let { count ->
+                                rankedDetail.book.daoSearch?.let { edition ->
+                                    item(key = "dao_search_edition") {
+                                        val handler = LocalUriHandler.current
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                                             Text(
-                                                stringResource(R.string.dao_chapter_count, count),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.onSurfaceVariant,
+                                                text = stringResource(R.string.dao_latest_chapter, edition.latestChapter),
+                                                style = MaterialTheme.typography.bodyMedium,
                                             )
-                                        }
-                                        TextButton(onClick = {
-                                            runCatching { handler.openUri(edition.url) }.onFailure {
-                                                Toast.makeText(context, R.string.discovery_open_url_failed, Toast.LENGTH_SHORT).show()
+                                            edition.chapterCount?.let { count ->
+                                                Text(
+                                                    stringResource(R.string.dao_chapter_count, count),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.onSurfaceVariant,
+                                                )
                                             }
-                                        }) { Text(stringResource(R.string.dao_source_link)) }
+                                            TextButton(onClick = {
+                                                runCatching { handler.openUri(edition.url) }.onFailure {
+                                                    Toast.makeText(context, R.string.discovery_open_url_failed, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }) { Text(stringResource(R.string.dao_source_link)) }
+                                        }
                                     }
                                 }
-                            }
-                            item(key = "toc_unavailable") {
-                                DetailUnavailableToc(stringResource(R.string.book_detail_toc_ranked_unavailable))
-                            }
+                                item(key = "toc_unavailable") {
+                                    DetailUnavailableToc(stringResource(R.string.book_detail_toc_ranked_unavailable))
+                                }
                             }
                         }
 

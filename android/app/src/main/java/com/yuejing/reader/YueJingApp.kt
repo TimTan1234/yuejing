@@ -50,6 +50,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.yuejing.reader.feature.bookshelf.BookshelfScreen
 import com.yuejing.reader.feature.library.BookDetailRoute
+import com.yuejing.reader.feature.library.CoverPage
+import com.yuejing.reader.feature.library.CoverTransitions
 import com.yuejing.reader.feature.library.BookDetailScreen
 import com.yuejing.reader.feature.library.LibraryScreen
 import com.yuejing.reader.feature.reader.ReaderRoute
@@ -184,75 +186,81 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
         },
     ) { innerPadding ->
         val contentWidth = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = YueJingSpacing.ContentMaxWidth)
-        NavHost(
-            navController = navController,
-            startDestination = BookshelfRoute,
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
-            modifier = if (isFullScreen) {
-                Modifier
-            } else {
-                Modifier
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            },
-        ) {
-            composable<BookshelfRoute> {
-                BookshelfScreen(
-                    onOpenBook = { navController.navigate(ReaderRoute(it)) },
-                    onOpenDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
-                )
-            }
-            composable<LibraryRoute> {
-                val route = it.toRoute<LibraryRoute>()
-                LibraryScreen(
-                    initialSearchKeyword = route.searchKeyword,
-                    manageSources = route.manageSources,
-                    modifier = contentWidth,
-                    onReadBook = { navController.navigate(ReaderRoute(it)) },
-                    onOpenBookDetail = { bookId, rankedBookId ->
-                        navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
-                    },
-                )
-            }
-            composable<MineRoute> {
-                MineScreen(
-                    modifier = contentWidth,
-                    appearance = appearance,
-                    onAppearance = onAppearance,
-                    onOpenNote = { bookId, chapterIndex, charOffset ->
-                        navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
-                    },
-                )
-            }
-            composable<ReaderRoute>(
-                enterTransition = { slideInHorizontally(tween(180)) { it / 12 } },
-                popExitTransition = { slideOutHorizontally(tween(180)) { it / 12 } },
-            ) { ReaderScreen(onBack = { navController.popBackStack() }) }
-            composable<BookDetailRoute>(
-                enterTransition = { slideInHorizontally(tween(220)) { it } },
-                popExitTransition = { slideOutHorizontally(tween(180)) { it } },
+        CoverTransitions {
+            NavHost(
+                navController = navController,
+                startDestination = BookshelfRoute,
+                enterTransition = { EnterTransition.None },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { ExitTransition.None },
+                modifier = if (isFullScreen) {
+                    Modifier
+                } else {
+                    Modifier
+                        .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                },
             ) {
-                BookDetailScreen(
-                    onOpenRankedBook = { navController.navigate(BookDetailRoute(rankedBookId = it)) },
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .then(contentWidth),
-                    onBack = { navController.popBackStack() },
-                    onReadBook = { navController.navigate(ReaderRoute(it)) },
-                    onManualSearch = { navController.navigate(LibraryRoute(searchKeyword = it)) },
-                    onManageSources = { navController.navigate(LibraryRoute(manageSources = true)) },
-                    onReadAnnotation = { bookId, chapterIndex, charOffset ->
-                        navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
-                    },
-                    onReadChapter = { bookId, chapterIndex ->
-                        navController.navigate(
-                            ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0),
+                composable<BookshelfRoute> {
+                    BookshelfScreen(
+                        onOpenBook = { navController.navigate(ReaderRoute(it)) },
+                        onOpenDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
+                    )
+                }
+                composable<LibraryRoute> {
+                    val route = it.toRoute<LibraryRoute>()
+                    CoverPage(this) {
+                        LibraryScreen(
+                            initialSearchKeyword = route.searchKeyword,
+                            manageSources = route.manageSources,
+                            modifier = contentWidth,
+                            onReadBook = { navController.navigate(ReaderRoute(it)) },
+                            onOpenBookDetail = { bookId, rankedBookId ->
+                                navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
+                            },
                         )
-                    },
-                )
+                    }
+                }
+                composable<MineRoute> {
+                    MineScreen(
+                        modifier = contentWidth,
+                        appearance = appearance,
+                        onAppearance = onAppearance,
+                        onOpenNote = { bookId, chapterIndex, charOffset ->
+                            navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
+                        },
+                    )
+                }
+                composable<ReaderRoute>(
+                    enterTransition = { slideInHorizontally(tween(180)) { it / 12 } },
+                    popExitTransition = { slideOutHorizontally(tween(180)) { it / 12 } },
+                ) { ReaderScreen(onBack = { navController.popBackStack() }) }
+                composable<BookDetailRoute>(
+                    enterTransition = { androidx.compose.animation.fadeIn(tween(260)) },
+                    popExitTransition = { androidx.compose.animation.fadeOut(tween(220)) },
+                ) {
+                    CoverPage(this) {
+                        BookDetailScreen(
+                            onOpenRankedBook = { navController.navigate(BookDetailRoute(rankedBookId = it)) },
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                .then(contentWidth),
+                            onBack = { navController.popBackStack() },
+                            onReadBook = { navController.navigate(ReaderRoute(it)) },
+                            onManualSearch = { navController.navigate(LibraryRoute(searchKeyword = it)) },
+                            onManageSources = { navController.navigate(LibraryRoute(manageSources = true)) },
+                            onReadAnnotation = { bookId, chapterIndex, charOffset ->
+                                navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
+                            },
+                            onReadChapter = { bookId, chapterIndex ->
+                                navController.navigate(
+                                    ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0),
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
     }
