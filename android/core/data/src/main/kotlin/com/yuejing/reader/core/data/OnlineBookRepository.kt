@@ -428,6 +428,7 @@ class OnlineBookRepository internal constructor(
         val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
 
         var bookId = ""
+        var discardCache = false
         shelfLock.withLock {
             inTransaction {
                 val existing = bookDao.getByBookKey(key)
@@ -436,7 +437,9 @@ class OnlineBookRepository internal constructor(
                     return@inTransaction
                 }
                 val id = existing?.id ?: UUID.randomUUID().toString()
-                val chapters = buildOnlineChapters(id, toc) { cacheFile(id, it).exists() }
+                val previous = onlineBookDao.getByBookId(id)
+                discardCache = existing != null && (previous?.sourceId != hit.sourceId || previous.bookUrl != detail.bookUrl)
+                val chapters = buildOnlineChapters(id, toc) { !discardCache && cacheFile(id, it).hasContent() }
                 val now = System.currentTimeMillis()
                 if (existing == null) {
                     bookDao.insert(
@@ -455,7 +458,7 @@ class OnlineBookRepository internal constructor(
                         ),
                     )
                 }
-                val existingCoverPath = onlineBookDao.getByBookId(id)?.coverPath?.takeIf { File(it).isFile }
+                val existingCoverPath = previous?.coverPath?.takeIf { File(it).isFile }
                 onlineBookDao.upsert(
                     OnlineBookEntity(
                         bookId = id,
@@ -476,6 +479,7 @@ class OnlineBookRepository internal constructor(
                 chapterDao.insertAll(chapters)
                 bookId = id
             }
+            if (discardCache) deleteCaches(bookId) { true }
         }
         return bookId
     }
@@ -483,12 +487,16 @@ class OnlineBookRepository internal constructor(
     /** Cached text if present; otherwise fetches from the book source and caches it. Throws [SourceException] with a Chinese message. */
     suspend fun chapterText(bookId: String, chapterIndex: Int): String = withContext(Dispatchers.IO) {
         val file = cacheFile(bookId, chapterIndex)
-        readCache(file)?.let { return@withContext it }
         chapterLocks.getOrPut("$bookId:$chapterIndex") { Mutex() }.withLock {
-            readCache(file)?.let { return@withLock it }
-            val book = bookDao.getById(bookId) ?: throw SourceException("书籍不存在")
-            val online = onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在")
-            val chapter = chapterDao.getByIndex(bookId, chapterIndex) ?: throw SourceException("章节不存在")
+            // Snapshot under the same lock as directory replacement, but never hold it during HTTP.
+            val (book, online, chapter) = shelfLock.withLock {
+                readCache(file)?.let { return@withContext it }
+                Triple(
+                    bookDao.getById(bookId)?.takeUnless { it.isDeleted } ?: throw SourceException("书籍不存在"),
+                    onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在"),
+                    chapterDao.getByIndex(bookId, chapterIndex) ?: throw SourceException("章节不存在"),
+                )
+            }
             val chapterUrl = chapter.sourceUrl ?: throw SourceException("章节地址缺失")
             val source = loadSource(online.sourceId)
             val detail = BookDetail(
@@ -507,8 +515,17 @@ class OnlineBookRepository internal constructor(
                 }
                 throw e
             }
-            writeCache(file, text)
-            chapterDao.markCached(bookId, chapterIndex)
+            shelfLock.withLock {
+                val active = onlineBookDao.getByBookId(bookId)
+                val current = chapterDao.getByIndex(bookId, chapterIndex)
+                if (active?.sourceId != online.sourceId || active.bookUrl != online.bookUrl ||
+                    current?.id != chapter.id || current.title != chapter.title || current.sourceUrl != chapterUrl
+                ) {
+                    throw SourceException("书源或目录已变更，请重新加载")
+                }
+                writeCache(file, text)
+                chapterDao.markCached(bookId, chapterIndex)
+            }
             text
         }
     }
@@ -517,7 +534,7 @@ class OnlineBookRepository internal constructor(
     fun prefetch(bookId: String, fromIndex: Int, count: Int = 2) {
         scope.launch {
             for (index in fromIndex until fromIndex + count) {
-                if (cacheFile(bookId, index).exists()) continue
+                if (cacheFile(bookId, index).hasContent()) continue
                 if (chapterDao.getByIndex(bookId, index) == null) break
                 try {
                     chapterText(bookId, index)
@@ -620,7 +637,7 @@ class OnlineBookRepository internal constructor(
     private suspend fun runCaching(bookId: String, fromIndex: Int, count: Int?) {
         val end = count?.let { fromIndex.toLong() + it } ?: Long.MAX_VALUE
         val todo = chapterDao.getByBookId(bookId)
-            .filter { it.chapterIndex >= fromIndex && it.chapterIndex < end && !cacheFile(bookId, it.chapterIndex).exists() }
+            .filter { it.chapterIndex >= fromIndex && it.chapterIndex < end && !cacheFile(bookId, it.chapterIndex).hasContent() }
             .map { it.chapterIndex }
         var done = 0
         var failed = 0
@@ -708,7 +725,7 @@ class OnlineBookRepository internal constructor(
                         current.copy(newChapterCount = current.newChapterCount + added, lastChapter = lastChapter, tocUpdatedAt = now),
                     )
                 } else {
-                    val keep = old.filter { it.isCached || cacheFile(row.bookId, it.chapterIndex).exists() }
+                    val keep = old.filter { cacheFile(row.bookId, it.chapterIndex).hasContent() }
                         .mapNotNullTo(HashSet()) { o -> o.chapterIndex.takeIf { fresh.getOrNull(it)?.title == o.title } }
                     chapterDao.deleteByBookId(row.bookId)
                     chapterDao.insertAll(fresh.map { it.copy(isCached = it.chapterIndex in keep) })
@@ -762,7 +779,7 @@ class OnlineBookRepository internal constructor(
     /** Indexes of chapters whose text is on disk. */
     fun cachedChapterIndices(bookId: String): Set<Int> =
         onlineDir(bookId).listFiles().orEmpty()
-            .filter { it.name.endsWith(".txt") }
+            .filter { it.name.endsWith(".txt") && it.hasContent() }
             .mapNotNullTo(HashSet()) { it.name.removeSuffix(".txt").toIntOrNull() }
 
     private suspend fun loadSource(sourceId: String): BookSource {
@@ -775,6 +792,8 @@ class OnlineBookRepository internal constructor(
     private fun onlineDir(bookId: String) = File(filesDir, "online/$bookId")
 
     private fun cacheFile(bookId: String, chapterIndex: Int) = File(onlineDir(bookId), "$chapterIndex.txt")
+
+    private fun File.hasContent() = isFile && length() > 0L
 
     private fun readCache(file: File): String? =
         if (file.isFile) file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() } else null

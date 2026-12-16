@@ -7,6 +7,9 @@ import com.yuejing.reader.core.model.OnlineSearchHit
 import com.yuejing.reader.core.source.SourceException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +25,8 @@ import okhttp3.mockwebserver.RecordedRequest
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +43,7 @@ class OnlineBookUpdateTest {
     @Volatile private var toc = listOf("第一章", "第二章")
     @Volatile private var blankChapters = false
     @Volatile private var slowChapters = false
+    @Volatile private var chapterGate: CountDownLatch? = null
     private lateinit var dir: File
 
     private fun source(id: String, root: String) = BookSourceEntity(
@@ -55,7 +61,9 @@ class OnlineBookUpdateTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val path = request.path.orEmpty()
+                    val gate = chapterGate
                     hits.getOrPut(path) { AtomicInteger() }.incrementAndGet()
+                    if (path.startsWith("/c")) gate?.await(10, TimeUnit.SECONDS)
                     return when {
                         path == "/book" -> MockResponse().setBody("""<article><h1>斗罗</h1><span class="au">三少</span><a href="/toc">目录</a></article>""")
                         path == "/toc" -> MockResponse().setBody(
@@ -71,7 +79,7 @@ class OnlineBookUpdateTest {
             server.start()
             val root = server.url("/").toString()
             sources += source("s1", root)
-            sources += source("s2", root)
+            sources += source("s2", root + "second/")
             val sourceDao = object : BookSourceDao {
                 override fun observeActive(): Flow<List<BookSourceEntity>> = MutableStateFlow(sources.toList())
                 override suspend fun getById(id: String) = sources.firstOrNull { it.id == id }
@@ -105,6 +113,52 @@ class OnlineBookUpdateTest {
 
     private suspend fun awaitFinished(repo: OnlineBookRepository, id: String) =
         withTimeout(15_000) { repo.cacheProgress.first { it[id]?.running == false } }.getValue(id)
+
+    @Test
+    fun reAddingDeletedBookFromAnotherSourceDropsOldText() = withRepo { repo, _ ->
+        val id = shelve(repo)
+        repo.chapterText(id, 0)
+        books.update(books.rows.single().copy(isDeleted = true))
+        assertEquals(id, repo.addToShelf(hit("s2")))
+        assertTrue(repo.cachedChapterIndices(id).isEmpty())
+        assertFalse(chapters.rows.first().isCached)
+        assertEquals(id, repo.addToShelf(hit("s2")))
+        assertEquals(1, books.rows.size)
+    }
+
+    @Test
+    fun delayedChapterCannotRepopulateCacheAfterSourceChange() = withRepo { repo, _ ->
+        val id = shelve(repo)
+        coroutineScope {
+            val gate = CountDownLatch(1)
+            chapterGate = gate
+            val pending = async { runCatching { repo.chapterText(id, 0) } }
+            try {
+                withTimeout(5000) { while (hits["/c0"]?.get() != 1) delay(10) }
+                repo.changeSource(id, hit("s2"))
+            } finally {
+                gate.countDown()
+            }
+            assertEquals("书源或目录已变更，请重新加载", pending.await().exceptionOrNull()?.message)
+        }
+        assertFalse(cacheFile(id, 0).exists())
+        assertFalse(chapters.rows.first().isCached)
+        assertTrue(repo.chapterText(id, 0).contains("正文"))
+        assertEquals(2, hits["/c0"]?.get())
+    }
+
+    @Test
+    fun cachingRepairsTruncatedFilesAndOfflineReadingUsesDisk() = withRepo { repo, _ ->
+        val id = shelve(repo)
+        repo.chapterText(id, 0)
+        cacheFile(id, 0).writeText("")
+        assertFalse(0 in repo.cachedChapterIndices(id))
+        assertTrue(repo.startCaching(id, 0, 1))
+        assertEquals(1, awaitFinished(repo, id).done)
+        sources.clear()
+        assertTrue(repo.chapterText(id, 0).contains("正文"))
+        assertEquals(2, hits["/c0"]?.get())
+    }
 
     @Test
     fun changeSourceReplacesChaptersDropsCacheKeepsCover() = withRepo { repo, _ ->
