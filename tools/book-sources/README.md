@@ -24,3 +24,18 @@ BG 小说按网页分页，切源时进度可能对不上。《修罗武神》�
 ## 维护规则
 
 可复制免费包中的同类条目，给 `bookSourceUrl` 设置独立标识。先检查 `searchUrl` 的关键词编码，再用 `ruleSearch` 提取书名、作者和详情链接。详情与目录分开时，设置 `ruleBookInfo.tocUrl`。用 `ruleToc` 选正文目录并排除最新章节区、锁章，最后用 `ruleContent` 只取正文。若一章分多页，确保 `nextContentUrl` 只指向同章下一页。用两本不同的书对照原站检查首章、第二章和中段，尤其注意返回成功但内容是登录提示、空白或报错的情况。
+
+## 自动抽测
+
+在仓库根目录使用 JDK 17 和项目 Android 构建环境。以下命令运行离线模拟测试、构建工具，再联网抽测全部 14 组。最后一条命令也可追加站点名（如 `m.jjwxc.net`）单独复核。
+
+```sh
+(cd android && bash gradlew :source-monitor:test :source-monitor:installDist) &&
+(cd tools/book-sources && ../../android/source-monitor/build/install/source-monitor/bin/source-monitor) > /tmp/yuejing-report.md
+```
+
+全通过退出 0，有待复核项退出 1。先检查报告是否有完整的 14 行。每站串行、最多 40 次请求，单次 20 秒、响应上限 4 MiB，仅访问同站 HTTPS，429 暂停该站。首次使用前确认允许访问第三方站点。仅运行源码中固定 SHA-256 的两个规则包，修改后须审查目标域名和规则再更新摘要。
+
+目录较固定基准减少超过 20%、开头数字章序倒退、正文重复或疑似错误页都需人工复核。开头最多查看 5 项以跳过短公告，另抽中段一项。详情字段可能来自搜索。报告不含章节正文。失败不触发下架或订阅变更。
+
+NAS 部署、定时任务与回滚见[部署手册](../../docs/33-source-monitor-deploy.md)。
