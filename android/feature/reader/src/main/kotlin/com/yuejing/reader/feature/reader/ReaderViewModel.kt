@@ -166,8 +166,6 @@ internal class ReaderViewModel @Inject constructor(
     private var currentPageIndex = 0
     private var anchorRawOffset: Int? = null
     private var scrollViewportEndOffset: Int = Int.MAX_VALUE
-    private var scrollProgressPercent = 0f
-    private var scrollFinished = false
     private var scrollJumpToken = 0L
 
     private val chapterLayouts = LinkedHashMap<Int, ChapterLayout>()
@@ -196,7 +194,15 @@ internal class ReaderViewModel @Inject constructor(
     private var imagesVersion = 0
 
     private var layoutJob: Job? = null
-    private var saveProgressJob: Job? = null
+    private val progressSaver = ReaderProgressSaver(viewModelScope) { snapshot ->
+        readerRepository.saveProgress(
+            bookId = bookId,
+            chapterIndex = snapshot.chapterIndex,
+            charOffset = snapshot.charOffset,
+            progressPercent = snapshot.progressPercent,
+            finished = snapshot.finished,
+        )
+    }
     private var findSourcesJob: Job? = null
     private var throttledSettingsJob: Job? = null
     private var pendingSettingsTransform: ((ReaderSettings) -> ReaderSettings)? = null
@@ -278,7 +284,9 @@ internal class ReaderViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isChangingSource = true, changeSourceError = null) }
             try {
+                progressSaver.flush()?.join()
                 onlineBookRepository.changeSource(bookId, hit)
+                progressSaver.reset()
                 findSourcesJob?.cancel()
                 findSourcesJob = null
                 layoutJob?.cancel()
@@ -786,8 +794,6 @@ internal class ReaderViewModel @Inject constructor(
         currentChapterIndex = chapterIndex
         anchorRawOffset = settled.rawOffset
         scrollViewportEndOffset = viewportEndOffset
-        scrollProgressPercent = progressPercent
-        scrollFinished = finished
         onUserInteraction()
         updateBookmarkFlag()
         if (chapterChanged) {
@@ -795,7 +801,7 @@ internal class ReaderViewModel @Inject constructor(
             pruneCacheAround(chapterIndex)
             emitScrollSnapshot(jumpToAnchor = false)
         }
-        scheduleSaveProgress()
+        progressSaver.schedule(ProgressSnapshot(chapterIndex, settled.rawOffset, progressPercent, finished))
     }
 
     // ---- 选字、划线、想法 ----
@@ -1412,36 +1418,13 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun saveProgressNow() {
-        saveProgressJob?.cancel()
-        val snapshot = buildProgressSnapshot() ?: return
-        viewModelScope.launch(NonCancellable) {
-            runCatching {
-                readerRepository.saveProgress(
-                    bookId = bookId,
-                    chapterIndex = snapshot.chapterIndex,
-                    charOffset = snapshot.charOffset,
-                    progressPercent = snapshot.progressPercent,
-                    finished = snapshot.finished,
-                )
-            }
-        }
+        progressSaver.flush()
     }
 
     private fun scheduleSaveProgress() {
-        saveProgressJob?.cancel()
-        val snapshot = buildProgressSnapshot() ?: return
-        saveProgressJob = viewModelScope.launch {
-            delay(SAVE_DEBOUNCE_MS)
-            runCatching {
-                readerRepository.saveProgress(
-                    bookId = bookId,
-                    chapterIndex = snapshot.chapterIndex,
-                    charOffset = snapshot.charOffset,
-                    progressPercent = snapshot.progressPercent,
-                    finished = snapshot.finished,
-                )
-            }
-        }
+        // Scroll percentages belong to the viewport that reported them, never a new layout.
+        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL) return
+        buildProgressSnapshot()?.let(progressSaver::schedule)
     }
 
     private fun relayoutFromCurrentPosition() {
@@ -1878,14 +1861,6 @@ internal class ReaderViewModel @Inject constructor(
 
     private fun buildProgressSnapshot(): ProgressSnapshot? {
         val book = readerBook ?: return null
-        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL) {
-            return ProgressSnapshot(
-                chapterIndex = currentChapterIndex,
-                charOffset = anchorRawOffset ?: 0,
-                progressPercent = scrollProgressPercent,
-                finished = scrollFinished,
-            )
-        }
         val layout = chapterLayouts[currentChapterIndex] ?: return null
         val page = layout.pages.getOrNull(currentPageIndex) ?: return null
         val hasCover = layout.pages.firstOrNull() is Page.Cover
@@ -1912,15 +1887,7 @@ internal class ReaderViewModel @Inject constructor(
 
     private data class LayoutRequestKey(val chapterIndex: Int, val config: LayoutConfigKey)
 
-    private data class ProgressSnapshot(
-        val chapterIndex: Int,
-        val charOffset: Int,
-        val progressPercent: Float,
-        val finished: Boolean,
-    )
-
     private companion object {
-        const val SAVE_DEBOUNCE_MS = 500L
         const val SLIDER_THROTTLE_MS = 150L
         const val SEARCH_DEBOUNCE_MS = 300L
         const val SEARCH_RESULT_LIMIT = 500

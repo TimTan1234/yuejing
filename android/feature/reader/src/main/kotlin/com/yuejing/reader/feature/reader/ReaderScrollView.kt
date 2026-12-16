@@ -773,7 +773,7 @@ internal class ReaderScrollView(
         }
     }
 
-    fun pauseForOverlay() {
+    fun pauseAndReportPosition() {
         stopMotion()
         reportSettled()
     }

@@ -92,7 +92,7 @@ private fun ReaderContent(
         if (uiState.settings.pageTurnMode == PageTurnMode.SCROLL &&
             uiState.activePanel == ReaderPanel.NONE && uiState.isMenuVisible
         ) {
-            scrollViewRef?.pauseForOverlay()
+            scrollViewRef?.pauseAndReportPosition()
         }
         viewModel.openPanel(panel)
     }
@@ -139,6 +139,12 @@ private fun ReaderContent(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onReaderResumed()
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        // A fling may never receive its final frame after the app leaves the foreground.
+        scrollViewRef?.pauseAndReportPosition()
+        viewModel.saveProgressNow()
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {

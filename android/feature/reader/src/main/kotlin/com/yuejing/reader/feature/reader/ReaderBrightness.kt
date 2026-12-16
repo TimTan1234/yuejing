@@ -34,8 +34,8 @@ internal fun ReaderWindowBrightnessEffect(window: Window?) {
         val original = target.attributes.screenBrightness
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> target.applyBrightness(brightness.value)
-                Lifecycle.Event.ON_STOP -> target.applyBrightness(original)
+                Lifecycle.Event.ON_RESUME -> target.applyBrightness(brightness.value)
+                Lifecycle.Event.ON_PAUSE -> target.applyBrightness(original)
                 else -> Unit
             }
         }
@@ -46,7 +46,7 @@ internal fun ReaderWindowBrightnessEffect(window: Window?) {
         }
     }
     SideEffect {
-        if (window != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        if (window != null && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             window.applyBrightness(brightness.value)
         }
     }
