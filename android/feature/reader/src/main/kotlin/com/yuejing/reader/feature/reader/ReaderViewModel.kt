@@ -45,6 +45,8 @@ import com.yuejing.reader.core.readerengine.shortPhraseRange
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -170,7 +172,7 @@ internal class ReaderViewModel @Inject constructor(
 
     private val chapterLayouts = LinkedHashMap<Int, ChapterLayout>()
     private val chapterBlocks = LinkedHashMap<Int, List<ContentBlock>>()
-    private val loadingChapters = ConcurrentHashMap.newKeySet<LayoutRequestKey>()
+    private val loadingChapters = ReaderLayoutRequests<LayoutRequestKey, ChapterLayout?>(viewModelScope)
 
     private var bookmarksCache: List<Bookmark> = emptyList()
     private var highlightsCache: List<HighlightNote> = emptyList()
@@ -282,7 +284,7 @@ internal class ReaderViewModel @Inject constructor(
                 layoutJob?.cancel()
                 chapterLayouts.clear()
                 chapterBlocks.clear()
-                loadingChapters.clear()
+                loadingChapters.cancelAll()
                 readerBook = null
                 _uiState.update {
                     it.copy(
@@ -1450,7 +1452,7 @@ internal class ReaderViewModel @Inject constructor(
         val layoutConfigChanged = key != lastLayoutKey
         if (layoutConfigChanged) {
             chapterLayouts.clear()
-            loadingChapters.clear()
+            loadingChapters.cancelAll()
             lastLayoutKey = key
         }
 
@@ -1545,8 +1547,13 @@ internal class ReaderViewModel @Inject constructor(
         val book = readerBook ?: return null
         if (chapterIndex !in book.chapters.indices) return null
         val requestKey = LayoutRequestKey(chapterIndex, key)
-        if (!loadingChapters.add(requestKey)) return chapterLayouts[chapterIndex]
+        val result = loadingChapters.await(requestKey) {
+            loadLayout(book, chapterIndex, key)
+        }
+        return result.takeIf { lastLayoutKey == key && readerBook === book }
+    }
 
+    private suspend fun loadLayout(book: ReaderBook, chapterIndex: Int, key: LayoutConfigKey): ChapterLayout? {
         return try {
             val blocks = readerRepository.loadChapter(bookId, chapterIndex)
             val cover = volumeCoverFor(book, chapterIndex)
@@ -1569,6 +1576,7 @@ internal class ReaderViewModel @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             if (lastLayoutKey == key && chapterIndex == currentChapterIndex) {
                 _uiState.update {
                     it.copy(
@@ -1578,8 +1586,6 @@ internal class ReaderViewModel @Inject constructor(
                 }
             }
             null
-        } finally {
-            loadingChapters.remove(requestKey)
         }
     }
 

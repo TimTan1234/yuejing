@@ -24,3 +24,18 @@ internal fun settledReaderAnchor(
     previous: ReaderAnchor?, chapterIndex: Int, rawOffset: Int, restoredProgrammatically: Boolean,
 ): ReaderAnchor = if (restoredProgrammatically && previous?.chapterIndex == chapterIndex) previous
     else ReaderAnchor(chapterIndex, rawOffset.coerceAtLeast(0))
+
+/** Only user motion changes the character anchor. Geometry compensation is not motion. */
+internal class ReaderScrollMotion {
+    private var moved = false
+
+    fun record(previous: Float, current: Float) {
+        if (previous != current) moved = true
+    }
+
+    fun shouldReport(restoredProgrammatically: Boolean): Boolean {
+        val report = restoredProgrammatically || moved
+        moved = false
+        return report
+    }
+}

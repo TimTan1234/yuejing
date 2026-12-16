@@ -40,4 +40,16 @@ class ReaderPreviewPolicyTest {
         assertEquals(0.05f, normalizeReaderBrightness(0f))
         assertEquals(1f, normalizeReaderBrightness(2f))
     }
+
+    @Test
+    fun openingPanelAfterRestoreDoesNotReplaceAnchorWithLineStart() {
+        val motion = ReaderScrollMotion()
+        motion.record(0f, 10f)
+        assertEquals(true, motion.shouldReport(restoredProgrammatically = true))
+        motion.record(10f, 10f)
+        assertEquals(false, motion.shouldReport(restoredProgrammatically = false))
+        motion.record(10f, 12f)
+        assertEquals(true, motion.shouldReport(restoredProgrammatically = false))
+        assertEquals(false, motion.shouldReport(restoredProgrammatically = false))
+    }
 }

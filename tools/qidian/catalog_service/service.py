@@ -176,6 +176,7 @@ class CatalogSyncService:
         registry: SourceRegistry,
         platform_config: PlatformConfig = QIDIAN_PLATFORM,
         detail_enricher: Any | None = None,
+        snapshot_enricher: Callable[[dict, Path, int], dict] | None = None,
         baseline_path: Path | None = None,
         lock_path: Path | None = None,
         max_age_days: int = 2,
@@ -189,6 +190,7 @@ class CatalogSyncService:
         self.registry = registry
         self.platform_config = platform_config
         self.detail_enricher = detail_enricher
+        self.snapshot_enricher = snapshot_enricher
         self.baseline_path = baseline_path
         self.lock_path = lock_path or db_path.with_suffix(".lock")
         self.max_age_days = max_age_days
@@ -457,6 +459,12 @@ class CatalogSyncService:
                     published_at=finished_at,
                     platform_config=self.platform_config,
                 )
+                if self.snapshot_enricher:
+                    try:
+                        snapshot = self.snapshot_enricher(snapshot, self.output_path, int(started_dt.timestamp()))
+                    except Exception as exc:
+                        # Never log provider request headers or block the base catalogue.
+                        logger.warning("Snapshot enrichment skipped: %s", type(exc).__name__)
                 pub_status, payload_hash = publish_snapshot_atomic(
                     self.output_path,
                     snapshot,

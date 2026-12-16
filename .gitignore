@@ -15,3 +15,6 @@ local.properties
 __pycache__/
 *.py[cod]
 *.egg-info/
+
+# Local catalogue deployment credentials
+tools/qidian/deploy/.env

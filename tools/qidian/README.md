@@ -116,3 +116,9 @@ python3 -m unittest discover -s tools/qidian/tests -v
 ## Legacy script (`refresh_catalog.py`) & cover bridge (`cover_lookup.py`)
 
 `tools/qidian/refresh_catalog.py` and `tools/qidian/cover_lookup.py` remain unchanged for backward compatibility.
+
+## Optional DaoSearch chapter metadata
+
+The two sync jobs accept `DAOSEARCH_KEY` at runtime. Without it the original v1 feed stays unchanged. See the [integration plan and rollout checks](../../docs/28-daosearch-integration.md) before enabling it. Keep credentials outside the checkout.
+
+The optional private `insights` profile adds search, book profiles, review aggregates and similar works. It also requires a separate `YUEJING_DISCOVERY_TOKEN`. See section 7 of the [deployment guide](../../docs/28-daosearch-integration.md) for the reverse proxy and Android session setup.

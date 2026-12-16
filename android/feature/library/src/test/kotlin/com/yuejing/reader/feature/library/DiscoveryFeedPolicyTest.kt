@@ -20,6 +20,16 @@ class DiscoveryFeedPolicyTest {
     )
 
     @Test
+    fun finishedMoreIncludesAllBoardsWithoutDuplicatesOrOngoingBooks() {
+        val boards = listOf(
+            board("hot", (1..8).map { book("$it", "完本") }),
+            board("monthly", listOf(book("7", "完结"), book("9", "连载"), book("10", "已完结"))),
+        )
+        assertEquals((1..8).map { "$it" } + "10", finishedCollection(boards).map { it.id })
+        assertEquals(3, discoveryPreviewSections(boards, "qidian:1").single { it.coverGrid }.books.size)
+    }
+
+    @Test
     fun featuredBookAppearsInGuideAndOriginalTopThreeStayRankedOnlyOnce() {
         val top = (1..7).map { book("$it", if (it in 2..5) "完本" else "连载", it) }
         val sections = discoveryPreviewSections(listOf(board("hot", top)), "qidian:1")

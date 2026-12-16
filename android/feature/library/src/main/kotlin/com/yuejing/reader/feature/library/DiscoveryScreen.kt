@@ -209,6 +209,8 @@ private fun DiscoveryPlatformContent(
     var expandSearchFromCompact by remember { mutableStateOf(false) }
     var recentSearchMenuOpen by remember { mutableStateOf(false) }
     var compactPlatformMenuOpen by remember { mutableStateOf(false) }
+    var showInsights by rememberSaveable { mutableStateOf(false) }
+    if (showInsights) InsightPanel(vm.insights, query, onDismiss = { showInsights = false }, onSources = onSearchSources)
     val searchFocusRequester = remember(selectedPlatform) { FocusRequester() }
 
     fun openDetail(book: RankedBook) {
@@ -270,7 +272,13 @@ private fun DiscoveryPlatformContent(
         }
     }
 
-    val focused = boards.find { it.slug == expanded }
+    val isFinishedCollection = expanded == FINISHED_COLLECTION
+    val finishedLabel = stringResource(R.string.discovery_finished_books)
+    val focused = if (isFinishedCollection) {
+        remember(sections, finishedLabel) {
+            sections.firstOrNull()?.copy(slug = FINISHED_COLLECTION, name = finishedLabel, books = finishedCollection(sections))
+        }
+    } else boards.find { it.slug == expanded }
     val filtering = query.isNotBlank() || category.isNotEmpty()
     val rows: List<RankedBook> = remember(filtering, all, category, query, focused, channel) {
         if (filtering) {
@@ -305,6 +313,7 @@ private fun DiscoveryPlatformContent(
             if (uiState.lastRefreshFailed) add("refresh_warning")
             if (bannerEntries.isNotEmpty()) add("banner_${channel.name}")
             add("quick_actions")
+            if (uiState.picks.isNotEmpty()) add("personal_picks")
             if (sections.isEmpty()) add("empty_channel")
             previewSections.forEach { section ->
                 add(section.headerKey)
@@ -452,7 +461,8 @@ private fun DiscoveryPlatformContent(
                     }
                 },
             )
-            if (uiState.recentSearches.isNotEmpty()) {
+            TextButton(onClick = { keyboardController?.hide(); showInsights = true }) { Text("全平台") }
+            if (uiState.recentSearches.isNotEmpty() && (searchFocused || recentSearchMenuOpen)) {
                 Box {
                     TextButton(onClick = { recentSearchMenuOpen = true }) {
                         Text(stringResource(R.string.discovery_recent_searches), maxLines = 1)
@@ -476,7 +486,6 @@ private fun DiscoveryPlatformContent(
                     }
                 }
             }
-            Spacer(Modifier.width(6.dp))
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -490,11 +499,11 @@ private fun DiscoveryPlatformContent(
             ) {
                 Icon(
                     imageVector = Icons.Default.Menu,
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.discovery_library_entry),
                     tint = colors.onSurface,
                     modifier = Modifier.size(18.dp),
                 )
-                Text(
+                if (!searchFocused || uiState.recentSearches.isEmpty()) Text(
                     text = stringResource(R.string.discovery_library_entry),
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.onSurface,
@@ -555,7 +564,7 @@ private fun DiscoveryPlatformContent(
                                     )
                                 }
                             }
-                            focused?.let {
+                            focused?.takeUnless { isFinishedCollection }?.let {
                                 Text(
                                     text = formatFocusedBoardDateLabel(it),
                                     style = MaterialTheme.typography.labelSmall,
@@ -790,7 +799,7 @@ private fun DiscoveryPlatformContent(
                         DiscoveryBookRow(
                             book = book,
                             metaSeparator = metaSeparator,
-                            showRankNumber = focused != null && !filtering,
+                            showRankNumber = focused != null && !isFinishedCollection && !filtering,
                             onClick = { openDetail(book) },
                         )
                     }
@@ -858,6 +867,21 @@ private fun DiscoveryPlatformContent(
                     )
                 }
 
+                if (uiState.picks.isNotEmpty()) item(key = "personal_picks") {
+                    Column(Modifier.fillMaxWidth().background(tokens.cardSurface).padding(16.dp)) {
+                        Text("猜你喜欢", style = MaterialTheme.typography.titleMedium)
+                        uiState.picks.forEach { pick ->
+                            Row(Modifier.fillMaxWidth().clickable { openDetail(pick.book) }.padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                DiscoveryCover(pick.book, Modifier.width(44.dp))
+                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(pick.book.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(pick.reason, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (sections.isEmpty()) {
                     item(key = "empty_channel") {
                         Text(
@@ -883,7 +907,7 @@ private fun DiscoveryPlatformContent(
                                     fontWeight = FontWeight.Bold,
                                     color = colors.onSurface,
                                 )
-                                Text(
+                                if (!section.coverGrid) Text(
                                     text = formatCompactBoardDateLabel(section.board),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant,
@@ -894,7 +918,7 @@ private fun DiscoveryPlatformContent(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.onSurfaceVariant,
                                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                                    expanded = section.board.slug
+                                    expanded = if (section.coverGrid) FINISHED_COLLECTION else section.board.slug
                                 }.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }

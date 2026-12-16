@@ -1,8 +1,19 @@
-# Example Caddyfile for serving ONLY the two public catalog snapshots over HTTPS.
+# Example Caddyfile for serving public snapshots and private discovery actions over HTTPS.
 # Databases, lock files, logs, directories, and .prev backups are never exposed.
 
 {$QIDIAN_DOMAIN:books.example.com} {
     encode gzip zstd
+
+    @insights {
+        method POST
+        path /discovery/v1/search /discovery/v1/book /discovery/v1/reviews /discovery/v1/similar
+    }
+    handle @insights {
+        request_body {
+            max_size 1KB
+        }
+        reverse_proxy discovery-api:18083
+    }
 
     @qidian_catalog {
         method GET HEAD

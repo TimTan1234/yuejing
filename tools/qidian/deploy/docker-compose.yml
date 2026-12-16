@@ -12,6 +12,7 @@ services:
     restart: "no"
     environment:
       TZ: Asia/Shanghai
+      DAOSEARCH_KEY: ${DAOSEARCH_KEY:-}
       CATALOG_PLATFORM: qidian
       QIDIAN_DB_PATH: /data/db/catalog.db
       QIDIAN_OUTPUT_PATH: /data/public/catalog.json
@@ -47,6 +48,7 @@ services:
     restart: "no"
     environment:
       TZ: Asia/Shanghai
+      DAOSEARCH_KEY: ${DAOSEARCH_KEY:-}
       CATALOG_PLATFORM: jjwxc
       CATALOG_DB_PATH: /data/db/catalog.db
       CATALOG_OUTPUT_PATH: /data/public/catalog.json
@@ -95,6 +97,23 @@ services:
       - /tmp:size=8m
     security_opt:
       - no-new-privileges:true
+
+  discovery-api:
+    profiles: ["insights"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: yuejing-qidian-catalog:phase2
+    entrypoint: ["python3", "-m", "catalog_service.discovery_api"]
+    restart: unless-stopped
+    environment:
+      DAOSEARCH_KEY: ${DAOSEARCH_KEY:-}
+      YUEJING_DISCOVERY_TOKEN: ${YUEJING_DISCOVERY_TOKEN:-}
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
 
   caddy:
     image: caddy:2-alpine

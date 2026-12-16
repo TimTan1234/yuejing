@@ -361,4 +361,7 @@
     <string name="detail_add_and_read">加入并阅读</string>
     <string name="detail_adding">正在加入…</string>
     <string name="detail_catalog">目录</string>
+    <string name="dao_latest_chapter">最近收录章节 · %1$s</string>
+    <string name="dao_chapter_count">平台收录 %1$d 章</string>
+    <string name="dao_source_link">章节信息来自 DaoSearch · 查看作品 ↗</string>
 </resources>

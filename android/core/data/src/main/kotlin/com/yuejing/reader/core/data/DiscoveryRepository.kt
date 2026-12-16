@@ -22,6 +22,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import com.yuejing.reader.core.model.DaoSearchEdition
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -149,7 +154,23 @@ private data class RankedBookDto(
     val viewpoint: String = "",
     val style: String = "",
     val lastChapterUpdatedAt: String = "",
+    val daoSearch: JsonElement? = null,
 )
+
+// A malformed optional extension must not invalidate the entire offline catalogue.
+private fun RankedBookDto.edition(platform: DiscoveryPlatform): DaoSearchEdition? {
+    val obj = daoSearch as? JsonObject ?: return null
+    fun text(key: String) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+    val url = text("url") ?: return null
+    val prefix = "https://daosearch.io/${platform.id}/book/$id"
+    if (!url.startsWith(prefix) || !editionSuffix.matches(url.removePrefix(prefix))) return null
+    val chapter = text("latestChapter")?.takeIf { it.isNotBlank() }?.take(160) ?: return null
+    val count = (obj["chapterCount"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..1_000_000 }
+    return DaoSearchEdition(url, chapter, count)
+}
+
+private val editionSuffix = Regex("(?:/[a-zA-Z0-9_-]{1,240})?/?")
+
 
 internal data class PlatformDecoderSpec(
     val platform: DiscoveryPlatform,
@@ -296,6 +317,7 @@ internal object DiscoveryCatalogDecoder {
                     viewpoint = book.viewpoint,
                     style = book.style,
                     lastChapterUpdatedAt = book.lastChapterUpdatedAt,
+                    daoSearch = book.edition(spec.platform),
                 )
             }
             require(books.distinctBy(RankedBook::id).size == books.size) {

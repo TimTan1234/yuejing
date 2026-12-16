@@ -25,7 +25,6 @@ Replace this placeholder with a concise description of what this project does, w
 - CURL page turn always uses a vertical crease (CurlCorner.MIDDLE) for drags and taps, matching the reference app; finger height ignored. Back of the page: bg overlay 0xCC (faint mirrored text) plus a fold-local light gradient (dim free edge, bright before crease) and an edge shadow cast on the... [android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/curl/CurlRenderer.kt]
 
 ## Notes
-- New feature: feat(bookshelf): original anime-style reading wallpaper for the shelf header [android/feature/bookshelf/src/main/res/drawable-nodpi/shelf_reading_wallpaper.webp]
 - New feature: feat(ui): 阅境东方幻想主题、精选与书架改版及目录定位 [android/app/src/main/java/com/yuejing/reader/MainActivity.kt]
 - New feature: feat(android): 阅境 UI 2.0、书源与进度修复及 GitHub Actions APK 构建 [android/app/src/main/java/com/yuejing/reader/YueJingApp.kt]
 - New feature: feat(discovery): 实现书城服务第一期 A/B、隔离回滚与 Docker 部署 [android/core/data/src/main/kotlin/com/yuejing/reader/core/data/DiscoveryRepository.kt]
@@ -35,6 +34,7 @@ Replace this placeholder with a concise description of what this project does, w
 - gotcha: OnlineBookRepository tests with several sources need CoroutineScope(SupervisorJob() + Dispatchers.IO); a plain Job lets one failing source cancel the others ("请求已中断"), silently dropping doneSources. [android/core/data/src/test/kotlin/com/yuejing/reader/core/data/OnlineExactSearchTest.kt]
 - gotcha: local builds need catalogUrl/jjwxcCatalogUrl gradle properties (now in ~/.gradle/gradle.properties on dev box). Without them jjwxc_catalog_endpoint is empty, so the 起点/晋江 platform switch is hidden and qidian falls back to bundled data. CI injects them from repo vars. [android/core/data/build.gradle.kts:15]
 - New feature: feat(android): 支持自定义 JSON 主题配置并合入 UI 2.2、书源校验与书评更新 [android/app/src/main/java/com/yuejing/reader/MainActivity.kt]
+- Merge: feat: upgrade discovery page layout
 
 ## Key files
 - `android/app/src/main/java/com/yuejing/reader/YueJingApp.kt`
@@ -51,8 +51,8 @@ Replace this placeholder with a concise description of what this project does, w
 - `docs/01-product-and-architecture.md`
 - `android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/ReaderCanvasView.kt`
 - `android/feature/reader/src/main/kotlin/com/yuejing/reader/feature/reader/ReaderViewModel.kt`
-- `android/core/database/src/main/kotlin/com/yuejing/reader/core/database/Daos.kt`
 - `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/ReaderRepository.kt`
+- `android/core/database/src/main/kotlin/com/yuejing/reader/core/database/Daos.kt`
 - `android/core/data/src/main/kotlin/com/yuejing/reader/core/data/BookImportRepository.kt`
 - `android/core/database/src/main/kotlin/com/yuejing/reader/core/database/Entities.kt`
 - `android/core/data/src/test/kotlin/com/yuejing/reader/core/data/OnlineBookTest.kt`

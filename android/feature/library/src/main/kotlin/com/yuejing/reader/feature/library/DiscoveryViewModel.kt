@@ -33,6 +33,7 @@ internal data class DiscoveryUiState(
     val isInitialLoading: Boolean = true,
     val lastRefreshFailed: Boolean = false,
     val recentSearches: List<String> = emptyList(),
+    val picks: List<PersonalPick> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -40,6 +41,7 @@ internal data class DiscoveryUiState(
 internal class DiscoveryViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val discoveryRepository: DiscoveryRepository,
+    val insights: com.yuejing.reader.core.data.DiscoveryInsights,
     shelf: BookshelfRepository,
 ) : ViewModel() {
     fun savePosition(context: String, itemKey: String, offset: Int, index: Int, groupKey: String = "") {
@@ -86,6 +88,7 @@ internal class DiscoveryViewModel @Inject constructor(
             selectedPlatform = platform,
             boards = boards,
             matchedLocalBookIds = matchShelfBooks(boards.orEmpty(), shelfBooks),
+            picks = personalPicks(boards.orEmpty().flatMap { it.books }, shelfBooks),
             isRefreshing = isPullRefreshing,
             isInitialLoading = isInitialLoading,
             lastRefreshFailed = platform in failedSet,
@@ -176,4 +179,39 @@ internal class DiscoveryViewModel @Inject constructor(
     private companion object {
         const val RECENT_SEARCHES_KEY = "discovery.recentSearches"
     }
+}
+
+internal data class PersonalPick(val book: RankedBook, val reason: String)
+
+internal fun personalPicks(pool: List<RankedBook>, shelf: List<Book>): List<PersonalPick> {
+    val saved = shelf.filterNot { it.isDeleted }
+    val titles = saved.map { it.title.trim() }.toSet()
+    val authors = mutableMapOf<String, Int>()
+    val categories = mutableMapOf<String, Int>()
+    val tags = mutableMapOf<String, Int>()
+    val unique = pool.distinctBy { it.compositeId }
+    saved.sortedByDescending { it.lastReadAt ?: it.addedAt }.take(20).forEachIndexed { i, book ->
+        val weight = (if (book.lastReadAt != null) 3 else 1) + (if (book.isPinned) 2 else 0) +
+            (if (i < 3) 1 else 0)
+        val author = book.author.trim()
+        if (author.isNotEmpty()) authors[author] = authors.getOrDefault(author, 0) + weight
+        val match = unique.singleOrNull {
+            it.title.trim() == book.title.trim() && (author.isEmpty() || it.author.trim() == author)
+        } ?: return@forEachIndexed
+        if (match.category.isNotBlank()) categories[match.category] = categories.getOrDefault(match.category, 0) + weight
+        match.tags.filter(String::isNotBlank).distinct().forEach { tags[it] = tags.getOrDefault(it, 0) + weight }
+    }
+    return unique.filterNot { it.title.trim() in titles }.mapNotNull { candidate ->
+        val author = authors[candidate.author.trim()] ?: 0
+        val genre = categories[candidate.category] ?: 0
+        val tag = candidate.tags.maxByOrNull { tags[it] ?: 0 }
+        val affinity = tags[tag] ?: 0
+        val reason = when {
+            author > 0 -> "书架作者 · ${candidate.author}"
+            affinity > 0 -> "相同标签 · $tag"
+            genre > 0 -> "常读分类 · ${candidate.category}"
+            else -> return@mapNotNull null
+        }
+        (author * 4 + affinity * 2 + genre) to PersonalPick(candidate, reason)
+    }.sortedByDescending { it.first }.take(3).map { it.second }
 }

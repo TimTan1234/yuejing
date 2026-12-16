@@ -163,6 +163,7 @@ internal class BookDetailViewModel @Inject constructor(
     private val bookDetailRepository: BookDetailRepository,
     private val annotationRepository: AnnotationRepository,
     private val discoveryRepository: DiscoveryRepository,
+    val insights: com.yuejing.reader.core.data.DiscoveryInsights,
     private val onlineBookRepository: OnlineBookRepository,
     private val commentsRepository: ReaderCommentsRepository,
 ) : ViewModel() {

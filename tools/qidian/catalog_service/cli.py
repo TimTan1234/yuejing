@@ -17,6 +17,7 @@ from .adapters import (
     ShuhuangRadarAdapter,
     SourceRegistry,
 )
+from . import daosearch
 from .db import CatalogDatabase
 from .jjwxc import JjwxcDetailEnricher, JjwxcRankingAdapter, JjwxcRateLimiter
 from .models import (
@@ -196,6 +197,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         registry=registry,
         platform_config=platform_config,
         detail_enricher=detail_enricher,
+        snapshot_enricher=daosearch.enrich,
         baseline_path=baseline_path,
         lock_path=lock_path,
         max_age_days=args.max_age_days,

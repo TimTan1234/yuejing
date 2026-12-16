@@ -32,6 +32,12 @@ fun parseDiscoveryBookKey(key: String): Pair<DiscoveryPlatform, String> {
     return DiscoveryPlatform.QIDIAN to key
 }
 
+data class DaoSearchEdition(
+    val url: String,
+    val latestChapter: String,
+    val chapterCount: Int?,
+)
+
 data class RankedBook(
     val id: String,
     val title: String,
@@ -53,6 +59,7 @@ data class RankedBook(
     val viewpoint: String = "",
     val style: String = "",
     val lastChapterUpdatedAt: String = "",
+    val daoSearch: DaoSearchEdition? = null,
 ) {
     val compositeId: String
         get() = formatDiscoveryBookKey(platform, id)

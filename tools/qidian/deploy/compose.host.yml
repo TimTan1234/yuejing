@@ -1,0 +1,5 @@
+# For a reverse proxy running on this host outside Docker.
+services:
+  discovery-api:
+    ports:
+      - "127.0.0.1:18083:18083"

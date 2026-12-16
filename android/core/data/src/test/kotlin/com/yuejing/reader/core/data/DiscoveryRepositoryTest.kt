@@ -37,6 +37,22 @@ class DiscoveryRepositoryTest {
         .toEpochMilli()
 
     @Test
+    fun optionalEditionRequiresExactPlatformAndBookLink() {
+        fun decode(value: String) = DiscoveryCatalogDecoder.decodeBoards(
+            snapshotJson(extraBookField = "\"daoSearch\":$value,"), todayBeijing = beijingToday,
+        ).first().books
+        val valid = """{"url":"https://daosearch.io/qidian/book/1001/demo","latestChapter":"第七章","chapterCount":7}"""
+        val books = decode(valid)
+        assertEquals("第七章", books.first().daoSearch?.latestChapter)
+        assertEquals(7, books.first().daoSearch?.chapterCount)
+        assertNull(books[1].daoSearch)
+        listOf("[]", valid.replace("qidian", "jjwxc"), valid.replace("1001", "10010"),
+            valid.replace(".io/", ".io.evil/"), valid.replace("demo", "../other")).forEach {
+            assertNull(decode(it).first().daoSearch)
+        }
+    }
+
+    @Test
     fun refreshIntervalIsSixHours() {
         assertEquals(6L * 60L * 60L * 1_000L, DISCOVERY_REFRESH_INTERVAL_MS)
     }

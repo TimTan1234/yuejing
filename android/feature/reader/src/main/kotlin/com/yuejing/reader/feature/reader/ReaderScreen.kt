@@ -89,7 +89,9 @@ private fun ReaderContent(
     var scrollViewRef by remember { mutableStateOf<ReaderScrollView?>(null) }
     var selectionBounds by remember { mutableStateOf<SelectionAnchorBounds?>(null) }
     val openPanel: (ReaderPanel) -> Unit = { panel ->
-        if (uiState.activePanel == ReaderPanel.NONE && uiState.isMenuVisible) {
+        if (uiState.settings.pageTurnMode == PageTurnMode.SCROLL &&
+            uiState.activePanel == ReaderPanel.NONE && uiState.isMenuVisible
+        ) {
             scrollViewRef?.pauseForOverlay()
         }
         viewModel.openPanel(panel)
@@ -221,6 +223,10 @@ private fun ReaderContent(
                         onSelectionBoundsChanged = { selectionBounds = it }
                         scrollViewRef = this
                     }
+                },
+                onRelease = { view ->
+                    view.onScrollSettled = null
+                    if (scrollViewRef === view) scrollViewRef = null
                 },
                 update = { view ->
                     scrollViewRef = view

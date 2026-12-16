@@ -311,6 +311,16 @@ class CatalogServiceTests(unittest.TestCase):
                 )
 
     # ---- First run + female-newsign retention ----
+    def test_optional_provider_failure_preserves_publication(self) -> None:
+        service = self._make_service(make_mock_client(self._default_shuhuang_handler()))
+        service.snapshot_enricher = mock.Mock(side_effect=RuntimeError("secret-must-not-appear"))
+        with self.assertLogs("qidian.catalog_service", level="WARNING") as logs:
+            report = service.run_once()
+        service.snapshot_enricher.assert_called_once()
+        self.assertNotIn("secret-must-not-appear", str(logs.output))
+        self.assertEqual(report.publish_status, "published")
+        self.assertEqual(len(json.loads(self.output_path.read_text())["boards"]), 6)
+
     def test_first_run_updates_five_boards_and_retains_female_newsign(self) -> None:
         client = make_mock_client(self._default_shuhuang_handler())
         report = self._make_service(client).run_once()

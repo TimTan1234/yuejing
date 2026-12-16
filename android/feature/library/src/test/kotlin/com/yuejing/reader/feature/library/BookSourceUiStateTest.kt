@@ -121,7 +121,10 @@ class BookSourceUiStateTest {
                     try {
                         CompletableDeferred<Unit>().await()
                     } finally {
-                        releaseBatchACancel.await()
+                        // Model cleanup that really stays in flight after the parent job is cancelled.
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            withTimeout(3_000) { releaseBatchACancel.await() }
+                        }
                         // Late callback while cancelling must be ignored
                         onProgress(SourceBatchCheckProgress(completed = 1, total = ids.size, abnormalCount = 0))
                         batchAExited.complete(Unit)

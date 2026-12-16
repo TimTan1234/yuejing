@@ -13,6 +13,13 @@ internal data class DiscoveryPreviewSection(
     fun bookKey(book: RankedBook) = "preview:$key:${book.compositeId}"
 }
 
+internal const val FINISHED_COLLECTION = "collection:finished"
+
+internal fun finishedCollection(boards: List<BookBoard>): List<RankedBook> =
+    boards.asSequence().flatMap { it.books.asSequence() }
+        .filter { it.isFinishedDiscoveryBook() }
+        .distinctBy(RankedBook::compositeId).toList()
+
 internal fun discoveryPreviewSections(boards: List<BookBoard>, bannerBookId: String?): List<DiscoveryPreviewSection> {
     val nonEmpty = boards.filter { it.books.isNotEmpty() }
     val first = nonEmpty.firstOrNull() ?: return emptyList()
@@ -21,40 +28,22 @@ internal fun discoveryPreviewSections(boards: List<BookBoard>, bannerBookId: Str
     val finishedBoard = nonEmpty.firstOrNull { board ->
         board.books.any { it.isFinishedDiscoveryBook() && it.compositeId !in firstIds }
     }
-    val finishedBooks = nonEmpty.asSequence().flatMap { it.books.asSequence() }
-        .filter { it.isFinishedDiscoveryBook() && it.compositeId !in firstIds }
-        .distinctBy(RankedBook::compositeId).toList()
+    val finishedBooks = finishedCollection(nonEmpty).filterNot { it.compositeId in firstIds }
     return buildList {
         val renderedBookIds = firstIds.toMutableSet()
         if (firstBooks.isNotEmpty()) add(DiscoveryPreviewSection(first.slug, first, firstBooks))
         if (finishedBoard != null) {
-            val gridBooks = finishedBooks.filter { renderedBookIds.add(it.compositeId) }
+            val gridBooks = finishedBooks.take(3).onEach { renderedBookIds.add(it.compositeId) }
             add(DiscoveryPreviewSection("finished-" + finishedBoard.slug, finishedBoard, gridBooks, true))
-            val firstBoardRemainder = first.books.asSequence()
+        }
+        nonEmpty.forEachIndexed { index, board ->
+            val books = board.books.asSequence()
                 .filter { it.compositeId !in renderedBookIds }
                 .take(3)
                 .onEach { renderedBookIds.add(it.compositeId) }
                 .toList()
-            if (firstBoardRemainder.isNotEmpty()) {
-                add(DiscoveryPreviewSection(first.slug + "-more", first, firstBoardRemainder))
-            }
-            nonEmpty.drop(1).forEach { board ->
-                val books = board.books.asSequence()
-                    .filter { it.compositeId !in renderedBookIds }
-                    .take(3)
-                    .onEach { renderedBookIds.add(it.compositeId) }
-                    .toList()
-                if (books.isNotEmpty()) add(DiscoveryPreviewSection(board.slug, board, books))
-            }
-        } else {
-            nonEmpty.drop(1).forEach { board ->
-                val books = board.books.asSequence()
-                    .filter { it.compositeId !in renderedBookIds }
-                    .take(3)
-                    .onEach { renderedBookIds.add(it.compositeId) }
-                    .toList()
-                if (books.isNotEmpty()) add(DiscoveryPreviewSection(board.slug, board, books))
-            }
+            val key = if (index == 0) board.slug + "-more" else board.slug
+            if (books.isNotEmpty()) add(DiscoveryPreviewSection(key, board, books))
         }
     }
 }

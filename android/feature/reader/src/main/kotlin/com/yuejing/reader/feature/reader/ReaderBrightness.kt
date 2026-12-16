@@ -3,7 +3,6 @@ package com.yuejing.reader.feature.reader
 import android.view.Window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -18,6 +17,13 @@ internal fun normalizeReaderBrightness(value: Float): Float = when {
     else -> value.coerceIn(0.05f, 1f)
 }
 
+private fun Window.applyBrightness(value: Float) {
+    val params = attributes
+    if (params.screenBrightness == value) return
+    params.screenBrightness = value
+    attributes = params
+}
+
 /** Activity and sheet windows share the setting; each restores its own original value. */
 @Composable
 internal fun ReaderWindowBrightnessEffect(window: Window?) {
@@ -26,25 +32,22 @@ internal fun ReaderWindowBrightnessEffect(window: Window?) {
     DisposableEffect(window, lifecycle) {
         val target = window ?: return@DisposableEffect onDispose {}
         val original = target.attributes.screenBrightness
-        fun apply(value: Float) {
-            target.attributes = target.attributes.apply { screenBrightness = value }
-        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> apply(brightness.value)
-                Lifecycle.Event.ON_STOP -> apply(original)
+                Lifecycle.Event.ON_START -> target.applyBrightness(brightness.value)
+                Lifecycle.Event.ON_STOP -> target.applyBrightness(original)
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            apply(original)
+            target.applyBrightness(original)
         }
     }
     SideEffect {
         if (window != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            window.attributes = window.attributes.apply { screenBrightness = brightness.value }
+            window.applyBrightness(brightness.value)
         }
     }
 }

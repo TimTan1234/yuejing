@@ -63,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -99,6 +100,9 @@ fun BookDetailScreen(
 ) {
     val vm: BookDetailViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
+    var showInsights by remember { mutableStateOf(false) }
+    if (showInsights) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title.orEmpty(),
+        initialBook = uiState.rankedDetail?.book, onDismiss = { showInsights = false }, onSources = onManualSearch)
     val context = LocalContext.current
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
@@ -295,6 +299,29 @@ fun BookDetailScreen(
                                 DetailRankedDecisionSection(book = rankedDetail.book, boardName = rankedDetail.boardName)
                                 if (cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro)
                             }
+                            rankedDetail.book.daoSearch?.let { edition ->
+                                item(key = "dao_search_edition") {
+                                    val handler = LocalUriHandler.current
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.dao_latest_chapter, edition.latestChapter),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        edition.chapterCount?.let { count ->
+                                            Text(
+                                                stringResource(R.string.dao_chapter_count, count),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                        }
+                                        TextButton(onClick = {
+                                            runCatching { handler.openUri(edition.url) }.onFailure {
+                                                Toast.makeText(context, R.string.discovery_open_url_failed, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }) { Text(stringResource(R.string.dao_source_link)) }
+                                    }
+                                }
+                            }
                             item(key = "toc_unavailable") {
                                 DetailUnavailableToc(stringResource(R.string.book_detail_toc_ranked_unavailable))
                             }
@@ -315,6 +342,11 @@ fun BookDetailScreen(
                             DetailIntroSection(intro = cleanedIntro)
                         }
 
+                        item(key = "insights") {
+                            TextButton(onClick = { showInsights = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (rankedDetail != null) "作品评分、读者口碑与相似小说" else "全平台查找口碑与相似小说")
+                            }
+                        }
                         if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {
                             item(key = "extra_metadata") {
                                 HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)

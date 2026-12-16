@@ -99,6 +99,14 @@ internal class ReaderScrollView(
     private var chapterTops = FloatArray(0)
     private var totalDocHeight = 0f
     private var scrollOffsetY = 0f
+    private val userMotion = ReaderScrollMotion()
+
+    private fun scrollFromInput(offset: Float) {
+        val next = offset.coerceIn(0f, maxScrollY())
+        userMotion.record(scrollOffsetY, next)
+        scrollOffsetY = next
+    }
+
     private var lastAppliedJumpToken = -1L
 
     private var downX = 0f
@@ -247,7 +255,7 @@ internal class ReaderScrollView(
             duration = SCROLL_STEP_ANIMATION_MS
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
-                scrollOffsetY = (anim.animatedValue as Float).coerceIn(0f, maxScrollY())
+                scrollFromInput(anim.animatedValue as Float)
                 checkPreloadThresholds()
                 invalidate()
             }
@@ -321,7 +329,7 @@ internal class ReaderScrollView(
 
     override fun computeScroll() {
         if (scroller.computeScrollOffset()) {
-            scrollOffsetY = scroller.currY.toFloat().coerceIn(0f, maxScrollY())
+            scrollFromInput(scroller.currY.toFloat())
             checkPreloadThresholds()
             postInvalidateOnAnimation()
         } else if (isFlinging) {
@@ -459,7 +467,7 @@ internal class ReaderScrollView(
                 }
                 if (isDragging) {
                     val dy = event.y - lastY
-                    scrollOffsetY = (scrollOffsetY - dy).coerceIn(0f, maxScrollY())
+                    scrollFromInput(scrollOffsetY - dy)
                     checkPreloadThresholds()
                     invalidate()
                 }
@@ -774,6 +782,8 @@ internal class ReaderScrollView(
         val snap = snapshot ?: return
         val geom = cachedGeometry ?: return
         if (snap.chapters.isEmpty()) return
+
+        if (!userMotion.shouldReport(restoredProgrammatically)) return
 
         // 找视口内第一条底边超过视口顶边的行
         var foundChapterIndex = snap.chapters.first().chapterIndex
