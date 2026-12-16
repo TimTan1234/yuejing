@@ -8,6 +8,23 @@ import org.junit.Test
 class MineChartStatsTest {
 
     @Test
+    fun fillsMissingDatesAndDropsStaleRecordsEvenWithSevenInputs() {
+        val days = (10L..16L).reversed().map { DayStat(it, 60L) }
+        val week = chartDays(days, 17L, 7)
+        assertEquals((11L..17L).toList(), week.map { it.epochDay })
+        assertEquals(DayStat(17L, 0L), week.last())
+        assertEquals(360L, summarizeChartStats(week).totalSeconds)
+    }
+
+    @Test
+    fun emptyMonthEndsTodayAcrossYearBoundary() {
+        val month = chartDays(emptyList(), 1L, 30)
+        assertEquals(-28L, month.first().epochDay)
+        assertEquals(1L, month.last().epochDay)
+        assertNull(summarizeChartStats(month).peakDay)
+    }
+
+    @Test
     fun handlesAllZeroDays() {
         val summary = summarizeChartStats((1L..7L).map { DayStat(it, 0L) })
         assertEquals(0L, summary.totalSeconds)

@@ -120,4 +120,6 @@
     <string name="mine_theme_delete_confirm_body">确定删除自定义主题「%1$s」吗？</string>
     <string name="mine_theme_deleted_toast">已删除「%1$s」</string>
     <string name="mine_theme_empty_hint">支持导入「阅读」等社区分享的 JSON 主题，分别配置日间与夜间配色</string>
+    <string name="mine_week_empty">近 7 天还没有阅读记录</string>
+    <string name="mine_chart_today">今天</string>
 </resources>

@@ -81,6 +81,7 @@ import coil.compose.AsyncImage
 import com.yuejing.reader.core.data.BookNotes
 import com.yuejing.reader.core.data.BookNotesSummary
 import com.yuejing.reader.core.data.BookTime
+import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.data.DayStat
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.Bookmark
@@ -125,6 +126,45 @@ internal fun SubPageScaffold(
     YueJingSubPageScaffold {
         YueJingTopBar(title = title, onBack = onBack, actions = actions)
         Box(Modifier.weight(1f)) { content() }
+    }
+}
+
+@Composable
+internal fun RecentReadingPage(books: List<Book>?, onReadBook: (String) -> Unit, onBack: () -> Unit) {
+    val timestamp = remember { SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA) }
+    SubPageScaffold(title = stringResource(R.string.mine_shortcut_recent), onBack = onBack) {
+        when {
+            books == null -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            books.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.mine_stats_top_books_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(YueJingSpacing.ScreenHorizontal),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(books, key = { it.id }) { book ->
+                    Surface(
+                        onClick = { onReadBook(book.id) },
+                        color = YueJingThemeTokens.extendedColors.cardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(book.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                listOfNotNull(book.author.takeIf(String::isNotBlank),
+                                    book.lastReadAt?.let { timestamp.format(Date(it)) }).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

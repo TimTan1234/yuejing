@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -60,6 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -78,6 +81,7 @@ import com.yuejing.reader.core.model.ThemePreferences
 fun MineScreen(
     appearance: AppAppearance,
     onAppearance: (AppAppearance) -> Unit,
+    onReadBook: (String) -> Unit,
     onOpenNote: (bookId: String, chapterIndex: Int, charOffset: Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -124,6 +128,11 @@ fun MineScreen(
                 onNavigate = viewModel::navigateTo,
                 onScrolledPastHeaderChanged = { homeScrolledPastHeader = it },
             )
+
+            MinePage.Recent -> {
+                val books by viewModel.recentBooks.collectAsStateWithLifecycle(initialValue = null)
+                RecentReadingPage(books, onReadBook, onBack = { viewModel.navigateBack() })
+            }
 
             MinePage.StatsDetail -> StatsDetailPage(
                 todayEpochDay = uiState.todayEpochDay,
@@ -238,26 +247,25 @@ private fun MineHomeContent(
             verticalArrangement = Arrangement.spacedBy(YueJingSpacing.SectionGap),
         ) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
-                    Triple(R.string.mine_shortcut_recent, MinePage.StatsDetail, "history"),
-                    Triple(R.string.mine_entry_notes, MinePage.NotesList, "notes"),
-                    Triple(R.string.mine_entry_backup, MinePage.Backup, "backup"),
-                ).forEach { (label, destination, _) ->
+                    R.string.mine_shortcut_recent to MinePage.Recent,
+                    R.string.mine_entry_notes to MinePage.NotesList,
+                    R.string.mine_entry_backup to MinePage.Backup,
+                ).forEach { (label, destination) ->
                     Surface(
                         color = tokens.cardSurface,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 58.dp).clickable { onNavigate(destination) },
+                        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 58.dp).clickable { onNavigate(destination) },
                     ) {
                         Box(Modifier.padding(horizontal = 6.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 text = stringResource(label),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -273,17 +281,18 @@ private fun MineHomeContent(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onNavigate(MinePage.StatsDetail) }
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = YueJingSpacing.MinTouchTarget)
+                            .clickable { onNavigate(MinePage.StatsDetail) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
                             text = stringResource(R.string.mine_last_7_days),
+                            modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,

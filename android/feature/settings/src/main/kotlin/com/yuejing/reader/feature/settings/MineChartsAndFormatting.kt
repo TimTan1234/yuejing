@@ -1,6 +1,12 @@
 package com.yuejing.reader.feature.settings
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,7 +32,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yuejing.reader.core.data.DayStat
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
@@ -100,146 +105,73 @@ internal fun formatFileSize(bytes: Long): String {
     }
 }
 
-/**
- * 近 7 天柱状图：支持点选查看准确日期和时长、顶部摘要以及完整无障碍语义。
- */
+internal fun chartDays(days: List<DayStat>, todayEpochDay: Long, count: Int): List<DayStat> {
+    val byDay = days.associateBy { it.epochDay }
+    return List(count) { index ->
+        val day = todayEpochDay - (count - 1 - index)
+        byDay[day] ?: DayStat(day, 0L)
+    }
+}
+
 @Composable
 internal fun SevenDayBarChart(
     days: List<DayStat>,
     todayEpochDay: Long,
     modifier: Modifier = Modifier,
 ) {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val selectedColor = YueJingThemeTokens.extendedColors.goldAccent
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-    val baselineColor = YueJingThemeTokens.extendedColors.divider
-
-    val displayDays = remember(days, todayEpochDay) {
-        if (days.size == 7) {
-            days
-        } else {
-            val byDay = days.associateBy { it.epochDay }
-            (0..6).map { offset ->
-                val d = todayEpochDay - (6 - offset)
-                byDay[d] ?: DayStat(d, 0L)
-            }
-        }
-    }
+    val displayDays = remember(days, todayEpochDay) { chartDays(days, todayEpochDay, 7) }
     val summary = remember(displayDays) { summarizeChartStats(displayDays) }
-    val maxSeconds = displayDays.maxOfOrNull { it.seconds }?.coerceAtLeast(1L) ?: 1L
+    val colors = MaterialTheme.colorScheme
+    val peak = summary.peakDay
+    if (peak == null) {
+        Text(
+            stringResource(R.string.mine_week_empty),
+            modifier = modifier.fillMaxWidth(),
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        return
+    }
     var selectedIdx by remember(todayEpochDay) { mutableStateOf<Int?>(null) }
     val dateFmt = remember { DateTimeFormatter.ofPattern("MM-dd") }
-
-    val startLabel = LocalDate.ofEpochDay(displayDays.first().epochDay).format(dateFmt)
-    val endLabel = LocalDate.ofEpochDay(displayDays.last().epochDay).format(dateFmt)
-    val a11yDescription = if (summary.totalSeconds > 0L && summary.peakDay != null) {
-        val peakDate = LocalDate.ofEpochDay(summary.peakDay.epochDay).format(dateFmt)
-        stringResource(
-            R.string.mine_chart_a11y_summary,
-            startLabel,
-            endLabel,
-            formatReadingDuration(summary.totalSeconds),
-            formatReadingDuration(summary.peakDay.seconds),
-            peakDate,
-        )
-    } else {
-        stringResource(R.string.mine_chart_a11y_empty, startLabel, endLabel)
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                contentDescription = a11yDescription
-            },
-    ) {
-        ChartSummaryStrip(
-            displayDays = displayDays,
-            selectedIdx = selectedIdx,
-            summary = summary,
-            dateFmt = dateFmt,
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(84.dp)
-                .pointerInput(displayDays) {
-                    detectTapGestures { offset ->
-                        if (size.width > 0 && displayDays.isNotEmpty()) {
-                            val idx = ((offset.x / size.width) * displayDays.size)
-                                .toInt()
-                                .coerceIn(0, displayDays.lastIndex)
-                            selectedIdx = if (selectedIdx == idx) null else idx
-                        }
-                    }
-                },
-        ) {
-            val count = displayDays.size
-            val slotWidth = size.width / count
-            val barWidth = (slotWidth * 0.42f).coerceAtMost(24.dp.toPx())
-            val maxBarHeight = size.height - 6.dp.toPx()
-            val minBarHeight = 3.dp.toPx()
-            val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-
-            drawLine(
-                color = baselineColor,
-                start = Offset(0f, size.height - 1f),
-                end = Offset(size.width, size.height - 1f),
-                strokeWidth = 1f,
-            )
-
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ChartSummaryStrip(displayDays, selectedIdx, summary, dateFmt)
+        Row(Modifier.fillMaxWidth()) {
             displayDays.forEachIndexed { idx, stat ->
-                val isToday = stat.epochDay == todayEpochDay
-                val isSelected = selectedIdx == idx
-                val ratio = (stat.seconds.toFloat() / maxSeconds.toFloat()).coerceIn(0f, 1f)
-                val barHeight = if (stat.seconds > 0L) {
-                    (maxBarHeight * ratio).coerceAtLeast(minBarHeight)
-                } else {
-                    minBarHeight
-                }
-                val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-                val top = size.height - barHeight
+                val date = LocalDate.ofEpochDay(stat.epochDay)
+                val today = stat.epochDay == todayEpochDay
+                val selected = selectedIdx == idx
+                val label = if (today) stringResource(R.string.mine_chart_today) else weekdayLabel(date.dayOfWeek)
+                val description = stringResource(
+                    R.string.mine_chart_selected_day, date.format(dateFmt), formatReadingDuration(stat.seconds),
+                )
                 val barColor = when {
-                    isSelected -> selectedColor
-                    isToday -> primaryColor
-                    else -> inactiveColor
+                    selected -> YueJingThemeTokens.extendedColors.goldAccent
+                    today -> colors.primary
+                    else -> colors.onSurfaceVariant.copy(alpha = 0.52f)
                 }
-                drawRoundRect(
-                    color = barColor,
-                    topLeft = Offset(left, top),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = corner,
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            displayDays.forEachIndexed { idx, stat ->
-                val isToday = stat.epochDay == todayEpochDay
-                val isSelected = selectedIdx == idx
-                val label = weekdayLabel(LocalDate.ofEpochDay(stat.epochDay).dayOfWeek)
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = when {
-                        isSelected -> MaterialTheme.colorScheme.onSurface
-                        isToday -> primaryColor
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.weight(1f),
-                )
+                val fraction = (stat.seconds.toFloat() / peak.seconds).coerceIn(0f, 1f)
+                Column(
+                    modifier = Modifier.weight(1f)
+                        .selectable(selected) { selectedIdx = if (selected) null else idx }
+                        .semantics { contentDescription = description },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.height(84.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                        Box(Modifier.widthIn(max = 24.dp).fillMaxWidth(0.6f)
+                            .height((78.dp * fraction).coerceAtLeast(3.dp))
+                            .background(barColor, RoundedCornerShape(4.dp)))
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (today || selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (today) colors.primary else colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
             }
         }
     }
@@ -259,17 +191,7 @@ internal fun ThirtyDayBarChart(
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
     val baselineColor = YueJingThemeTokens.extendedColors.divider
 
-    val displayDays = remember(days, todayEpochDay) {
-        if (days.size == 30) {
-            days
-        } else {
-            val byDay = days.associateBy { it.epochDay }
-            (0..29).map { offset ->
-                val d = todayEpochDay - (29 - offset)
-                byDay[d] ?: DayStat(d, 0L)
-            }
-        }
-    }
+    val displayDays = remember(days, todayEpochDay) { chartDays(days, todayEpochDay, 30) }
     val summary = remember(displayDays) { summarizeChartStats(displayDays) }
     val maxSeconds = displayDays.maxOfOrNull { it.seconds }?.coerceAtLeast(1L) ?: 1L
     var selectedIdx by remember(todayEpochDay) { mutableStateOf<Int?>(null) }
@@ -427,8 +349,6 @@ private fun ChartSummaryStrip(
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
             fontWeight = if (selectedStat != null) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

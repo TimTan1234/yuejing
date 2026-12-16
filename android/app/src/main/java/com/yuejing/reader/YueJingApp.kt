@@ -173,7 +173,9 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                                                 saveState = true
                                             }
                                             launchSingleTop = true
-                                            restoreState = true
+                                            // The shelf is already the root. Restoring its saved stack
+                                            // can reopen the library we just popped.
+                                            restoreState = tab.route != BookshelfRoute
                                         }
                                     },
                                 ).heightIn(min = 58.dp).padding(vertical = 5.dp),
@@ -232,6 +234,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 }
                 composable<MineRoute> {
                     MineScreen(
+                        onReadBook = { navController.navigate(ReaderRoute(it)) },
                         modifier = contentWidth,
                         appearance = appearance,
                         onAppearance = onAppearance,

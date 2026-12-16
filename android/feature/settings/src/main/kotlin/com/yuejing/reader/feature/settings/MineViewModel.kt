@@ -10,6 +10,9 @@ import com.yuejing.reader.core.data.BackupRepository
 import com.yuejing.reader.core.data.BookNotes
 import com.yuejing.reader.core.data.BookNotesSummary
 import com.yuejing.reader.core.data.BookTime
+import com.yuejing.reader.core.data.BookshelfRepository
+import com.yuejing.reader.core.model.Book
+import kotlinx.coroutines.flow.map
 import com.yuejing.reader.core.data.DayStat
 import com.yuejing.reader.core.data.NotesRepository
 import com.yuejing.reader.core.data.ReadingOverview
@@ -39,6 +42,7 @@ import javax.inject.Inject
 
 internal sealed interface MinePage {
     data object Home : MinePage
+    data object Recent : MinePage
     data object StatsDetail : MinePage
     data object NotesList : MinePage
     data class BookNotesDetail(val bookId: String) : MinePage
@@ -46,6 +50,9 @@ internal sealed interface MinePage {
     data object About : MinePage
     data object ThemeConfig : MinePage
 }
+
+internal fun recentReadBooks(books: List<Book>): List<Book> =
+    books.filter { !it.isDeleted && it.lastReadAt != null }.sortedByDescending { it.lastReadAt }
 
 internal data class PendingRestore(
     val sourceUri: Uri,
@@ -79,6 +86,7 @@ internal data class MineUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 internal class MineViewModel @Inject constructor(
+    bookshelfRepository: BookshelfRepository,
     private val readingStatsRepository: ReadingStatsRepository,
     private val notesRepository: NotesRepository,
     private val backupRepository: BackupRepository,
@@ -90,6 +98,8 @@ internal class MineViewModel @Inject constructor(
     private val currentPage = MutableStateFlow<MinePage>(MinePage.Home)
     private val backupState = MutableStateFlow(BackupUiState())
     private val transientMessage = MutableStateFlow<String?>(null)
+
+    val recentBooks = bookshelfRepository.observeBooks().map(::recentReadBooks)
 
     private val overviewFlow = todayEpochDay.flatMapLatest { today ->
         readingStatsRepository.observeOverview(today)
