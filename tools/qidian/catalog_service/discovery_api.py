@@ -83,6 +83,13 @@ class Limited(Exception):
     pass
 
 
+def cache_seconds(action, result):
+    if not (result.get("book") or result.get("books") or (result.get("reviews") or {}).get("sample")):
+        return 600
+    # The book endpoint also includes the current chapter.
+    return 1800 if action in ("book", "search") else 86400
+
+
 class Discovery:
     def __init__(self, client, clock=time.monotonic):
         self.client, self.clock = client, clock
@@ -126,10 +133,10 @@ class Discovery:
             raise Limited()
         try:
             now = self.clock()
-            if key in self.cache and now - self.cache[key][0] < 21600:
+            if key in self.cache and now < self.cache[key][0]:
                 return self.cache[key][1]
             result = self.compute(*key)
-            self.cache[key] = (now, result)
+            self.cache[key] = (now + cache_seconds(action, result), result)
             self.cache.move_to_end(key)
             if len(self.cache) > 256:
                 self.cache.popitem(last=False)

@@ -7,6 +7,10 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -53,14 +57,31 @@ class DiscoveryInsights @Inject constructor(@ApplicationContext context: Context
     private val json = Json { ignoreUnknownKeys = true }
 
     // Private server session only. Never save credentials to Android saved state or disk.
+    private val revision = MutableStateFlow(0L)
+    val sessionRevision = revision.asStateFlow()
+    @Volatile private var cache = InsightCache()
     @Volatile var session = ""
+        @Synchronized set(value) {
+            field = value
+            cache = InsightCache()
+            revision.value++
+        }
 
     suspend fun load(action: String, args: Map<String, String>): InsightResponse = withContext(Dispatchers.IO) {
         require(action in setOf("search", "book", "reviews", "similar"))
+        val (token, current) = synchronized(this@DiscoveryInsights) { session to cache }
+        if (token.isBlank()) throw InsightFailure(401)
+        current.get(action, args) {
+            if (cache !== current) throw InsightFailure(401)
+            request(action, args, token)
+        }.also { if (cache !== current) throw InsightFailure(401) }
+    }
+
+    private fun request(action: String, args: Map<String, String>, token: String): InsightResponse {
         val url = endpoint?.resolve(action) ?: throw InsightFailure(0)
-        val request = Request.Builder().url(url).header("Authorization", "Bearer $session")
+        val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
             .post(json.encodeToString(args).toRequestBody("application/json".toMediaType())).build()
-        client.newCall(request).execute().use { response ->
+        return client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw InsightFailure(response.code)
             val body = response.body ?: throw IOException()
             if (body.source().request(512 * 1024L)) throw IOException()
@@ -73,4 +94,28 @@ class DiscoveryInsights @Inject constructor(@ApplicationContext context: Context
             )
         }
     }
+}
+
+
+// The NAS serializes upstream calls. Recheck the cache inside the lock to coalesce simultaneous reads.
+internal class InsightCache(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private val lock = Mutex()
+    private data class Entry(val until: Long, val response: InsightResponse)
+    private val entries = LinkedHashMap<Pair<String, Map<String, String>>, Entry>(64, 0.75f, true)
+
+    suspend fun get(action: String, args: Map<String, String>, fetch: () -> InsightResponse): InsightResponse =
+        lock.withLock {
+            val key = action to args.toMap()
+            entries[key]?.takeIf { it.until > now() }?.let { return@withLock it.response }
+            val result = fetch()
+            val minutes = when {
+                result.book == null && result.books.isEmpty() && (result.reviews?.sample ?: 0) == 0 -> 10
+                action == "search" -> 30
+                action == "book" -> 30 // includes latest chapter
+                else -> 24 * 60
+            }
+            entries[key] = Entry(now() + minutes * 60_000L, result)
+            if (entries.size > 64) entries.remove(entries.keys.first())
+            result
+        }
 }

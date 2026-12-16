@@ -2,6 +2,7 @@ package com.yuejing.reader.feature.library
 
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,6 +29,7 @@ private data class Target(val source: String, val id: String)
 @Composable
 internal fun InsightPanel(
     api: DiscoveryInsights, initialQuery: String, initialBook: RankedBook? = null, authorSearch: Boolean = false,
+    initialInsight: InsightBook? = null,
     onDismiss: () -> Unit, onSources: (String) -> Unit,
 ) {
     var authorized by remember { mutableStateOf(api.session.isNotEmpty()) }
@@ -37,11 +39,12 @@ internal fun InsightPanel(
     var submitted by rememberSaveable { mutableStateOf(if (authorSearch) query else "") }
     var submittedAuthor by rememberSaveable { mutableStateOf(authorSearch) }
     val stack = remember { mutableStateListOf<Target>().apply {
+        initialInsight?.let { add(Target(it.source, it.id)) }
         initialBook?.let { add(Target(it.platform.id, it.id)) }
     } }
     val current = stack.lastOrNull()
     fun back() {
-        if (stack.size > (if (initialBook == null) 0 else 1)) stack.removeAt(stack.lastIndex) else onDismiss()
+        if (stack.size > (if (initialBook == null && initialInsight == null) 0 else 1)) stack.removeAt(stack.lastIndex) else onDismiss()
     }
     fun submit() {
         submitted = query.trim()
@@ -233,4 +236,89 @@ private fun Signals(r: ReviewSignals?) {
     }
     Text("按热评关键词统计，每条可涉及多个话题。可能误判反讽和否定，仅反映样本，不代表全体读者。",
         style = MaterialTheme.typography.bodySmall)
+}
+
+internal data class InlineEdition(
+    val profile: InsightBook? = null,
+    val signals: ReviewSignals? = null,
+    val similar: InsightResponse? = null,
+    val failed: Boolean = false,
+)
+
+@Composable
+internal fun rememberEdition(api: DiscoveryInsights, book: RankedBook?, paused: Boolean): InlineEdition {
+    val revision by api.sessionRevision.collectAsState()
+    val id = book?.compositeId
+    var edition by remember(revision, id) { mutableStateOf(InlineEdition()) }
+    LaunchedEffect(revision, id, paused) {
+        if (paused || book == null || api.session.isBlank()) return@LaunchedEffect
+        kotlinx.coroutines.delay(500)
+        val args = mapOf("source" to book.platform.id, "id" to book.id)
+        suspend fun load(action: String): InsightResponse? = try {
+            api.load(action, args)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is InsightFailure && e.status == 401 && revision == api.sessionRevision.value) api.session = ""
+            edition = edition.copy(failed = true)
+            null
+        }
+        val profile = load("book")?.book ?: return@LaunchedEffect
+        edition = InlineEdition(profile)
+        val signals = load("reviews") ?: return@LaunchedEffect
+        edition = edition.copy(signals = signals.reviews)
+        val similar = load("similar") ?: return@LaunchedEffect
+        edition = edition.copy(similar = similar)
+    }
+    return edition
+}
+
+@Composable
+internal fun InlineReputation(edition: InlineEdition, ranked: Boolean, open: () -> Unit, select: (InsightBook) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val signals = edition.signals
+    val profile = edition.profile
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(if (ranked) "作品口碑" else "全平台搜书", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(when {
+                edition.failed -> "重新加载 ›"
+                profile == null -> "查看评分与相似作品 ›"
+                else -> "更多 ›"
+            }, color = colors.primary, style = MaterialTheme.typography.bodySmall)
+        }
+        if (profile != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(buildList {
+                    profile.score?.let { add("平台评分 $it / 10") }
+                    profile.ratings?.let { add("${it} 人评分") }
+                    if (isEmpty()) add("平台暂无评分")
+                }.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Credit(profile)
+            }
+        }
+        if (signals != null && signals.sample > 0) {
+            Column(Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(alpha = 0.45f),
+                androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("热门评论样本 · ${signals.sample} 条", style = MaterialTheme.typography.labelLarge)
+                if (signals.sample >= 5) {
+                    Text("含肯定词 ${signals.positive}   含批评词 ${signals.negative}   两者都有 ${signals.mixed}",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (signals.topics.isNotEmpty()) Text(signals.topics.entries.joinToString("   ") { "${it.key} ${it.value}" },
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+                Text(if (signals.sample < 5) "样本较少，暂不归纳" else "按关键词统计，可能误判语义，仅供参考",
+                    style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+        }
+        edition.similar?.takeIf { it.books.isNotEmpty() }?.let { result ->
+            Text(result.reason.ifBlank { "相似作品" }, Modifier.padding(vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium)
+            BookChoices(result.books.take(4)) { target ->
+                select(result.books.first { it.source == target.source && it.id == target.id })
+            }
+        }
+    }
 }

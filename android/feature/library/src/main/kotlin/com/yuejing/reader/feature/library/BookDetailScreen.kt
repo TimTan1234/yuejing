@@ -106,6 +106,13 @@ fun BookDetailScreen(
     var authorQuery by remember { mutableStateOf("") }
     if (authorQuery.isNotEmpty()) InsightPanel(vm.insights, authorQuery, authorSearch = true,
         onDismiss = { authorQuery = "" }, onSources = onManualSearch)
+    var selectedInsight by remember { mutableStateOf<com.yuejing.reader.core.data.InsightBook?>(null) }
+    val edition = rememberEdition(vm.insights, uiState.rankedDetail?.book,
+        showInsights || selectedInsight != null || authorQuery.isNotEmpty())
+    selectedInsight?.let { selected ->
+        InsightPanel(vm.insights, selected.title, initialInsight = selected,
+            onDismiss = { selectedInsight = null }, onSources = onManualSearch)
+    }
     if (showInsights) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title.orEmpty(),
         initialBook = uiState.rankedDetail?.book, onDismiss = { showInsights = false }, onSources = onManualSearch)
     val context = LocalContext.current
@@ -299,9 +306,18 @@ fun BookDetailScreen(
                             }
                         } else if (rankedDetail != null) {
                             item(key = "ranked_decision") {
-                                DetailRankedDecisionSection(book = rankedDetail.book, boardName = rankedDetail.boardName)
+                                val base = rankedDetail.book
+                                DetailRankedDecisionSection(book = base.copy(
+                                    tags = (base.tags + edition.profile?.tags.orEmpty()).distinct(),
+                                ), boardName = rankedDetail.boardName)
                                 if (cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro, showHeading = false)
                             }
+                            val live = edition.profile
+                            if (live != null && live.chapter.isNotBlank()) {
+                                item(key = "live_chapter") {
+                                    DetailUnavailableToc(listOfNotNull(live.chapters?.let { "共 ${it} 章" }, live.chapter).joinToString(" · "))
+                                }
+                            } else {
                             rankedDetail.book.daoSearch?.let { edition ->
                                 item(key = "dao_search_edition") {
                                     val handler = LocalUriHandler.current
@@ -328,6 +344,7 @@ fun BookDetailScreen(
                             item(key = "toc_unavailable") {
                                 DetailUnavailableToc(stringResource(R.string.book_detail_toc_ranked_unavailable))
                             }
+                            }
                         }
 
                         if (showSourceRow && (shelfDetail != null || uiState.searchAttempted || uiState.matchedGroup != null)) item(key = "book_source") {
@@ -345,8 +362,8 @@ fun BookDetailScreen(
                         }
 
                         item(key = "insights") {
-                            TextButton(onClick = { showInsights = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (rankedDetail != null) "作品评分、读者口碑与相似小说" else "全平台查找口碑与相似小说")
+                            InlineReputation(edition, rankedDetail != null, { showInsights = true }) {
+                                selectedInsight = it
                             }
                         }
                         if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {

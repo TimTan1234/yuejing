@@ -63,6 +63,19 @@ class DiscoveryApiTest(unittest.TestCase):
         self.api.run("search", {"query": "样书"})
         self.assertEqual(len(self.requests), 3)
 
+    def test_empty_cache_expires_before_successful_results(self):
+        self.responses = [[], [book()], [book()]]
+        args = {"query": "样书"}
+        self.assertFalse(self.api.run("search", args)["books"])
+        self.now = 600
+        self.assertTrue(self.api.run("search", args)["books"])
+        self.now = 2399
+        self.api.run("search", args)
+        self.assertEqual(len(self.requests), 2)
+        self.now = 2400
+        self.api.run("search", args)
+        self.assertEqual(len(self.requests), 3)
+
     def test_similar_excludes_self_and_falls_back(self):
         self.responses = [dict(book(), books=[book()]), dict(book(), books=[book("124")])]
         result = self.api.run("similar", self.args)
