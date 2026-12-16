@@ -324,7 +324,7 @@ internal fun ReaderTopMenuBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(YueJingSpacing.MinTouchTarget)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -625,8 +625,8 @@ internal fun ReaderBottomMenuBar(
     chapters: List<Chapter>,
     currentChapterIndex: Int,
     colors: ReaderPanelColors,
-    onPrevChapter: () -> Unit,
-    onNextChapter: () -> Unit,
+    singleChapterPage: PageRenderData?,
+    onJumpToPage: (Int) -> Unit,
     onJumpToChapter: (Int) -> Unit,
     onOpenToc: () -> Unit,
     onToggleDayNight: () -> Unit,
@@ -634,19 +634,24 @@ internal fun ReaderBottomMenuBar(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val maxIndex = (chapters.size - 1).coerceAtLeast(0)
-    var isDraggingSlider by remember { mutableStateOf(false) }
-    var sliderValue by remember(currentChapterIndex, maxIndex) {
-        mutableFloatStateOf(currentChapterIndex.coerceIn(0, maxIndex).toFloat())
+    val byPage = singleChapterPage != null
+    val count = singleChapterPage?.pagesIncludingCover ?: chapters.size
+    val maxIndex = (count - 1).coerceAtLeast(0)
+    val current = (singleChapterPage?.pageIndex ?: currentChapterIndex).coerceIn(0, maxIndex)
+    val jump = if (byPage) onJumpToPage else onJumpToChapter
+    var dragValue by remember(byPage, current, count) { mutableStateOf<Float?>(null) }
+    val preview = dragValue?.roundToInt()?.coerceIn(0, maxIndex) ?: current
+    val position = if (byPage) {
+        stringResource(R.string.reader_page_position, preview + 1, count)
+    } else {
+        stringResource(R.string.reader_chapter_position, preview + 1, count, chapters.getOrNull(preview)?.title.orEmpty())
     }
-    val previewChapterIndex = sliderValue.roundToInt().coerceIn(0, maxIndex)
-    val previewTitle = chapters.getOrNull(previewChapterIndex)?.title.orEmpty()
 
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (isDraggingSlider && previewTitle.isNotEmpty()) {
+        if (dragValue != null && count > 1) {
             Surface(
                 color = colors.background,
                 shape = RoundedCornerShape(10.dp),
@@ -657,7 +662,7 @@ internal fun ReaderBottomMenuBar(
                     .border(0.5.dp, colors.divider, RoundedCornerShape(10.dp)),
             ) {
                 Text(
-                    text = previewTitle,
+                    text = position,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.text,
                     maxLines = 1,
@@ -674,60 +679,56 @@ internal fun ReaderBottomMenuBar(
             Column(modifier = Modifier.navigationBarsPadding()) {
                 HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
 
-                // 第一行：上一章 + 章节进度滑块 + 下一章
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        enabled = currentChapterIndex > 0,
-                        onClick = onPrevChapter,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.reader_prev_chapter),
-                            color = if (currentChapterIndex > 0) colors.text else colors.secondaryText.copy(alpha = 0.45f),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-
-                    Slider(
-                        value = if (isDraggingSlider) sliderValue else currentChapterIndex.coerceIn(0, maxIndex).toFloat(),
-                        onValueChange = { v ->
-                            isDraggingSlider = true
-                            sliderValue = v
-                        },
-                        onValueChangeFinished = {
-                            val target = sliderValue.roundToInt().coerceIn(0, maxIndex)
-                            isDraggingSlider = false
-                            if (target != currentChapterIndex) {
-                                onJumpToChapter(target)
-                            }
-                        },
-                        valueRange = 0f..maxIndex.toFloat().coerceAtLeast(1f),
-                        enabled = maxIndex > 0,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accent,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.divider,
-                        ),
+                if (count > 1) {
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
-                    )
-
-                    TextButton(
-                        enabled = currentChapterIndex < maxIndex,
-                        onClick = onNextChapter,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.reader_next_chapter),
-                            color = if (currentChapterIndex < maxIndex) colors.text else colors.secondaryText.copy(alpha = 0.45f),
-                            style = MaterialTheme.typography.bodyMedium,
+                        TextButton(
+                            enabled = current > 0,
+                            onClick = { jump(current - 1) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(if (byPage) R.string.reader_prev_page else R.string.reader_prev_chapter),
+                                color = if (current > 0) colors.text else colors.secondaryText.copy(alpha = 0.45f),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+
+                        Slider(
+                            value = dragValue ?: current.toFloat(),
+                            onValueChange = { dragValue = it },
+                            onValueChangeFinished = {
+                                val target = dragValue?.roundToInt()?.coerceIn(0, maxIndex)
+                                dragValue = null
+                                if (target != null && target != current) jump(target)
+                            },
+                            valueRange = 0f..maxIndex.toFloat(),
+                            colors = SliderDefaults.colors(
+                                thumbColor = colors.accent,
+                                activeTrackColor = colors.accent,
+                                inactiveTrackColor = colors.divider,
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp)
+                                .semantics { stateDescription = position },
                         )
+
+                        TextButton(
+                            enabled = current < maxIndex,
+                            onClick = { jump(current + 1) },
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(if (byPage) R.string.reader_next_page else R.string.reader_next_chapter),
+                                color = if (current < maxIndex) colors.text else colors.secondaryText.copy(alpha = 0.45f),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
 

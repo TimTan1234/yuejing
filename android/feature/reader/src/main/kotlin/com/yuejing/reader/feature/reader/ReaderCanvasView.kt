@@ -807,7 +807,7 @@ internal class ReaderCanvasView(
     private fun animateTo(targetOffsetX: Float, turnAction: (() -> Unit)?) {
         pageAnimator?.cancel()
         val start = dragOffsetX
-        if (abs(targetOffsetX - start) < 0.5f) {
+        if (!ValueAnimator.areAnimatorsEnabled() || abs(targetOffsetX - start) < 0.5f) {
             dragOffsetX = 0f
             dragDirection = DragDirection.NONE
             turnAction?.invoke()
@@ -815,7 +815,7 @@ internal class ReaderCanvasView(
             return
         }
         pageAnimator = ValueAnimator.ofFloat(start, targetOffsetX).apply {
-            duration = ANIMATION_DURATION_MS
+            duration = coverSettleDuration(abs(targetOffsetX - start), width)
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 dragOffsetX = anim.animatedValue as Float
@@ -1041,8 +1041,10 @@ internal class ReaderCanvasView(
     )
 
     private companion object {
-        const val ANIMATION_DURATION_MS = 250L
         const val CURL_ANIMATION_DURATION_MS = 300L
         const val LONG_PRESS_TIMEOUT_MS = 400L
     }
 }
+
+internal fun coverSettleDuration(distancePx: Float, widthPx: Int): Long =
+    (250f * distancePx / widthPx.coerceAtLeast(1)).toLong().coerceIn(100L, 250L)

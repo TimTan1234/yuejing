@@ -1390,15 +1390,17 @@ internal class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun prevChapter() {
-        if (currentChapterIndex <= 0) return
-        jumpToChapter(currentChapterIndex - 1)
-    }
-
-    fun nextChapter() {
-        val book = readerBook ?: return
-        if (currentChapterIndex + 1 >= book.chapters.size) return
-        jumpToChapter(currentChapterIndex + 1)
+    fun jumpToPage(pageIndex: Int) {
+        if (currentSettings.pageTurnMode == PageTurnMode.SCROLL || readerBook?.chapters?.size != 1) return
+        val layout = chapterLayouts[currentChapterIndex] ?: return
+        val target = layout.pages.getOrNull(pageIndex) ?: return
+        if (pageIndex == currentPageIndex) return
+        clearSelection()
+        hideMenu()
+        currentPageIndex = pageIndex
+        anchorRawOffset = target.rawStart
+        emitPageTriple()
+        scheduleSaveProgress()
     }
 
     fun jumpToChapter(chapterIndex: Int) {
@@ -1802,8 +1804,11 @@ internal class ReaderViewModel @Inject constructor(
         return PageRenderData(
             chapterIndex = layout.chapterIndex,
             pageIndex = pageIndex,
+            pagesIncludingCover = layout.pages.size,
             page = page,
-            chapterTitle = chapterTitle,
+            chapterTitle = if (page is Page.Content && page.lines.firstOrNull()?.isTitle == true) {
+                book.book.title
+            } else chapterTitle,
             pageInChapter = contentPageZeroBased + 1,
             totalPagesInChapter = contentPageCount,
             progressPercent = progressPercent,

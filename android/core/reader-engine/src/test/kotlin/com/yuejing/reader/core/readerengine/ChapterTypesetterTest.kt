@@ -8,6 +8,39 @@ import kotlin.test.assertTrue
 
 class ChapterTypesetterTest {
     @Test
+    fun balancedTitleKeepsOffsetsAndDoesNotSplitWordsOrClosingMarks() {
+        val title = "第十二章 雨后的渡口"
+        val lines = ChapterTypesetter(spec.copy(contentWidth = 130f), fixedMeasurer(), fixedMeasurer(14f))
+            .layout(0, listOf(ContentBlock.Title(title, 31)), null).contentPages.flatMap { it.lines }
+        assertEquals(listOf("第十二章 ", "雨后的渡口"), lines.map { it.slice })
+        assertEquals(listOf(31, 36), lines.map { it.rawStart })
+        for (text in listOf("甲乙丙丁戊。己庚辛壬", "甲乙丙ABC丁戊己庚")) {
+            val rows = ChapterTypesetter(spec.copy(contentWidth = 80f), fixedMeasurer(), fixedMeasurer())
+                .layout(0, listOf(ContentBlock.Title(text, 0)), null).contentPages.flatMap { it.lines }
+            assertEquals(text, rows.joinToString("") { it.slice })
+            assertTrue(rows.none { it.slice.startsWith("。") })
+            if ("ABC" in text) assertTrue(rows.any { "ABC" in it.slice })
+        }
+    }
+
+    @Test
+    fun justifiedChineseParagraphAvoidsAnIsolatedLastCharacter() {
+        val lines = paragraph("字".repeat(17), spec.copy(justify = true))
+        assertEquals(listOf(15, 2), lines.map { it.slice.length })
+        assertEquals(15, lines.last().rawStart)
+        assertEquals(160f, lines.first().x.last() + 10f, absoluteTolerance = 0.01f)
+    }
+
+    @Test
+    fun justificationKeepsPairedPunctuationContinuous() {
+        for (pair in listOf("……", "——")) {
+            val first = paragraph("甲${pair}乙丙丁", spec.copy(contentWidth = 45f, justify = true)).first()
+            assertEquals(10f, first.x[2] - first.x[1])
+            assertEquals(45f, first.x.last() + 10f)
+        }
+    }
+
+    @Test
     fun sixteenFullWidthCharactersFitIn160Pixels() {
         val lines = paragraph("字".repeat(17))
         assertEquals(listOf(16, 1), lines.map { it.end - it.start })

@@ -35,7 +35,9 @@ class ChapterTypesetter(
                     do {
                         val firstLine = start == 0
                         val indent = if (!isTitle && firstLine && spec.firstLineIndent) 2f * spec.bodyFontPx else 0f
-                        val end = lineEnd(text, start, advances, spacing, indent, breaks, halfEm)
+                        val fit = lineEnd(text, start, advances, spacing, indent, breaks, halfEm)
+                        val end = if (isTitle) balanceTitle(text, start, fit, advances, breaks)
+                            else avoidSingleTail(text, start, fit, breaks)
                         val top = pages.place(height, if (firstLine) gap else 0f, block.rawStart + start)
                         val line = makeLine(
                             text, start, end, advances, spacing, indent, isTitle, halfEm,
@@ -130,6 +132,45 @@ class ChapterTypesetter(
         return lastFit
     }
 
+    // Balance just the last two title lines. Earlier lines keep their normal width.
+    private fun balanceTitle(
+        text: String, start: Int, fit: Int, advances: FloatArray, breaks: BooleanArray,
+    ): Int {
+        if (fit == text.length || fit - start < 4) return fit
+        var width = 0.0
+        for (i in start until text.length) {
+            width += advances[i]
+            if (width > 2.0 * spec.contentWidth) return fit
+        }
+        var left = 0.0
+        var best = fit
+        var smallestDifference = Double.MAX_VALUE
+        for (i in start + 1..fit) {
+            left += advances[i - 1]
+            if (width - left > spec.contentWidth || !breaks[i] || !permitsBreak(text, i)) continue
+            if (text[i].isWhitespace()) continue
+            val difference = kotlin.math.abs(2 * left - width)
+            if (difference <= smallestDifference) {
+                smallestDifference = difference
+                best = i
+            }
+        }
+        return best
+    }
+
+    // Borrow one ideograph only when justification has enough gaps to absorb its width.
+    private fun avoidSingleTail(text: String, start: Int, fit: Int, breaks: BooleanArray): Int {
+        if (!spec.justify || fit != text.lastIndex || fit - start < 10) return fit
+        val candidate = fit - 1
+        if (text[candidate] !in '㐀'..'鿿' || text[fit] !in '㐀'..'鿿') return fit
+        if (!breaks[candidate] || !permitsBreak(text, candidate)) return fit
+        var gaps = 0
+        for (i in start + 1 until candidate) {
+            if (!text[i].isLowSurrogate() && stretchesBetween(text[i - 1], text[i])) gaps++
+        }
+        return if (gaps >= 8) candidate else fit
+    }
+
     private fun permitsBreak(text: String, offset: Int): Boolean =
         text[offset] !in FORBIDDEN_LINE_START && text[offset - 1] !in FORBIDDEN_LINE_END
 
@@ -221,7 +262,8 @@ class ChapterTypesetter(
 }
 
 internal fun stretchesBetween(left: Char, right: Char): Boolean =
-    !left.isLatinWordChar() || !right.isLatinWordChar()
+    !(left == right && (left == '…' || left == '—')) &&
+        (!left.isLatinWordChar() || !right.isLatinWordChar())
 
 private fun Char.isLatinWordChar(): Boolean = this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 

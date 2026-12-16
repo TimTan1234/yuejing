@@ -159,4 +159,8 @@
     <string name="reader_paper_green">浅绿</string>
     <string name="reader_paper_dark">深灰</string>
     <string name="reader_paper_black">纯黑</string>
+    <string name="reader_prev_page">上一页</string>
+    <string name="reader_next_page">下一页</string>
+    <string name="reader_page_position">第 %1$d 页 / 共 %2$d 页</string>
+    <string name="reader_chapter_position">%1$d / %2$d　%3$s</string>
 </resources>

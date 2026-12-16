@@ -70,6 +70,7 @@ internal data class PageGeometry(
 internal data class PageRenderData(
     val chapterIndex: Int,
     val pageIndex: Int,
+    val pagesIncludingCover: Int,
     val page: Page,
     val chapterTitle: String,
     val pageInChapter: Int,

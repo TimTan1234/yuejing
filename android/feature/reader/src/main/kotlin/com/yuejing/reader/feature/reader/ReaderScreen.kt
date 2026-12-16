@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -378,8 +379,8 @@ private fun ReaderContent(
         // 顶部菜单栏（跟随阅读配色，含搜索与书签按钮）
         AnimatedVisibility(
             visible = uiState.isMenuVisible && uiState.activePanel == ReaderPanel.NONE,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = slideInVertically(tween(180)) { -it },
+            exit = slideOutVertically(tween(140)) { -it },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             ReaderTopMenuBar(
@@ -401,16 +402,18 @@ private fun ReaderContent(
         // 底部菜单栏（两行：章节滑块 + 4 图标按钮，跟随阅读配色）
         AnimatedVisibility(
             visible = uiState.isMenuVisible && uiState.activePanel == ReaderPanel.NONE,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(tween(180)) { it },
+            exit = slideOutVertically(tween(140)) { it },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             ReaderBottomMenuBar(
                 chapters = uiState.chapters,
                 currentChapterIndex = uiState.currentChapterIndex,
                 colors = panelColors,
-                onPrevChapter = viewModel::prevChapter,
-                onNextChapter = viewModel::nextChapter,
+                singleChapterPage = uiState.pageTriple?.curr?.takeIf {
+                    uiState.chapters.size == 1 && uiState.settings.pageTurnMode != PageTurnMode.SCROLL
+                },
+                onJumpToPage = viewModel::jumpToPage,
                 onJumpToChapter = viewModel::jumpToChapter,
                 onOpenToc = { openPanel(ReaderPanel.TOC) },
                 onToggleDayNight = viewModel::toggleDayNight,
