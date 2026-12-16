@@ -375,6 +375,11 @@ fun BookDetailScreen(
                             }
                         }
 
+                        if (rankedDetail != null && rankedDetail.sameAuthor.isNotEmpty()) {
+                            item(key = "same_author") {
+                                RelatedBooks(rankedDetail.copy(related = rankedDetail.sameAuthor), onOpenRankedBook, "作者其他作品")
+                            }
+                        }
                         if (rankedDetail != null && rankedDetail.related.isNotEmpty()) {
                             item(key = "related_books") {
                                 RelatedBooks(rankedDetail, onOpenRankedBook)
@@ -1085,13 +1090,13 @@ private fun DetailExtraRankedMetadataSection(book: RankedBook) {
 }
 
 @Composable
-private fun RelatedBooks(detail: RankedBookDetail, onOpen: (String) -> Unit) {
+private fun RelatedBooks(detail: RankedBookDetail, onOpen: (String) -> Unit, heading: String? = null) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
     val sameCategory = detail.book.category.isNotBlank() && detail.related.all { it.category == detail.book.category }
     Spacer(Modifier.fillMaxWidth().height(8.dp).background(tokens.pageBackground))
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(if (sameCategory) R.string.detail_same_category else R.string.detail_same_board),
+        Text(heading ?: stringResource(if (sameCategory) R.string.detail_same_category else R.string.detail_same_board),
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             detail.related.forEach { book ->

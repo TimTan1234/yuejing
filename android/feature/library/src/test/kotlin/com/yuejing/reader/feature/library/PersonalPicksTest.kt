@@ -5,6 +5,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PersonalPicksTest {
+    @Test fun readingSignalsAreBounded() {
+        assertEquals(0, readingWeight(ReadStatus.UNREAD, 0f, 0))
+        assertEquals(3, readingWeight(ReadStatus.READING, 50f, 1800))
+        assertEquals(6, readingWeight(ReadStatus.FINISHED, 100f, Long.MAX_VALUE))
+    }
     private fun ranked(id: String, author: String = "作者$id", genre: String = "都市", tag: String = "") =
         RankedBook(id, "书$id", author, genre, "", "", "", 1, tags = listOf(tag))
     private val saved = Book("1", "k", "书1", "作者1", SourceType.LOCAL_TXT, 1, null, ReadStatus.READING,

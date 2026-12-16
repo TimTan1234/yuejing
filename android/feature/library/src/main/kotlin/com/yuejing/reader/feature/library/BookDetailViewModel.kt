@@ -29,7 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +44,7 @@ internal data class RankedBookDetail(
     val book: RankedBook,
     val boardName: String,
     val related: List<RankedBook> = emptyList(),
+    val sameAuthor: List<RankedBook> = emptyList(),
 )
 
 internal fun relatedBoardBooks(book: RankedBook, books: List<RankedBook>): List<RankedBook> =
@@ -244,7 +245,15 @@ internal class BookDetailViewModel @Inject constructor(
             if (!rankedId.isNullOrBlank()) {
                 val hitPair = discoveryRepository.findRankedBook(rankedId)
                 val found = hitPair?.let { (board, book) ->
-                    RankedBookDetail(book, board.name, relatedBoardBooks(book, board.books))
+                    val pool = discoveryRepository.observeBoards(book.platform).first().flatMap { it.books }
+                        .distinctBy { it.compositeId }.filterNot { it.compositeId == book.compositeId }
+                    val authorBooks = pool.filter { book.author.isNotBlank() && book.author !in setOf("未知", "佚名") &&
+                        it.author.trim() == book.author.trim() }.take(4)
+                    val sameGenre = pool.filter { it !in authorBooks && book.category.isNotBlank() && it.category == book.category }
+                        .sortedByDescending { it.tags.intersect(book.tags.toSet()).size }
+                    val related = if (sameGenre.size >= 4) sameGenre.take(4)
+                        else relatedBoardBooks(book, board.books.filterNot { it in authorBooks })
+                    RankedBookDetail(book, board.name, related, authorBooks)
                 }
                 _uiState.update {
                     it.copy(

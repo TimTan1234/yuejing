@@ -240,6 +240,15 @@ private fun DiscoveryPlatformContent(
     val channelBooks = remember(sections) {
         sections.flatMap { it.books }.distinctBy { it.id }
     }
+    val picks = remember(uiState.picks, channelBooks) {
+        val ids = channelBooks.mapTo(hashSetOf()) { it.compositeId }
+        uiState.picks.filter { it.book.compositeId in ids }
+    }
+    val recent = remember(channelBooks) {
+        channelBooks.filter { it.lastChapterUpdatedAt.matches(Regex("""[0-9]{4}-[0-9]{2}-[0-9]{2}.*""")) }
+            .sortedByDescending { it.lastChapterUpdatedAt }.take(12)
+            .map { PersonalPick(it, it.lastChapterUpdatedAt.take(10)) }
+    }
     val bannerEntries = remember(sections) {
         val firstPerBoard = sections.mapNotNull { board ->
             board.books.firstOrNull()?.let { BannerEntry(board, it) }
@@ -256,7 +265,7 @@ private fun DiscoveryPlatformContent(
                 if (result.size >= 3) break
             }
         }
-        result.take(1)
+        result.take(3)
     }
     val previewSections = remember(sections) {
         discoveryPreviewSections(sections, bannerEntries.firstOrNull()?.book?.compositeId)
@@ -313,7 +322,7 @@ private fun DiscoveryPlatformContent(
             if (uiState.lastRefreshFailed) add("refresh_warning")
             if (bannerEntries.isNotEmpty()) add("banner_${channel.name}")
             add("quick_actions")
-            if (uiState.picks.isNotEmpty()) add("personal_picks")
+            if (picks.isNotEmpty()) add("personal_picks")
             if (sections.isEmpty()) add("empty_channel")
             previewSections.forEach { section ->
                 add(section.headerKey)
@@ -321,9 +330,21 @@ private fun DiscoveryPlatformContent(
                     add("cover-row:${section.key}:${row.first().compositeId}")
                 } else section.books.forEach { add(section.bookKey(it)) }
             }
+            if (recent.isNotEmpty()) add("recent_updates")
             if (batchBooks.isNotEmpty()) add("everyone_watching")
         }
     }
+    val coversByKey = remember(isResultMode, rows, previewSections) {
+        buildMap {
+            if (isResultMode) rows.forEach { put("book:${it.compositeId}", listOf(it)) }
+            else previewSections.forEach { section ->
+                if (section.coverGrid) section.books.chunked(3).forEach { row ->
+                    put("cover-row:${section.key}:${row.first().compositeId}", row)
+                } else section.books.forEach { put(section.bookKey(it), listOf(it)) }
+            }
+        }
+    }
+    PrefetchCovers(activeList, listKeys, coversByKey)
     var compactHeader by rememberSaveable(selectedPlatform.id) { mutableStateOf(false) }
     val latestSearchFocused by androidx.compose.runtime.rememberUpdatedState(searchFocused)
     val headerCollapseThreshold = with(LocalDensity.current) { 72.dp.roundToPx() }
@@ -870,21 +891,9 @@ private fun DiscoveryPlatformContent(
                     )
                 }
 
-                if (uiState.picks.isNotEmpty()) item(key = "personal_picks") {
+                if (picks.isNotEmpty()) item(key = "personal_picks") {
                     Spacer(sectionGap)
-                    Column(Modifier.fillMaxWidth().background(tokens.cardSurface).padding(16.dp)) {
-                        Text("猜你喜欢", style = MaterialTheme.typography.titleMedium)
-                        uiState.picks.forEach { pick ->
-                            Row(Modifier.fillMaxWidth().clickable { openDetail(pick.book) }.padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                DiscoveryCover(pick.book, Modifier.width(44.dp))
-                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    Text(pick.book.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(pick.reason, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
+                    DiscoveryShelf("猜你喜欢", picks, ::openDetail)
                 }
                 if (sections.isEmpty()) {
                     item(key = "empty_channel") {
@@ -912,11 +921,6 @@ private fun DiscoveryPlatformContent(
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.onSurface,
-                                )
-                                if (!section.coverGrid) Text(
-                                    text = formatCompactBoardDateLabel(section.board),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
                                 )
                             }
                             Text(
@@ -975,6 +979,10 @@ private fun DiscoveryPlatformContent(
                     }
                 }
 
+                if (recent.isNotEmpty()) item(key = "recent_updates") {
+                    Spacer(sectionGap)
+                    DiscoveryShelf("最近更新", recent, ::openDetail)
+                }
                 if (batchBooks.isNotEmpty()) {
                     item(key = "everyone_watching") {
                         Spacer(sectionGap)
@@ -1031,6 +1039,9 @@ private fun DiscoveryBannerPager(
     val fontScale = LocalDensity.current.fontScale
     val lifecycleOwner = LocalLifecycleOwner.current
     val pagerState = rememberPagerState(pageCount = { entries.size })
+    val motion = androidx.compose.ui.platform.LocalContext.current
+    val touchExploration = (motion.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE)
+        as android.view.accessibility.AccessibilityManager).isTouchExplorationEnabled
 
     LaunchedEffect(entries) {
         if (entries.isNotEmpty() && pagerState.currentPage >= entries.size) {
@@ -1040,7 +1051,7 @@ private fun DiscoveryBannerPager(
 
     // Pause auto-scroll when lifecycle is not RESUMED and disable when only 1 banner exists.
     LaunchedEffect(entries.size, lifecycleOwner) {
-        if (entries.size <= 1) return@LaunchedEffect
+        if (entries.size <= 1 || touchExploration || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(BANNER_ROTATE_INTERVAL_MS)
@@ -1054,7 +1065,7 @@ private fun DiscoveryBannerPager(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp)),
+            .clip(RoundedCornerShape(14.dp)),
     ) {
         // Keep 4:1 aspect ratio at standard widths, while expanding cleanly on narrow screens
         // (320dp) or enlarged font scales (1.15x/1.3x/1.5x) so 2-line titles never clip vertically.
@@ -1423,32 +1434,8 @@ private fun formatFocusedBoardDateLabel(board: BookBoard): String {
 }
 
 @Composable
-private fun formatCompactBoardDateLabel(board: BookBoard): String {
-    val isHistorical = remember(board.date) { DiscoveryBoardDatePolicy.isHistorical(board.date) }
-    val isFetched = board.dateMeaning == "fetched_date"
-    return when {
-        isFetched && isHistorical -> stringResource(R.string.discovery_board_fetched_compact_historical, board.date)
-        isFetched -> stringResource(R.string.discovery_board_fetched_date, board.date)
-        isHistorical -> stringResource(R.string.discovery_board_date_compact_historical, board.date)
-        else -> board.date
-    }
-}
-
-@Composable
-private fun coverModel(book: RankedBook): String {
-    if (book.platform == DiscoveryPlatform.QIDIAN) {
-        val context = LocalContext.current
-        val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
-        if ("${book.id}.jpg" in covers) {
-            return "file:///android_asset/qidian/covers/${book.id}.jpg"
-        }
-    }
-    return book.cover
-}
-
-@Composable
 internal fun DiscoveryCover(book: RankedBook, modifier: Modifier) {
-    val tokens = YueJingThemeTokens.extendedColors
+    val context = LocalContext.current
     Box(
         modifier
             .aspectRatio(0.75f)
@@ -1466,10 +1453,42 @@ internal fun DiscoveryCover(book: RankedBook, modifier: Modifier) {
             overflow = TextOverflow.Ellipsis,
         )
         AsyncImage(
-            model = coverModel(book),
+            model = remember(context, book) { thumbnail(context, book) },
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+@Composable
+private fun DiscoveryShelf(title: String, choices: List<PersonalPick>, open: (RankedBook) -> Unit) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val colors = MaterialTheme.colorScheme
+    var page by remember(choices) { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxWidth().background(tokens.cardSurface).padding(horizontal = 16.dp).padding(bottom = 14.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 18.sp, color = colors.onSurface)
+            if (choices.size > 4) androidx.compose.material3.TextButton(onClick = { page = (page + 1) % ((choices.size + 3) / 4) }) {
+                Text(stringResource(R.string.discovery_refresh_batch))
+            }
+        }
+        androidx.compose.animation.Crossfade(page, animationSpec = androidx.compose.animation.core.tween(200),
+            label = "discoveryBatch") { index ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val batch = choices.drop(index * 4).take(4)
+                batch.forEach { pick ->
+                    Column(Modifier.weight(1f).clickable { open(pick.book) }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        DiscoveryCover(pick.book, Modifier.fillMaxWidth())
+                        Text(pick.book.title, style = MaterialTheme.typography.bodySmall, color = colors.onSurface,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(pick.reason.removePrefix("相同标签 · ").removePrefix("常读分类 · "),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                repeat(4 - batch.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
     }
 }

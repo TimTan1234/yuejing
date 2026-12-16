@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import com.yuejing.reader.core.model.ShelfItem
+import com.yuejing.reader.core.model.ReadStatus
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -43,6 +47,7 @@ internal class DiscoveryViewModel @Inject constructor(
     private val discoveryRepository: DiscoveryRepository,
     val insights: com.yuejing.reader.core.data.DiscoveryInsights,
     shelf: BookshelfRepository,
+    stats: com.yuejing.reader.core.data.ReadingStatsRepository,
 ) : ViewModel() {
     fun savePosition(context: String, itemKey: String, offset: Int, index: Int, groupKey: String = "") {
         savedStateHandle["discovery.position.$context"] =
@@ -73,13 +78,31 @@ internal class DiscoveryViewModel @Inject constructor(
             .onStart { emit(platform to null) }
     }
 
+    private val localPreferences = combine(
+        shelf.observeShelfItems().map { items ->
+            items.flatMap {
+                when (it) {
+                    is ShelfItem.BookItem -> listOf(it)
+                    is ShelfItem.GroupItem -> it.books
+                }
+            }.map { it.book to (it.progressPercent ?: 0f) }
+        }.distinctUntilChanged(),
+        stats.observeTopBooks(100),
+    ) { items, totals ->
+        val time = totals.associate { it.bookId to it.seconds }
+        val engagement = items.associate { (book, percent) ->
+            book.id to readingWeight(book.readStatus, percent, time[book.id] ?: 0L)
+        }
+        items.map { it.first } to engagement
+    }
+
     private val baseUiState = combine(
         currentPlatformBoards,
-        shelf.observeBooks(),
+        localPreferences,
         pullRefreshingPlatforms,
         autoRefreshingPlatforms,
         failedPlatforms,
-    ) { (platform, boards), shelfBooks, pullRefreshingSet, autoRefreshingSet, failedSet ->
+    ) { (platform, boards), (shelfBooks, engagement), pullRefreshingSet, autoRefreshingSet, failedSet ->
         val isPullRefreshing = platform in pullRefreshingSet
         val isAutoRefreshing = platform in autoRefreshingSet
         val isInitialLoading = boards == null || (boards.isEmpty() && (isAutoRefreshing || isPullRefreshing))
@@ -88,12 +111,12 @@ internal class DiscoveryViewModel @Inject constructor(
             selectedPlatform = platform,
             boards = boards,
             matchedLocalBookIds = matchShelfBooks(boards.orEmpty(), shelfBooks),
-            picks = personalPicks(boards.orEmpty().flatMap { it.books }, shelfBooks),
+            picks = personalPicks(boards.orEmpty().flatMap { it.books }, shelfBooks, engagement),
             isRefreshing = isPullRefreshing,
             isInitialLoading = isInitialLoading,
             lastRefreshFailed = platform in failedSet,
         )
-    }
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default)
     val uiState: StateFlow<DiscoveryUiState> = combine(baseUiState, recentSearches) { state, searches ->
         state.copy(recentSearches = searches)
     }.stateIn(
@@ -183,7 +206,17 @@ internal class DiscoveryViewModel @Inject constructor(
 
 internal data class PersonalPick(val book: RankedBook, val reason: String)
 
-internal fun personalPicks(pool: List<RankedBook>, shelf: List<Book>): List<PersonalPick> {
+internal fun readingWeight(status: ReadStatus, percent: Float, seconds: Long): Int {
+    val progress = when {
+        status == ReadStatus.FINISHED || percent >= 90f -> 3
+        percent >= 30f -> 2
+        status == ReadStatus.READING || percent > 0f -> 1
+        else -> 0
+    }
+    return progress + (seconds / 1800L).coerceIn(0L, 3L).toInt()
+}
+
+internal fun personalPicks(pool: List<RankedBook>, shelf: List<Book>, engagement: Map<String, Int> = emptyMap()): List<PersonalPick> {
     val saved = shelf.filterNot { it.isDeleted }
     val titles = saved.map { it.title.trim() }.toSet()
     val authors = mutableMapOf<String, Int>()
@@ -191,10 +224,10 @@ internal fun personalPicks(pool: List<RankedBook>, shelf: List<Book>): List<Pers
     val tags = mutableMapOf<String, Int>()
     val unique = pool.distinctBy { it.compositeId }
     saved.sortedByDescending { it.lastReadAt ?: it.addedAt }.take(20).forEachIndexed { i, book ->
-        val weight = (if (book.lastReadAt != null) 3 else 1) + (if (book.isPinned) 2 else 0) +
+        val weight = engagement.getOrDefault(book.id, 0) + (if (book.lastReadAt != null) 3 else 1) + (if (book.isPinned) 2 else 0) +
             (if (i < 3) 1 else 0)
         val author = book.author.trim()
-        if (author.isNotEmpty()) authors[author] = authors.getOrDefault(author, 0) + weight
+        if (author.isNotEmpty() && author !in setOf("未知", "未知作者", "佚名")) authors[author] = authors.getOrDefault(author, 0) + weight
         val match = unique.singleOrNull {
             it.title.trim() == book.title.trim() && (author.isEmpty() || it.author.trim() == author)
         } ?: return@forEachIndexed
@@ -213,5 +246,5 @@ internal fun personalPicks(pool: List<RankedBook>, shelf: List<Book>): List<Pers
             else -> return@mapNotNull null
         }
         (author * 4 + affinity * 2 + genre) to PersonalPick(candidate, reason)
-    }.sortedByDescending { it.first }.take(3).map { it.second }
+    }.sortedByDescending { it.first }.take(12).map { it.second }
 }

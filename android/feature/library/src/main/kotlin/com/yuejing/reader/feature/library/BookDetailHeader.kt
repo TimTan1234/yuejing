@@ -270,14 +270,7 @@ internal fun resolveDetailCoverModel(
         return null
     }
     if (rankedDetail != null) {
-        if (rankedDetail.book.platform == DiscoveryPlatform.QIDIAN) {
-            val id = rankedDetail.book.id
-            val covers = remember(context) { context.assets.list("qidian/covers").orEmpty().toSet() }
-            if ("$id.jpg" in covers) {
-                return "file:///android_asset/qidian/covers/$id.jpg"
-            }
-        }
-        return rankedDetail.book.cover.takeIf { it.isNotBlank() }
+        return coverModel(context, rankedDetail.book).takeIf { it.isNotBlank() }
     }
     return null
 }
