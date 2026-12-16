@@ -85,11 +85,38 @@ class JjwxcDetailSearchStateTest {
     fun searchStopsWithoutDroppingAnAlreadyFoundCandidate() {
         val candidate = group(hit("a"))
         val found = detail(DiscoveryPlatform.QIDIAN).withSearchUpdate(candidate, state(done = 10))
-        val stopped = found.copy(searchFinished = true, searchStopped = true)
+        val stopped = found.withSearchEnded(stopped = true)
         assertEquals(DetailActionState.READY, found.actionState)
         assertEquals(DetailActionState.READY, stopped.actionState)
         assertEquals(candidate, stopped.matchedGroup)
         assertEquals(SourceSearchOutcome.STOPPED, stopped.copy(matchedGroup = null).sourceSearchOutcome)
+    }
+
+    @Test
+    fun pausedSearchKeepsManualChoiceUntilExplicitRetry() {
+        val chosen = hit("b")
+        val found = detail(DiscoveryPlatform.JJWXC)
+            .withSearchUpdate(group(hit("a"), chosen), state(2).copy(paused = true))
+        val paused = found.copy(sourceSelection = found.sourceSelection.onUserSelect(chosen))
+        assertFalse(paused.canStartSourceSearch)
+        val stopped = paused.withSearchEnded(stopped = true)
+        assertTrue(stopped.canStartSourceSearch)
+        assertFalse(stopped.searchPaused)
+        assertEquals(chosen, stopped.activeHit)
+        val restarted = stopped.withSearchStarted()
+        assertFalse(restarted.canStartSourceSearch)
+        assertFalse(restarted.searchStopped)
+        assertNull(restarted.activeHit)
+    }
+
+    @Test
+    fun retryIsBlockedWhileAddingOrAlreadyOnShelf() {
+        val failed = detail(DiscoveryPlatform.QIDIAN).copy(searchSlow = true).withSearchFailed()
+        assertFalse(failed.searchSlow)
+        assertTrue(failed.canStartSourceSearch)
+        assertFalse(failed.copy(isAdding = true).canStartSourceSearch)
+        assertFalse(failed.copy(shelfDetail = shelved).canStartSourceSearch)
+        assertFalse(failed.copy(matchedGroup = group(hit("a")).copy(shelfBookId = "existing")).canStartSourceSearch)
     }
 
     @Test

@@ -102,6 +102,11 @@ fun BookDetailScreen(
 ) {
     val vm: BookDetailViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
+    fun searchByTitle() {
+        val title = uiState.rankedDetail?.book?.title ?: return
+        vm.stopSourceSearch()
+        onManualSearch(title.trim())
+    }
     var showInsights by remember { mutableStateOf(false) }
     var authorQuery by remember { mutableStateOf("") }
     if (authorQuery.isNotEmpty()) InsightPanel(vm.insights, authorQuery, authorSearch = true,
@@ -364,6 +369,8 @@ fun BookDetailScreen(
                                 onOpenChangeSource = vm::openChangeSource,
                                 onContinue = vm::continueSearch,
                                 onStop = vm::stopSourceSearch,
+                                onRetry = vm::retrySourceSearch,
+                                onManualSearch = ::searchByTitle,
                             )
                         }
 
@@ -431,10 +438,7 @@ fun BookDetailScreen(
                     onOpenSourceSheet = vm::openSourceSheet,
                     onRetrySearch = vm::retrySourceSearch,
                     onStopSearch = vm::stopSourceSearch,
-                    onManualSearch = {
-                        val book = uiState.rankedDetail?.book
-                        onManualSearch(listOfNotNull(book?.title, book?.author).filter { it.isNotBlank() }.joinToString(" "))
-                    },
+                    onManualSearch = ::searchByTitle,
                     onManageSources = onManageSources,
                     onOpenToc = vm::openTocSheet,
                 )

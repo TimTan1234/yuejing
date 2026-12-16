@@ -137,6 +137,13 @@ internal data class BookDetailUiState(
             else -> SourceSearchOutcome.NO_MATCH
         }
 
+    val canStartSourceSearch: Boolean
+        get() = rankedDetail != null && searchFinished && !isAdding && existingBookId == null
+
+    fun withSearchEnded(stopped: Boolean = false): BookDetailUiState = copy(
+        searchFinished = true, searchSlow = false, searchPaused = false, searchStopped = stopped,
+    )
+
     /** Start or retry: clears progress, candidates, choice and the failure flag. */
     fun withSearchStarted(): BookDetailUiState = copy(
         matchedGroup = null,
@@ -155,7 +162,7 @@ internal data class BookDetailUiState(
     )
 
     /** The search threw; candidates already received and the manual choice stay usable. */
-    fun withSearchFailed(): BookDetailUiState = copy(searchFinished = true, searchFailed = true, searchPaused = false)
+    fun withSearchFailed(): BookDetailUiState = withSearchEnded().copy(searchFailed = true)
 
     /** Applies one search update; a manual selection stays locked to its sourceId + bookUrl. */
     fun withSearchUpdate(matched: OnlineSearchGroup?, state: OnlineSearchState): BookDetailUiState = copy(
@@ -364,14 +371,15 @@ internal class BookDetailViewModel @Inject constructor(
     }
 
     fun retrySourceSearch() {
-        if (_uiState.value.isAdding || _uiState.value.existingBookId != null) return
+        if (!_uiState.value.canStartSourceSearch) return
         val ranked = _uiState.value.rankedDetail?.book ?: return
         startSourceSearch(ranked)
     }
 
     fun stopSourceSearch() {
-        finishSearch()
-        _uiState.update { it.copy(searchStopped = true, searchSlow = false) }
+        val state = _uiState.value
+        if (state.searchFinished || state.isAdding) return
+        finishSearch(stopped = true)
     }
 
     fun openSourceSheet() {
@@ -573,15 +581,14 @@ internal class BookDetailViewModel @Inject constructor(
     }
 
     /** Stops the search and drops its late results; the UI never stays in "searching". */
-    private fun finishSearch() {
+    private fun finishSearch(stopped: Boolean = false) {
         searchGeneration++
         slowSearchJob?.cancel()
         slowSearchJob = null
         searchJob?.cancel()
-        slowSearchJob?.cancel()
         searchJob = null
         searchGate = null
-        _uiState.update { it.copy(searchFinished = true, searchSlow = false, searchPaused = false) }
+        _uiState.update { it.withSearchEnded(stopped) }
     }
 
     override fun onCleared() {

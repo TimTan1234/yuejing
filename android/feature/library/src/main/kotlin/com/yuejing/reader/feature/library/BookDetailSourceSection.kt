@@ -64,6 +64,8 @@ internal fun DetailBookSourceRow(
     onOpenChangeSource: () -> Unit,
     onContinue: () -> Unit,
     onStop: () -> Unit,
+    onRetry: () -> Unit,
+    onManualSearch: () -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
@@ -266,11 +268,39 @@ internal fun DetailBookSourceRow(
             }
         }
         if (uiState.searchPaused || (matchedGroup != null && !uiState.searchFinished)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("已查 ${uiState.doneSources}/${uiState.totalSources} 个书源", Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                TextButton(enabled = !uiState.isAdding, onClick = if (uiState.searchPaused) onContinue else onStop) {
-                    Text(if (uiState.searchPaused) "继续查找全部" else "停止查找")
+            Text(
+                stringResource(R.string.detail_sources_checked, uiState.doneSources, uiState.totalSources),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                // Without a match the bottom bar already provides Stop.
+                if (matchedGroup != null) {
+                    TextButton(enabled = !uiState.isAdding, onClick = onStop) {
+                        Text(stringResource(R.string.detail_stop_search))
+                    }
+                }
+                if (uiState.searchPaused) {
+                    TextButton(enabled = !uiState.isAdding, onClick = onContinue) {
+                        Text(stringResource(R.string.detail_continue_search))
+                    }
+                }
+            }
+        }
+        if (uiState.canStartSourceSearch && uiState.searchAttempted) {
+            if (matchedGroup == null) {
+                TextButton(onClick = onManualSearch, modifier = Modifier.align(Alignment.End)) {
+                    Text(stringResource(R.string.detail_manual_search))
+                }
+            } else if (uiState.searchStopped || uiState.searchFailed || uiState.selectedHitMissing) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val status = when {
+                        uiState.searchStopped -> R.string.detail_search_stopped
+                        uiState.searchFailed -> R.string.detail_search_interrupted
+                        else -> R.string.book_detail_source_invalid
+                    }
+                    Text(stringResource(status), Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.detail_restart_search)) }
                 }
             }
         }
