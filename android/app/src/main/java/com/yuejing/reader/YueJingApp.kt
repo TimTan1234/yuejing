@@ -237,6 +237,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 popExitTransition = { slideOutHorizontally(tween(180)) { it } },
             ) {
                 BookDetailScreen(
+                    onOpenRankedBook = { navController.navigate(BookDetailRoute(rankedBookId = it)) },
                     modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .then(contentWidth),
                     onBack = { navController.popBackStack() },

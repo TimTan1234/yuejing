@@ -22,7 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -91,6 +92,7 @@ import java.text.SimpleDateFormat
 @Composable
 fun BookDetailScreen(
     onBack: () -> Unit,
+    onOpenRankedBook: (String) -> Unit,
     onReadBook: (String) -> Unit,
     onReadChapter: (bookId: String, chapterIndex: Int) -> Unit,
     onReadAnnotation: (bookId: String, chapterIndex: Int, charOffset: Int) -> Unit,
@@ -101,6 +103,9 @@ fun BookDetailScreen(
     val vm: BookDetailViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     var showInsights by remember { mutableStateOf(false) }
+    var authorQuery by remember { mutableStateOf("") }
+    if (authorQuery.isNotEmpty()) InsightPanel(vm.insights, authorQuery, authorSearch = true,
+        onDismiss = { authorQuery = "" }, onSources = onManualSearch)
     if (showInsights) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title.orEmpty(),
         initialBook = uiState.rankedDetail?.book, onDismiss = { showInsights = false }, onSources = onManualSearch)
     val context = LocalContext.current
@@ -109,7 +114,7 @@ fun BookDetailScreen(
     val isLightSurface = tokens.cardSurface.luminance() > 0.5f
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val statusBarTopPx = WindowInsets.statusBars.getTop(density)
+    val collapseAt = WindowInsets.statusBars.getTop(density) + with(density) { 80.dp.roundToPx() }
 
     // Refresh progress & current chapter when returning from ReaderScreen.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -117,7 +122,7 @@ fun BookDetailScreen(
     }
 
     val hasHeroContent = !uiState.isLoading && (uiState.shelfDetail != null || uiState.rankedDetail != null)
-    val isScrolledPastHero by remember(statusBarTopPx, hasHeroContent) {
+    val isScrolledPastHero by remember(collapseAt, hasHeroContent) {
         derivedStateOf {
             if (!hasHeroContent) return@derivedStateOf true
             val visible = listState.layoutInfo.visibleItemsInfo
@@ -126,11 +131,15 @@ fun BookDetailScreen(
             if (headerItem == null) {
                 listState.firstVisibleItemIndex >= 1
             } else {
-                (headerItem.offset + headerItem.size) <= statusBarTopPx
+                (headerItem.offset + headerItem.size) <= collapseAt
             }
         }
     }
 
+    val showSummary by remember(listState, density) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 ||
+            listState.firstVisibleItemScrollOffset >= with(density) { 64.dp.roundToPx() } }
+    }
     ReportStatusBarAppearance(
         routeKey = SystemBarRouteKeys.BOOK_DETAIL,
         darkIcons = if (isScrolledPastHero) isLightSurface else false,
@@ -219,7 +228,7 @@ fun BookDetailScreen(
                                 R.string.discovery_platform_qidian
                             } else R.string.discovery_platform_jjwxc,
                         )
-                        listOf(platform, detail.book.status.takeIf { it.isNotBlank() },
+                        listOf(platform, detail.book.category.takeIf { it.isNotBlank() },
                             if (uiState.existingBookId != null) stringResource(R.string.book_detail_on_shelf_check) else null)
                             .filterNotNull().joinToString(stringResource(R.string.discovery_meta_separator))
                     }.orEmpty()
@@ -241,22 +250,21 @@ fun BookDetailScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                     ) {
                         item(key = "header") {
-                            DetailHeader(
-                                title = title,
-                                author = author,
-                                coverModel = coverModel,
-                                meta = headerMeta,
-                                onBack = onBack,
-                            )
+                            Box {
+                                DetailHeader(
+                                    title = title,
+                                    author = author,
+                                    coverModel = coverModel,
+                                    meta = headerMeta,
+                                    onAuthor = { authorQuery = author },
+                                    scrollOffset = { listState.firstVisibleItemScrollOffset },
+                                )
+                                if (isScrolledPastHero) Box(Modifier.matchParentSize().background(tokens.cardSurface))
+                            }
                         }
 
                         if (shelfDetail != null) {
                             item(key = "shelf_decision") {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
-                                )
                                 DetailProgressAndStatusStrip(
                                     shelfDetail = shelfDetail,
                                     rankedDetail = rankedDetail,
@@ -291,13 +299,8 @@ fun BookDetailScreen(
                             }
                         } else if (rankedDetail != null) {
                             item(key = "ranked_decision") {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    thickness = 0.5.dp,
-                                    color = tokens.divider,
-                                )
                                 DetailRankedDecisionSection(book = rankedDetail.book, boardName = rankedDetail.boardName)
-                                if (cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro)
+                                if (cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro, showHeading = false)
                             }
                             rankedDetail.book.daoSearch?.let { edition ->
                                 item(key = "dao_search_edition") {
@@ -327,13 +330,12 @@ fun BookDetailScreen(
                             }
                         }
 
-                        if (showSourceRow) item(key = "book_source") {
+                        if (showSourceRow && (shelfDetail != null || uiState.searchAttempted || uiState.matchedGroup != null)) item(key = "book_source") {
                             HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
                             DetailBookSourceRow(
                                 uiState = uiState,
                                 onOpenSourceSheet = vm::openSourceSheet,
                                 onOpenChangeSource = vm::openChangeSource,
-                                onRetrySearch = vm::retrySourceSearch,
                             )
                         }
 
@@ -354,6 +356,11 @@ fun BookDetailScreen(
                             }
                         }
 
+                        if (rankedDetail != null && rankedDetail.related.isNotEmpty()) {
+                            item(key = "related_books") {
+                                RelatedBooks(rankedDetail, onOpenRankedBook)
+                            }
+                        }
                         if (rankedDetail != null && rankedDetail.book.supportsComments()) {
                             item(key = "reader_comments") {
                                 HorizontalDivider(
@@ -371,15 +378,16 @@ fun BookDetailScreen(
 
                     }
 
-                    if (isScrolledPastHero) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .windowInsetsTopHeight(WindowInsets.statusBars)
-                                .background(tokens.cardSurface),
-                        )
-                    }
+                    val shareUrl = rankedDetail?.book?.safePlatformUrl()
+                    DetailToolbar(isScrolledPastHero, showSummary, shareUrl?.let { url ->
+                        {
+                            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, "《$title》 $author\n$url")
+                            }
+                            context.startActivity(android.content.Intent.createChooser(intent, "分享作品"))
+                        }
+                    }, title, headerMeta, coverModel, onBack)
                 }
 
                 DetailBottomBar(
@@ -798,11 +806,12 @@ private fun DetailChapterPreview(
 @Composable
 private fun DetailUnavailableToc(reason: String) {
     HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, YueJingThemeTokens.extendedColors.divider)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(stringResource(R.string.book_detail_toc_title), style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-        Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(reason, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -840,60 +849,35 @@ private fun DetailRecentAnnotations(items: List<RecentAnnotation>, onReadAnnotat
 }
 
 @Composable
-private fun DetailIntroSection(
-    intro: String,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = YueJingThemeTokens.extendedColors
+private fun DetailIntroSection(intro: String, showHeading: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     var expanded by rememberSaveable(intro) { mutableStateOf(false) }
     var canExpand by remember(intro) { mutableStateOf(false) }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(tokens.cardSurface)
-            .padding(horizontal = 20.dp, vertical = 16.dp)
-            .animateContentSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.book_detail_intro_title),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.onSurface,
-        )
-        Text(
-            text = intro,
-            style = MaterialTheme.typography.bodyMedium,
-            lineHeight = 23.sp,
-            color = colors.onSurfaceVariant,
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { result ->
-                if (!expanded) {
-                    canExpand = result.hasVisualOverflow
-                }
-            },
-        )
-        if (canExpand || expanded) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Text(
-                    text = stringResource(
-                        if (expanded) R.string.book_detail_collapse else R.string.book_detail_expand,
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.primary,
-                    modifier = Modifier
-                        .heightIn(min = YueJingSpacing.MinTouchTarget)
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { expanded = !expanded }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                )
-            }
+    val preview = remember(intro) {
+        intro.lineSequence().map { it.trim() }.filter { it.isNotBlank() && it != "*" }.joinToString("\n")
+    }
+    val toggle = stringResource(if (expanded) R.string.book_detail_collapse else R.string.book_detail_expand)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).animateContentSize(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showHeading) Text(stringResource(R.string.book_detail_intro_title),
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        Row(Modifier.fillMaxWidth().clickable(enabled = expanded || canExpand, onClickLabel = toggle) {
+            expanded = !expanded
+        }, verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = if (expanded) intro else preview,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                lineHeight = 23.sp,
+                color = colors.onSurfaceVariant,
+                maxLines = if (expanded) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!expanded) canExpand = it.hasVisualOverflow },
+            )
+            if (expanded || canExpand) Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = toggle, tint = colors.onSurfaceVariant,
+            )
         }
     }
 }
@@ -960,14 +944,14 @@ internal fun formatLastRead(timestamp: Long, nowMillis: Long = System.currentTim
 }
 
 private fun hasExtraRankedDetailMetadata(book: RankedBook): Boolean =
-    book.category.isNotBlank() ||
-        book.tags.isNotEmpty() ||
+    book.tags.size > 5 ||
         book.favoriteCount != null ||
         book.nutritionCount != null ||
         book.protagonist.isNotBlank() ||
         book.viewpoint.isNotBlank() ||
         book.style.isNotBlank()
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailRankedDecisionSection(book: RankedBook, boardName: String) {
     val colors = MaterialTheme.colorScheme
@@ -976,16 +960,40 @@ private fun DetailRankedDecisionSection(book: RankedBook, boardName: String) {
             if (count >= 10_000) String.format(Locale.US, "%.1f万字", count / 10_000.0) else "${count}字"
         }.orEmpty()
     }
-    val summary = listOfNotNull(
-        wordText.takeIf(String::isNotBlank),
-        book.lastChapterUpdatedAt.takeIf(String::isNotBlank)?.let {
-            "${stringResource(R.string.book_detail_last_updated_label)}：$it"
-        },
-        stringResource(R.string.discovery_board_rank_tag, boardName, book.rank),
-        book.metricText.takeIf(String::isNotBlank),
-    ).joinToString(stringResource(R.string.discovery_meta_separator))
-    Text(summary, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    val tokens = YueJingThemeTokens.extendedColors
+    val stats = buildList {
+        if (wordText.isNotBlank()) add(wordText to stringResource(R.string.book_detail_word_count_label))
+        if (book.status.isNotBlank()) add(book.status to stringResource(R.string.book_detail_status_label))
+        if (book.rank > 0 && boardName.isNotBlank()) add("No. ${book.rank}" to boardName)
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (stats.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            stats.forEachIndexed { index, (value, label) ->
+                if (index > 0) Spacer(Modifier.width(1.dp).height(26.dp).background(tokens.divider))
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface)
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        val details = listOfNotNull(
+            book.metricText.takeIf { it.isNotBlank() && it != wordText },
+            book.lastChapterUpdatedAt.takeIf(String::isNotBlank)?.let {
+                "${stringResource(R.string.book_detail_last_updated_label)} $it"
+            },
+        )
+        if (details.isNotEmpty()) Text(details.joinToString(stringResource(R.string.discovery_meta_separator)),
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (book.tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            book.tags.take(5).forEach { tag ->
+                Text(tag, style = MaterialTheme.typography.bodySmall, color = tokens.tagChipText,
+                    modifier = Modifier.background(tokens.tagChipBackground, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp))
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1037,12 +1045,12 @@ private fun DetailExtraRankedMetadataSection(book: RankedBook) {
             )
         }
 
-        if (book.tags.isNotEmpty()) {
+        if (book.tags.size > 5) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                book.tags.take(12).forEach { tag ->
+                book.tags.drop(5).forEach { tag ->
                     Text(
                         text = tag,
                         style = MaterialTheme.typography.labelSmall,
@@ -1053,6 +1061,31 @@ private fun DetailExtraRankedMetadataSection(book: RankedBook) {
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RelatedBooks(detail: RankedBookDetail, onOpen: (String) -> Unit) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val colors = MaterialTheme.colorScheme
+    val sameCategory = detail.book.category.isNotBlank() && detail.related.all { it.category == detail.book.category }
+    Spacer(Modifier.fillMaxWidth().height(8.dp).background(tokens.pageBackground))
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(if (sameCategory) R.string.detail_same_category else R.string.detail_same_board),
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            detail.related.forEach { book ->
+                Column(Modifier.weight(1f).clickable { onOpen(book.compositeId) },
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DiscoveryCover(book, Modifier.fillMaxWidth())
+                    Text(book.title, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, color = colors.onSurface)
+                    Text(book.wordCountText.ifBlank { book.author }, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                }
+            }
+            repeat(4 - detail.related.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

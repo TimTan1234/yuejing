@@ -337,7 +337,7 @@
     <string name="book_detail_recent_annotations">最近标注</string>
     <string name="book_detail_bookmark">书签</string>
     <string name="book_detail_note">笔记</string>
-    <string name="book_detail_toc_ranked_unavailable">榜单未提供章节目录，选择书源并加入书架后可查看</string>
+    <string name="book_detail_toc_ranked_unavailable">选择书源并加入书架后可查看</string>
     <string name="book_detail_toc_shelf_unavailable">当前书籍暂无可用章节目录</string>
     <string name="book_detail_extra_info">作品信息</string>
     <string name="book_detail_unread">尚未开始阅读</string>
@@ -359,10 +359,12 @@
     <string name="detail_source_ready">%1$s · %2$d 个可选书源</string>
     <string name="detail_manage_sources">管理书源</string>
     <string name="detail_manual_search">手动搜书</string>
-    <string name="detail_add_and_read">加入并阅读</string>
+    <string name="detail_add_and_read">立即阅读</string>
     <string name="detail_adding">正在加入…</string>
     <string name="detail_catalog">目录</string>
     <string name="dao_latest_chapter">最近收录章节 · %1$s</string>
     <string name="dao_chapter_count">平台收录 %1$d 章</string>
     <string name="dao_source_link">章节信息来自 DaoSearch · 查看作品 ↗</string>
+    <string name="detail_same_category">同类作品推荐</string>
+    <string name="detail_same_board">同榜作品推荐</string>
 </resources>

@@ -27,15 +27,15 @@ private data class Target(val source: String, val id: String)
 
 @Composable
 internal fun InsightPanel(
-    api: DiscoveryInsights, initialQuery: String, initialBook: RankedBook? = null,
+    api: DiscoveryInsights, initialQuery: String, initialBook: RankedBook? = null, authorSearch: Boolean = false,
     onDismiss: () -> Unit, onSources: (String) -> Unit,
 ) {
     var authorized by remember { mutableStateOf(api.session.isNotEmpty()) }
     var password by remember { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf(initialQuery.take(100)) }
-    var author by rememberSaveable { mutableStateOf(false) }
-    var submitted by rememberSaveable { mutableStateOf("") }
-    var submittedAuthor by rememberSaveable { mutableStateOf(false) }
+    var author by rememberSaveable { mutableStateOf(authorSearch) }
+    var submitted by rememberSaveable { mutableStateOf(if (authorSearch) query else "") }
+    var submittedAuthor by rememberSaveable { mutableStateOf(authorSearch) }
     val stack = remember { mutableStateListOf<Target>().apply {
         initialBook?.let { add(Target(it.platform.id, it.id)) }
     } }

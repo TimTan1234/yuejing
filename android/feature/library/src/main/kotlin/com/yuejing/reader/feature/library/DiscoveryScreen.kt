@@ -744,7 +744,6 @@ private fun DiscoveryPlatformContent(
                 state = if (filtering || focused != null) resultsList else featuredList,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(if (filtering || focused != null) 0.dp else 10.dp),
             ) {
             if (uiState.isInitialLoading) {
                 item(key = "initial_loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -808,8 +807,11 @@ private fun DiscoveryPlatformContent(
                 if (uiState.lastRefreshFailed && boards.isNotEmpty()) {
                     item(key = "refresh_warning") { DiscoveryRefreshWarning(vm::refresh) }
                 }
+                // Keep gaps inside existing items so scroll restoration still matches listKeys.
+                val sectionGap = Modifier.height(10.dp)
                 if (bannerEntries.isNotEmpty()) {
                     item(key = "banner_${channel.name}") {
+                        if (uiState.lastRefreshFailed) Spacer(sectionGap)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -824,6 +826,7 @@ private fun DiscoveryPlatformContent(
                 }
 
                 item(key = "quick_actions") {
+                    if (uiState.lastRefreshFailed || bannerEntries.isNotEmpty()) Spacer(sectionGap)
                     val channelKey = when (channel) {
                         DiscoveryChannel.ROMANCE -> "romance"
                         DiscoveryChannel.DANMEI -> "danmei"
@@ -868,6 +871,7 @@ private fun DiscoveryPlatformContent(
                 }
 
                 if (uiState.picks.isNotEmpty()) item(key = "personal_picks") {
+                    Spacer(sectionGap)
                     Column(Modifier.fillMaxWidth().background(tokens.cardSurface).padding(16.dp)) {
                         Text("猜你喜欢", style = MaterialTheme.typography.titleMedium)
                         uiState.picks.forEach { pick ->
@@ -884,6 +888,7 @@ private fun DiscoveryPlatformContent(
                 }
                 if (sections.isEmpty()) {
                     item(key = "empty_channel") {
+                        Spacer(sectionGap)
                         Text(
                             text = stringResource(R.string.discovery_empty_channel),
                             color = colors.onSurfaceVariant,
@@ -894,9 +899,10 @@ private fun DiscoveryPlatformContent(
 
                 previewSections.forEach { section ->
                     item(key = section.headerKey) {
+                        Spacer(sectionGap)
                         Row(
                             modifier = Modifier.fillMaxWidth().background(tokens.cardSurface)
-                                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
+                                .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = if (section.coverGrid) 16.dp else 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -935,7 +941,7 @@ private fun DiscoveryPlatformContent(
                                 row.forEach { book ->
                                     Column(
                                         Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable { openDetail(book) }
-                                            .padding(bottom = 12.dp),
+                                            .padding(bottom = 16.dp),
                                         verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
                                         DiscoveryCover(book, Modifier.fillMaxWidth())
@@ -962,6 +968,8 @@ private fun DiscoveryPlatformContent(
                                     showRankTag = true,
                                     onClick = { openDetail(book) },
                                 )
+                                // The row already includes 10 dp of bottom padding.
+                                if (book == section.books.last()) Spacer(Modifier.height(6.dp))
                             }
                         }
                     }
@@ -969,6 +977,7 @@ private fun DiscoveryPlatformContent(
 
                 if (batchBooks.isNotEmpty()) {
                     item(key = "everyone_watching") {
+                        Spacer(sectionGap)
                         EveryoneWatchingCard(
                             books = batchBooks,
                             canRefresh = channelBooks.size > 4,
@@ -1438,7 +1447,7 @@ private fun coverModel(book: RankedBook): String {
 }
 
 @Composable
-private fun DiscoveryCover(book: RankedBook, modifier: Modifier) {
+internal fun DiscoveryCover(book: RankedBook, modifier: Modifier) {
     val tokens = YueJingThemeTokens.extendedColors
     Box(
         modifier

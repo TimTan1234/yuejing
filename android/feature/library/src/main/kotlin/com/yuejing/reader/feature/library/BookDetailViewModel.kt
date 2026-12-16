@@ -43,7 +43,14 @@ import javax.inject.Inject
 internal data class RankedBookDetail(
     val book: RankedBook,
     val boardName: String,
+    val related: List<RankedBook> = emptyList(),
 )
+
+internal fun relatedBoardBooks(book: RankedBook, books: List<RankedBook>): List<RankedBook> =
+    books.filter { it.platform == book.platform && it.id != book.id }
+        .distinctBy { it.compositeId }
+        .sortedByDescending { book.category.isNotBlank() && it.category == book.category }
+        .take(4)
 
 internal sealed interface ReaderCommentsState {
     data object Collapsed : ReaderCommentsState
@@ -107,8 +114,7 @@ internal data class BookDetailUiState(
         get() = sourceSelection.selectedHitMissing
 
     /**
-     * JJWXC remote details always keep one original-site entry: in the source row while searching,
-     * matched or shelved; otherwise (finished without a match) the bottom bar has it.
+     * Keep the platform link in the source row when local reading occupies the bottom bar.
      */
     val originalSiteInSourceRow: Boolean
         get() = rankedDetail != null && actionState in setOf(DetailActionState.ON_SHELF, DetailActionState.READY)
@@ -234,7 +240,7 @@ internal class BookDetailViewModel @Inject constructor(
             if (!rankedId.isNullOrBlank()) {
                 val hitPair = discoveryRepository.findRankedBook(rankedId)
                 val found = hitPair?.let { (board, book) ->
-                    RankedBookDetail(book = book, boardName = board.name)
+                    RankedBookDetail(book, board.name, relatedBoardBooks(book, board.books))
                 }
                 _uiState.update {
                     it.copy(

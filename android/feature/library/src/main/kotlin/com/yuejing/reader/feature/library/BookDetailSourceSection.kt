@@ -62,7 +62,6 @@ internal fun DetailBookSourceRow(
     uiState: BookDetailUiState,
     onOpenSourceSheet: () -> Unit,
     onOpenChangeSource: () -> Unit,
-    onRetrySearch: () -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
@@ -74,7 +73,7 @@ internal fun DetailBookSourceRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(tokens.cardSurface)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when {
@@ -260,25 +259,17 @@ internal fun DetailBookSourceRow(
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(
-                        onClick = onRetrySearch,
-                        modifier = Modifier.heightIn(min = YueJingSpacing.MinTouchTarget),
-                    ) {
-                        Text(
-                            text = stringResource(if (uiState.searchAttempted) R.string.detail_restart_search else R.string.detail_search_sources),
-                            color = colors.primary,
-                        )
-                    }
                 }
             }
         }
         val ranked = uiState.rankedDetail?.book
-        if (uiState.originalSiteInSourceRow && ranked != null && ranked.safePlatformUrl() != null) {
+        val platformUrl = ranked?.safePlatformUrl()
+        if (uiState.originalSiteInSourceRow && ranked != null && platformUrl != null) {
             val uriHandler = LocalUriHandler.current
             val context = LocalContext.current
             TextButton(
                 onClick = {
-                    runCatching { uriHandler.openUri(ranked.safePlatformUrl()!!) }.onFailure {
+                    runCatching { uriHandler.openUri(platformUrl) }.onFailure {
                         Toast.makeText(context, context.getString(R.string.discovery_open_url_failed), Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -286,7 +277,7 @@ internal fun DetailBookSourceRow(
                     .align(Alignment.End)
                     .heightIn(min = YueJingSpacing.MinTouchTarget),
             ) {
-                Text(text = stringResource(R.string.discovery_read_on_jjwxc), color = colors.primary)
+                Text(text = stringResource(ranked.platformReadLabel()), color = colors.primary)
             }
         }
     }

@@ -16,7 +16,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,11 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
-import com.yuejing.reader.core.model.DiscoveryPlatform
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -61,44 +59,29 @@ internal fun DetailBottomBar(
         } else onManualSearch()
         Unit
     }
-    val shape = RoundedCornerShape(12.dp)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val tips = androidx.compose.runtime.remember(context) {
+        context.getSharedPreferences("detail_tips", android.content.Context.MODE_PRIVATE)
+    }
+    var showHint by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(!tips.getBoolean("add_read", false)) }
+    val shape = RoundedCornerShape(50)
     val action = uiState.actionState
     Surface(color = tokens.cardSurface, shadowElevation = 4.dp) {
         Column(Modifier.fillMaxWidth()) {
             HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                val stacked = maxWidth < 350.dp || fontScale >= 1.3f
+                val stacked = maxWidth < 256.dp * fontScale.coerceAtLeast(1f)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (action != DetailActionState.ON_SHELF && action != DetailActionState.SEARCHING &&
-                        !(action == DetailActionState.TERMINAL && !uiState.searchAttempted)
-                    ) {
-                        Text(
-                            text = when {
-                                uiState.isAdding -> stringResource(R.string.detail_adding)
-                                uiState.selectedHitMissing -> stringResource(R.string.book_detail_source_invalid)
-                                uiState.activeHit != null -> stringResource(R.string.detail_source_ready,
-                                    uiState.activeHit!!.sourceName, uiState.matchedGroup?.hits?.size ?: 0)
-                                !uiState.searchFinished -> stringResource(R.string.book_detail_searching_sources,
-                                    uiState.doneSources, uiState.totalSources)
-                                else -> stringResource(when (uiState.sourceSearchOutcome) {
-                                    SourceSearchOutcome.NOT_STARTED -> R.string.detail_search_sources
-                                    SourceSearchOutcome.STOPPED -> R.string.detail_search_stopped
-                                    SourceSearchOutcome.NO_SOURCES -> R.string.book_detail_enable_sources_first
-                                    SourceSearchOutcome.SEARCH_FAILED -> R.string.book_detail_source_search_failed
-                                    SourceSearchOutcome.ALL_REQUESTS_FAILED -> R.string.book_detail_all_sources_failed
-                                    else -> R.string.book_detail_no_match
-                                })
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (showHint && action == DetailActionState.READY) {
+                        Text("首次阅读将自动加入书架", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     uiState.addError?.let {
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                     TwoActionContainer(stacked = stacked,
                         secondary = { mod ->
-                            OutlinedButton(
+                            TextButton(
                                 onClick = when (action) {
                                     DetailActionState.ON_SHELF -> onOpenToc
                                     DetailActionState.ADDING, DetailActionState.READY -> onAddToShelf
@@ -109,6 +92,7 @@ internal fun DetailBottomBar(
                                 },
                                 enabled = action != DetailActionState.ADDING &&
                                     (action != DetailActionState.ON_SHELF || uiState.shelfDetail != null),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 shape = shape, modifier = mod.heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(when (action) {
@@ -129,11 +113,15 @@ internal fun DetailBottomBar(
                                         val id = uiState.existingBookId
                                         if (id != null) onReadBook(id)
                                     })
-                                    DetailActionState.ADDING, DetailActionState.READY -> onAddFirstAndRead
-                                    DetailActionState.RESELECT -> onOpenSourceSheet
+                                    DetailActionState.ADDING, DetailActionState.READY -> ({
+                                        tips.edit().putBoolean("add_read", true).apply()
+                                        showHint = false
+                                        onAddFirstAndRead()
+                                    })
                                     else -> openExit
                                 },
                                 enabled = action != DetailActionState.ADDING,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 shape = shape, modifier = mod.heightIn(min = 48.dp),
                             ) {
                                 if (action == DetailActionState.ADDING) {
@@ -144,11 +132,9 @@ internal fun DetailBottomBar(
                                     DetailActionState.ON_SHELF -> stringResource(R.string.book_detail_read_continue)
                                     DetailActionState.READY -> stringResource(R.string.detail_add_and_read)
                                     DetailActionState.ADDING -> stringResource(R.string.detail_adding)
-                                    DetailActionState.RESELECT -> stringResource(R.string.book_detail_reselect_source)
-                                    else -> if (platformUrl != null && !linkFailed) stringResource(
-                                        if (ranked?.platform == DiscoveryPlatform.JJWXC) R.string.discovery_read_on_jjwxc
-                                        else R.string.discovery_read_on_qidian,
-                                    ) else stringResource(R.string.detail_manual_search)
+                                    else -> if (ranked != null && platformUrl != null && !linkFailed) {
+                                        stringResource(ranked.platformReadLabel())
+                                    } else stringResource(R.string.detail_manual_search)
                                 })
                             }
                         },
@@ -179,7 +165,7 @@ private fun TwoActionContainer(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            secondary(Modifier.weight(1f))
+            secondary(Modifier.weight(0.8f))
             primary(Modifier.weight(1f))
         }
     }

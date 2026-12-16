@@ -15,3 +15,9 @@ internal fun RankedBook.safePlatformUrl(): String? = runCatching {
             uri.port in listOf(-1, 443) && id.isNotBlank()
     }
 }.getOrNull()
+
+@androidx.annotation.StringRes
+internal fun RankedBook.platformReadLabel(): Int = when (platform) {
+    DiscoveryPlatform.QIDIAN -> R.string.discovery_read_on_qidian
+    DiscoveryPlatform.JJWXC -> R.string.discovery_read_on_jjwxc
+}

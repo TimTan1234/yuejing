@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -56,7 +59,8 @@ internal fun DetailHeader(
     author: String,
     coverModel: Any?,
     meta: String,
-    onBack: () -> Unit,
+    scrollOffset: () -> Int,
+    onAuthor: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
@@ -93,31 +97,23 @@ internal fun DetailHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = 32.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.library_back),
-                        tint = tokens.detailHeaderOnSurface,
-                    )
-                }
-            }
+            Spacer(Modifier.height(56.dp))
             val fontScale = LocalDensity.current.fontScale
             var titleExpanded by rememberSaveable(title) { mutableStateOf(false) }
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .graphicsLayer {
+                        val offset = scrollOffset().toFloat()
+                        translationY = offset * 0.65f
+                        alpha = (1f - (offset - 24.dp.toPx()) / 48.dp.toPx()).coerceIn(0f, 1f)
+                    }
+                    .padding(horizontal = 16.dp),
             ) {
-                val compact = maxWidth < 340.dp || fontScale >= 1.3f
-                val coverWidth = if (compact) 76.dp else 92.dp
+                val compact = maxWidth < 288.dp || fontScale >= 1.5f
+                val coverWidth = if (compact) 76.dp else 94.dp
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -125,7 +121,11 @@ internal fun DetailHeader(
                     DetailCover(
                         title = title,
                         coverModel = coverModel,
-                        modifier = Modifier.width(coverWidth),
+                        modifier = Modifier.width(coverWidth).graphicsLayer {
+                            val progress = (scrollOffset() / 72.dp.toPx()).coerceIn(0f, 1f)
+                            scaleX = 1f - 0.35f * progress
+                            scaleY = scaleX
+                        },
                     )
                     Spacer(modifier = Modifier.width(if (compact) 12.dp else 16.dp))
                     Column(
@@ -136,9 +136,9 @@ internal fun DetailHeader(
                     ) {
                         Text(
                             text = title,
-                            fontSize = if (compact) 19.sp else 22.sp,
+                            fontSize = if (compact) 19.sp else 21.sp,
                             lineHeight = if (compact) 25.sp else 28.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             color = tokens.detailHeaderOnSurface,
                             maxLines = if (titleExpanded) Int.MAX_VALUE else 2,
                             overflow = TextOverflow.Ellipsis,
@@ -148,7 +148,8 @@ internal fun DetailHeader(
                         )
                         if (author.isNotBlank() && author != "未知") {
                             Text(
-                                text = author,
+                                text = "$author ›",
+                                modifier = Modifier.clickable(onClick = onAuthor).padding(vertical = 4.dp),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = tokens.detailHeaderSecondary,
                                 maxLines = 2,
@@ -167,6 +168,56 @@ internal fun DetailHeader(
                     }
                 }
             }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(18.dp)
+                .background(tokens.cardSurface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
+        )
+    }
+}
+
+@Composable
+internal fun DetailToolbar(
+    collapsed: Boolean,
+    showSummary: Boolean,
+    onShare: (() -> Unit)?,
+    title: String,
+    meta: String,
+    coverModel: Any?,
+    onBack: () -> Unit,
+) {
+    val tokens = YueJingThemeTokens.extendedColors
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (collapsed) Modifier.background(tokens.cardSurface) else Modifier)
+            .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.library_back),
+                tint = if (collapsed) colors.onSurface else tokens.detailHeaderOnSurface)
+        }
+        val foreground = if (collapsed) colors.onSurface else tokens.detailHeaderOnSurface
+        Box(Modifier.weight(1f)) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showSummary,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140)),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DetailCover(title, coverModel, Modifier.width(26.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall, color = foreground,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall,
+                            color = foreground.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (onShare != null) IconButton(onClick = onShare) {
+            Icon(Icons.Default.Share, "分享作品", tint = foreground)
         }
     }
 }
