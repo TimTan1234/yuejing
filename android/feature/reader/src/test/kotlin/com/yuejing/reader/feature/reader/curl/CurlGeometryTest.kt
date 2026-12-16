@@ -8,6 +8,21 @@ import kotlin.test.assertTrue
 
 class CurlGeometryTest {
     @Test
+    fun dragDefaultsToStraightFoldAcrossTheScreen() {
+        for (y in listOf(0f, 160f, 500f, 840f, 1000f)) {
+            assertEquals(CurlCorner.MIDDLE, dragCorner(y, 1000))
+        }
+    }
+
+    @Test
+    fun enabledCornerFoldsKeepTheCenterAndBoundariesStraight() {
+        assertEquals(CurlCorner.TOP_RIGHT, dragCorner(160f, 1000, enabled = true))
+        assertEquals(CurlCorner.MIDDLE, dragCorner(300f, 1000, enabled = true))
+        assertEquals(CurlCorner.MIDDLE, dragCorner(700f, 1000, enabled = true))
+        assertEquals(CurlCorner.BOTTOM_RIGHT, dragCorner(840f, 1000, enabled = true))
+    }
+
+    @Test
     fun bothFoldEndsStayOnThePageEdgesForEveryCorner() {
         val geometry = CurlGeometry(width, height)
         val touches = listOf(1_000f to 800f, 875f to 100f, 750f to 1_320f, 480f to 800f, 0f to 700f, -500f to 300f)

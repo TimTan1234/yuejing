@@ -4,6 +4,16 @@ import kotlin.math.hypot
 
 internal enum class CurlCorner { TOP_RIGHT, BOTTOM_RIGHT, MIDDLE }
 
+// Keep diagonal folds off until the corner gesture meets the frame budget.
+private const val ENABLE_CORNER_CURL = false
+
+internal fun dragCorner(y: Float, height: Int, enabled: Boolean = ENABLE_CORNER_CURL): CurlCorner = when {
+    !enabled -> CurlCorner.MIDDLE
+    y < height * 0.30f -> CurlCorner.TOP_RIGHT
+    y > height * 0.70f -> CurlCorner.BOTTOM_RIGHT
+    else -> CurlCorner.MIDDLE
+}
+
 /** Page-local geometry in pixels. Both polygons are expressed in unfolded page coordinates. */
 internal class CurlGeometry(val width: Float, val height: Float) {
     init {

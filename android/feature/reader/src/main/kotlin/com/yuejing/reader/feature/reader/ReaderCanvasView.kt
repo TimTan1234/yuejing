@@ -33,6 +33,7 @@ import com.yuejing.reader.core.readerengine.hitTest
 import com.yuejing.reader.feature.reader.curl.CurlCorner
 import com.yuejing.reader.feature.reader.curl.CurlGeometry
 import com.yuejing.reader.feature.reader.curl.CurlRenderer
+import com.yuejing.reader.feature.reader.curl.dragCorner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -333,11 +334,7 @@ internal class ReaderCanvasView(
                 dragOffsetX = 0f
                 downX = event.x
                 downY = event.y
-                curlCorner = when {
-                    event.y < height * 0.30f -> CurlCorner.TOP_RIGHT
-                    event.y > height * 0.70f -> CurlCorner.BOTTOM_RIGHT
-                    else -> CurlCorner.MIDDLE
-                }
+                curlCorner = dragCorner(event.y, height)
                 isDragging = false
 
                 // 选区存在时优先检测是否命中水滴手柄
