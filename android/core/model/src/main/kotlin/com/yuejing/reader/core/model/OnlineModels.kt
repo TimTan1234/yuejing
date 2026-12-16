@@ -10,6 +10,7 @@ data class OnlineSearchHit(
     val intro: String?,
     val kind: String?,
     val lastChapter: String?,
+    val searchLatencyMs: Long? = null,
 )
 
 /** Hits with the same trimmed name and author, ordered by source weight then arrival. */
@@ -31,6 +32,7 @@ data class OnlineSearchState(
     val totalSources: Int,
     val failedSources: Int,
     val finished: Boolean,
+    val paused: Boolean = false,
 )
 
 /** [total] counts chapters to fetch; [done] successes; [error] is set only when the job stopped after repeated failures. */

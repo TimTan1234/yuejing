@@ -353,6 +353,8 @@ fun BookDetailScreen(
                                 uiState = uiState,
                                 onOpenSourceSheet = vm::openSourceSheet,
                                 onOpenChangeSource = vm::openChangeSource,
+                                onContinue = vm::continueSearch,
+                                onStop = vm::stopSourceSearch,
                             )
                         }
 

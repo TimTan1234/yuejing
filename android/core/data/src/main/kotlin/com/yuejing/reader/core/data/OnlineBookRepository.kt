@@ -207,6 +207,8 @@ class OnlineBookRepository internal constructor(
     private val inTransaction: suspend (suspend () -> Unit) -> Unit,
     private val scope: CoroutineScope,
     private val cacheGapMs: Long = 300,
+    private val history: SourceHistoryStore = SourceHistoryStore(null),
+    private val checks: com.yuejing.reader.core.database.SourceCheckResultDao? = null,
 ) {
     @Inject
     constructor(
@@ -219,6 +221,8 @@ class OnlineBookRepository internal constructor(
         baseClient: OkHttpClient,
     ) : this(
         filesDir = context.filesDir,
+        history = SourceHistoryStore(context.getSharedPreferences("source_history", Context.MODE_PRIVATE)),
+        checks = database.sourceCheckResultDao(),
         bookDao = bookDao,
         chapterDao = chapterDao,
         onlineBookDao = onlineBookDao,
@@ -272,13 +276,43 @@ class OnlineBookRepository internal constructor(
      * [resolveAuthor] gets the trimmed name and raw author of each hit and returns the author the hit
      * carries into grouping, bookKey and addToShelf, or null to drop the hit.
      */
-    private fun searchSources(keyword: String, resolveAuthor: (String, String) -> String?): Flow<OnlineSearchState> = channelFlow {
+    fun searchDetail(title: String, author: String, exact: Boolean, gate: DetailSearchGate): Flow<OnlineSearchState> {
+        val name = title.trim()
+        val trusted = if (exact) exactAuthor(author) else author.trim()
+        if (exact && trusted.isBlank()) return searchExact(title, author)
+        val key = onlineBookKey(name, trusted)
+        return searchSources(name, gate) { candidate, raw ->
+            val resolved = if (exact) exactAuthor(raw) else cleanAuthor(raw)
+            resolved.takeIf { candidate == name && onlineBookKey(candidate, it) == key && (!exact || it == trusted) }
+        }
+    }
+
+    private fun searchSources(keyword: String, continuation: DetailSearchGate? = null, resolveAuthor: (String, String) -> String?): Flow<OnlineSearchState> = channelFlow {
         val wanted = keyword.trim()
         if (wanted.isEmpty()) {
             send(OnlineSearchState(keyword, emptyList(), 0, 0, 0, true))
             return@channelFlow
         }
-        val sources = sourceDao.observeActive().first().filter { it.enabled && it.supported }
+        val active = sourceDao.observeActive().first().filter { it.enabled && it.supported }
+        val now = System.currentTimeMillis()
+        val scores = if (continuation == null) emptyMap() else withContext(Dispatchers.IO) {
+            val tested = checks?.observeAll()?.first().orEmpty().associateBy { it.sourceId }
+            active.associate { source ->
+                val check = tested[source.id]?.takeIf { it.sourceHash == sha256Hex(source.rawLegadoJson) }
+                val bonus = when (check?.status) {
+                    "OK" -> 20
+                    "INVALID" -> -90
+                    "SUSPECT" -> -30
+                    else -> 0
+                }
+                val past = history.read(source.id)
+                source.id to (past.rank(now) + bonus to (past.lastSuccess > 0 && past.failures == 0 && bonus >= 0))
+            }
+        }
+        val sources = if (continuation == null) active else active.sortedWith(
+            compareByDescending<com.yuejing.reader.core.database.BookSourceEntity> { scores.getValue(it.id).second }
+                .thenByDescending { scores.getValue(it.id).first })
+        val samples = mutableMapOf<String, Pair<Boolean?, Long>>()
         val arrived = ArrayList<ArrivedHit>()
         var done = 0
         var failed = 0
@@ -286,59 +320,85 @@ class OnlineBookRepository internal constructor(
         val lock = Mutex()
 
         // Caller holds [lock].
-        suspend fun publish(finished: Boolean) {
+        suspend fun publish(finished: Boolean, paused: Boolean = false) {
             val shelf = bookDao.getActiveOnlineKeys().associate { it.bookKey to it.id }
-            send(OnlineSearchState(keyword, groupHits(wanted, arrived, shelf), done, sources.size, failed, finished))
+            send(OnlineSearchState(keyword, groupHits(wanted, arrived, shelf), done, sources.size, failed, finished, paused))
         }
 
         lock.withLock { publish(false) }
         val gate = Semaphore(SEARCH_PARALLELISM)
-        sources.mapIndexed { rank, entity ->
-            launch {
-                val found = gate.withPermit {
-                    try {
-                        // Run detached and await with a timeout: a blocked OkHttp read ignores interrupts,
-                        // so waiting for runInterruptible to return could hang the whole search.
-                        val call = scope.async {
-                            runInterruptible { engine.search(BookSourceJson.decode(entity.rawLegadoJson), wanted) }
-                        }
-                        try {
-                            withTimeoutOrNull(SEARCH_TIMEOUT_MS) { call.await() }
-                        } finally {
-                            call.cancel() // no-op when finished; on timeout or search cancel, interrupts the call
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
-                lock.withLock {
-                    done++
-                    if (found == null) failed++
-                    found?.forEach { result ->
-                        val name = result.name.trim()
-                        if (name.isEmpty()) return@forEach
-                        val author = resolveAuthor(name, result.author) ?: return@forEach
-                        arrived += ArrivedHit(
-                            rank, seq++,
-                            OnlineSearchHit(
-                                sourceId = entity.id,
-                                sourceName = entity.name,
-                                bookUrl = result.bookUrl,
-                                name = name,
-                                author = author,
-                                coverUrl = result.coverUrl,
-                                intro = result.intro,
-                                kind = result.kind,
-                                lastChapter = result.lastChapter,
-                            ),
-                        )
-                    }
-                    publish(false)
-                }
+        val stages = if (continuation == null) listOf(sources.indices)
+            else searchStages(sources.size, scores.values.count { it.second })
+        var fullSearch = false
+        for ((index, stage) in stages.withIndex()) {
+            val allRemaining = stage.first >= minOf(4, scores.values.count { it.second }) + 40
+            if (continuation != null && !fullSearch && index > 0 &&
+                (allRemaining || arrived.distinctBy { it.hit.sourceId }.size >= 2)) {
+                publish(false, paused = true)
+                continuation.awaitContinuation()
+                fullSearch = true
+                publish(false)
             }
-        }.joinAll()
+            stage.map { rank ->
+                val entity = sources[rank]
+                launch {
+                    var start = 0L
+                    val found = gate.withPermit {
+                        start = System.nanoTime()
+                        try {
+                            // Run detached and await with a timeout: a blocked OkHttp read ignores interrupts,
+                            // so waiting for runInterruptible to return could hang the whole search.
+                            val call = scope.async {
+                                runInterruptible { engine.search(BookSourceJson.decode(entity.rawLegadoJson), wanted) }
+                            }
+                            try {
+                                withTimeoutOrNull(SEARCH_TIMEOUT_MS) { call.await() }
+                            } finally {
+                                call.cancel() // no-op when finished; on timeout or search cancel, interrupts the call
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                    val elapsed = (System.nanoTime() - start) / 1_000_000L
+                    lock.withLock {
+                        val previous = arrived.size
+                        done++
+                        if (found == null) failed++
+                        found?.forEach { result ->
+                            val name = result.name.trim()
+                            if (name.isEmpty()) return@forEach
+                            val author = resolveAuthor(name, result.author) ?: return@forEach
+                            arrived += ArrivedHit(
+                                rank, seq++,
+                                OnlineSearchHit(
+                                    sourceId = entity.id,
+                                    sourceName = entity.name,
+                                    bookUrl = result.bookUrl,
+                                    name = name,
+                                    author = author,
+                                    coverUrl = result.coverUrl,
+                                    intro = result.intro,
+                                    kind = result.kind,
+                                    lastChapter = result.lastChapter,
+                                    searchLatencyMs = elapsed.takeIf { continuation != null },
+                                ),
+                            )
+                        }
+                        if (continuation != null) {
+                            samples[entity.id] = (if (found == null) null else arrived.size > previous) to elapsed
+                        }
+                        publish(false)
+                    }
+                }
+            }.joinAll()
+            if (samples.isNotEmpty()) {
+                withContext(Dispatchers.IO) { history.searches(samples) }
+                samples.clear()
+            }
+        }
         lock.withLock { publish(true) }
     }
 
@@ -350,9 +410,7 @@ class OnlineBookRepository internal constructor(
         bookDao.getByBookKey(key)?.takeIf { !it.isDeleted }?.let { return it.id }
 
         val source = loadSource(hit.sourceId)
-        val detail = blocking { engine.bookDetail(source, hit.bookUrl) }
-        val toc = blocking { engine.toc(source, detail) }
-        if (toc.none { !it.isVolume }) throw SourceException("目录为空")
+        val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
 
         var bookId = ""
         shelfLock.withLock {
@@ -424,14 +482,16 @@ class OnlineBookRepository internal constructor(
             )
             val next = chapterDao.getByIndex(bookId, chapterIndex + 1)?.sourceUrl
             val text = try {
-                blocking { engine.content(source, detail, TocChapter(chapter.title, chapterUrl, false), next) }
+                history.track(online.sourceId, chapter = true) {
+                    blocking { engine.content(source, detail, TocChapter(chapter.title, chapterUrl, false), next) }
+                        .also { if (it.isBlank()) throw SourceException("正文为空") }
+                }
             } catch (e: SourceException) {
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is IOException }) {
                     throw SourceException("网络连接失败", e)
                 }
                 throw e
             }
-            if (text.isBlank()) throw SourceException("正文为空")
             writeCache(file, text)
             chapterDao.markCached(bookId, chapterIndex)
             text
@@ -491,7 +551,7 @@ class OnlineBookRepository internal constructor(
         if (onlineBookKey(hit.name, hit.author) != book.bookKey) throw SourceException("书名或作者不一致")
         cacheJobs[bookId]?.cancelAndJoin()
         val source = loadSource(hit.sourceId)
-        val (detail, toc) = fetchToc(source, hit.bookUrl)
+        val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
         val now = System.currentTimeMillis()
         shelfLock.withLock {
             inTransaction {
@@ -606,7 +666,7 @@ class OnlineBookRepository internal constructor(
 
     private suspend fun updateBook(row: OnlineBookEntity): Int {
         val source = loadSource(row.sourceId)
-        val (detail, toc) = fetchToc(source, row.bookUrl)
+        val (detail, toc) = history.track(row.sourceId) { fetchToc(source, row.bookUrl) }
         return shelfLock.withLock {
             var added = 0
             var obsolete: ((Int) -> Boolean)? = null

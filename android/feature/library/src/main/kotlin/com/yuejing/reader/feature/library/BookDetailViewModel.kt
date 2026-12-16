@@ -13,7 +13,7 @@ import com.yuejing.reader.core.data.DiscoveryRepository
 import com.yuejing.reader.core.data.OnlineBookRepository
 import com.yuejing.reader.core.data.ReaderComment
 import com.yuejing.reader.core.data.ReaderCommentsRepository
-import com.yuejing.reader.core.data.onlineBookKey
+import com.yuejing.reader.core.data.DetailSearchGate
 import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.HighlightNote
@@ -76,6 +76,7 @@ internal data class BookDetailUiState(
     val totalSources: Int = 0,
     val failedSources: Int = 0,
     val searchFinished: Boolean = true,
+    val searchPaused: Boolean = false,
     val searchAttempted: Boolean = false,
     /** The search itself threw; distinct from sources that answered with errors. */
     val searchFailed: Boolean = false,
@@ -142,6 +143,7 @@ internal data class BookDetailUiState(
         totalSources = 0,
         failedSources = 0,
         searchFinished = false,
+        searchPaused = false,
         searchAttempted = true,
         searchFailed = false,
         searchStopped = false,
@@ -152,7 +154,7 @@ internal data class BookDetailUiState(
     )
 
     /** The search threw; candidates already received and the manual choice stay usable. */
-    fun withSearchFailed(): BookDetailUiState = copy(searchFinished = true, searchFailed = true)
+    fun withSearchFailed(): BookDetailUiState = copy(searchFinished = true, searchFailed = true, searchPaused = false)
 
     /** Applies one search update; a manual selection stays locked to its sourceId + bookUrl. */
     fun withSearchUpdate(matched: OnlineSearchGroup?, state: OnlineSearchState): BookDetailUiState = copy(
@@ -161,6 +163,7 @@ internal data class BookDetailUiState(
         totalSources = state.totalSources,
         failedSources = state.failedSources,
         searchFinished = state.finished,
+        searchPaused = state.paused,
         sourceSelection = sourceSelection.onHitsUpdated(matched?.hits.orEmpty()),
     )
 }
@@ -183,6 +186,7 @@ internal class BookDetailViewModel @Inject constructor(
     private val _toastEvents = Channel<String>(Channel.BUFFERED)
     val toastEvents = _toastEvents.receiveAsFlow()
 
+    private var searchGate: DetailSearchGate? = null
     private var searchJob: Job? = null
     private var slowSearchJob: Job? = null
     private var searchGeneration = 0
@@ -312,8 +316,11 @@ internal class BookDetailViewModel @Inject constructor(
                 it.copy(searchSlow = !it.searchFinished && it.activeHit == null)
             }
         }
+        val gate = DetailSearchGate()
+        searchGate = gate
         searchJob = viewModelScope.launch {
-            matchSourceSearch(ranked)
+            onlineBookRepository.searchDetail(ranked.title, ranked.author, ranked.platform == DiscoveryPlatform.JJWXC, gate)
+                .map { it.groups.firstOrNull() to it }
                 // Only search errors land here; shelf loading below is handled on its own.
                 .catch { e ->
                     if (e is CancellationException) throw e
@@ -343,22 +350,9 @@ internal class BookDetailViewModel @Inject constructor(
         }
     }
 
-    /**
-     * JJWXC uses the exact title + author search, filtered before loose author merging.
-     * Qidian keeps the original keyword search and group match.
-     */
-    private fun matchSourceSearch(ranked: RankedBook): Flow<Pair<OnlineSearchGroup?, OnlineSearchState>> =
-        if (ranked.platform == DiscoveryPlatform.JJWXC) {
-            onlineBookRepository.searchExact(ranked.title, ranked.author).map { it.groups.firstOrNull() to it }
-        } else {
-            val expectedKey = onlineBookKey(ranked.title, ranked.author)
-            onlineBookRepository.search(ranked.title).map { state ->
-                state.groups.firstOrNull { group ->
-                    group.bookKey == expectedKey ||
-                        (group.name.trim() == ranked.title.trim() && group.author.trim() == ranked.author.trim())
-                } to state
-            }
-        }
+    fun continueSearch() {
+        if (_uiState.value.searchPaused && !_uiState.value.isAdding) searchGate?.continueAll()
+    }
 
     fun retrySourceSearch() {
         if (_uiState.value.isAdding || _uiState.value.existingBookId != null) return
@@ -577,7 +571,8 @@ internal class BookDetailViewModel @Inject constructor(
         searchJob?.cancel()
         slowSearchJob?.cancel()
         searchJob = null
-        _uiState.update { it.copy(searchFinished = true, searchSlow = false) }
+        searchGate = null
+        _uiState.update { it.copy(searchFinished = true, searchSlow = false, searchPaused = false) }
     }
 
     override fun onCleared() {

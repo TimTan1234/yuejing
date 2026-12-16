@@ -62,6 +62,8 @@ internal fun DetailBookSourceRow(
     uiState: BookDetailUiState,
     onOpenSourceSheet: () -> Unit,
     onOpenChangeSource: () -> Unit,
+    onContinue: () -> Unit,
+    onStop: () -> Unit,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
@@ -134,6 +136,7 @@ internal fun DetailBookSourceRow(
                 }
             }
 
+            uiState.searchPaused && matchedGroup == null -> Unit
             matchedGroup == null && !uiState.searchFinished -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -259,6 +262,15 @@ internal fun DetailBookSourceRow(
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
+                }
+            }
+        }
+        if (uiState.searchPaused || (matchedGroup != null && !uiState.searchFinished)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("已查 ${uiState.doneSources}/${uiState.totalSources} 个书源", Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                TextButton(enabled = !uiState.isAdding, onClick = if (uiState.searchPaused) onContinue else onStop) {
+                    Text(if (uiState.searchPaused) "继续查找全部" else "停止查找")
                 }
             }
         }
@@ -416,6 +428,9 @@ internal fun DetailSourcePickerSheet(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            hit.searchLatencyMs?.let { ms ->
+                                Text("搜索响应 $ms ms", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            }
                             if (!hit.lastChapter.isNullOrBlank()) {
                                 Text(
                                     text = stringResource(

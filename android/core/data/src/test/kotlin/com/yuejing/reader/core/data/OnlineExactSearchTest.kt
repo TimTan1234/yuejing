@@ -56,7 +56,7 @@ class OnlineExactSearchTest {
         weight = weight, subscriptionId = null, updatedAt = 0, isDeleted = false, supported = true, hasJs = false,
     )
 
-    private fun withRepo(test: suspend (OnlineBookRepository) -> Unit) {
+    private fun withRepo(extra: Int = 0, test: suspend (OnlineBookRepository) -> Unit) {
         dir = Files.createTempDirectory("exact-test").toFile()
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
@@ -101,7 +101,7 @@ class OnlineExactSearchTest {
             server.start()
             val root = server.url("/").toString()
             val sources = FakeSources(
-                listOf(source("a", root, 0), source("b", root, 1), source("c", root, 2), source("d", root, 3, enabled = false)),
+                listOf(source("a", root, 0), source("b", root, 1), source("c", root, 2), source("d", root, 3, enabled = false)) + List(extra) { source("e$it", root, it + 4) },
             )
             val repo = OnlineBookRepository(
                 filesDir = dir, bookDao = books, chapterDao = chapters, onlineBookDao = online,
@@ -114,6 +114,35 @@ class OnlineExactSearchTest {
                 dir.deleteRecursively()
             }
         }
+    }
+
+    @Test
+    fun detailSearchPausesThenResumesWithoutRepeatingSources() = withRepo(extra = 10) { repo ->
+        val gate = DetailSearchGate()
+        var pauses = 0
+        repo.searchDetail("小师妹", "纪婴", true, gate).collect { state ->
+            if (state.paused) {
+                pauses++
+                assertEquals(10, state.doneSources)
+                assertEquals(10, requests.get())
+                gate.continueAll()
+            }
+            if (state.finished) {
+                assertEquals(13, state.doneSources)
+                assertEquals(13, requests.get())
+                assertTrue(state.groups.single().hits.all { path(it.bookUrl) in goodUrls && it.searchLatencyMs != null })
+            }
+        }
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun stagesAndRanking() {
+        assertEquals(listOf(4, 10, 30, 338), searchStages(382, 6).map { it.count() })
+        assertEquals((0..381).toList(), searchStages(382, 0).flatten())
+        assertTrue(searchStages(0, 0).isEmpty())
+        val healthy = SourceHistory(chapters = 10, validChapters = 10, selections = 1)
+        assertTrue(healthy.rank(1) > healthy.copy(failures = 3).rank(1))
     }
 
     @Test
