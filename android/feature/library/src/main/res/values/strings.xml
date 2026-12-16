@@ -353,6 +353,7 @@
     <string name="book_detail_progress_below_one">&lt;1%</string>
     <string name="detail_stop_search">停止查找</string>
     <string name="detail_restart_search">重新查找</string>
+    <string name="detail_search_sources">查找书源</string>
     <string name="detail_search_stopped">已停止查找，已有结果仍可使用</string>
     <string name="detail_sources_slow">部分书源响应较慢，可随时停止查找</string>
     <string name="detail_source_ready">%1$s · %2$d 个可选书源</string>

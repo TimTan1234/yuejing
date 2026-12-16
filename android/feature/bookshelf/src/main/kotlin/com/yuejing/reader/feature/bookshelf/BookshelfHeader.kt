@@ -415,7 +415,11 @@ internal fun RecentReadingSection(
                         .padding(vertical = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
                             text = bookItem.book.title,
                             fontSize = 14.sp,
@@ -424,7 +428,7 @@ internal fun RecentReadingSection(
                             color = tokens.shelfHeaderText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.weight(1f),
                         )
                         Text(
                             text = statusText,
@@ -433,6 +437,9 @@ internal fun RecentReadingSection(
                             color = tokens.shelfHeaderSubtext,
                             maxLines = 1,
                             softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                            modifier = Modifier.width(64.dp),
                         )
                     }
                     Text(

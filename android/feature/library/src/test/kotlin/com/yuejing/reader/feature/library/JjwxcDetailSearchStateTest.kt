@@ -30,6 +30,7 @@ class JjwxcDetailSearchStateTest {
     private fun detail(platform: DiscoveryPlatform) = BookDetailUiState(
         isLoading = false,
         searchFinished = false,
+        searchAttempted = true,
         rankedDetail = RankedBookDetail(
             RankedBook("1", "小师妹", "纪婴", "", "", "", "", 1, platform = platform),
             "榜单",
@@ -114,6 +115,20 @@ class JjwxcDetailSearchStateTest {
             SourceSearchOutcome.NO_MATCH,
             start.withSearchUpdate(null, state(done = 3, failed = 2, finished = true)).sourceSearchOutcome,
         )
+    }
+
+    @Test
+    fun rankedDetailCanWaitForUserToStartSourceSearch() {
+        val initial = BookDetailUiState(
+            isLoading = false,
+            rankedDetail = RankedBookDetail(
+                RankedBook("1", "小师妹", "纪婴", "", "", "", "", 1, platform = DiscoveryPlatform.JJWXC),
+                "榜单",
+            ),
+        )
+        assertEquals(DetailActionState.TERMINAL, initial.actionState)
+        assertEquals(SourceSearchOutcome.NOT_STARTED, initial.sourceSearchOutcome)
+        assertEquals(SourceSearchOutcome.SEARCHING, initial.withSearchStarted().sourceSearchOutcome)
     }
 
     @Test

@@ -86,7 +86,7 @@ import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import java.util.Locale
 import java.util.Date
-import java.text.DateFormat
+import java.text.SimpleDateFormat
 
 @Composable
 fun BookDetailScreen(
@@ -698,7 +698,7 @@ private fun DetailProgressAndStatusStrip(
         }
         shelfDetail?.book?.lastReadAt?.let { timestamp ->
             Text(
-                text = stringResource(R.string.book_detail_last_read, DateFormat.getDateTimeInstance().format(Date(timestamp))),
+                text = stringResource(R.string.book_detail_last_read, formatLastRead(timestamp)),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )
@@ -939,6 +939,24 @@ private fun formatFileSize(bytes: Long): String {
     if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
     val mb = kb / 1024.0
     return String.format(Locale.US, "%.1f MB", mb)
+}
+
+internal fun formatLastRead(timestamp: Long, nowMillis: Long = System.currentTimeMillis()): String {
+    val locale = Locale.CHINA
+    val target = java.util.Calendar.getInstance().apply { timeInMillis = timestamp }
+    val today = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+    val yesterday = (today.clone() as java.util.Calendar).apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+    val isSameDay: (java.util.Calendar) -> Boolean = { day ->
+        target.get(java.util.Calendar.YEAR) == day.get(java.util.Calendar.YEAR) &&
+            target.get(java.util.Calendar.DAY_OF_YEAR) == day.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+    val pattern = when {
+        isSameDay(today) -> "'今天' HH:mm"
+        isSameDay(yesterday) -> "'昨天' HH:mm"
+        target.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR) -> "M月d日 HH:mm"
+        else -> "yyyy年M月d日 HH:mm"
+    }
+    return SimpleDateFormat(pattern, locale).format(Date(timestamp))
 }
 
 private fun hasExtraRankedDetailMetadata(book: RankedBook): Boolean =

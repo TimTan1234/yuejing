@@ -59,6 +59,11 @@ internal fun InsightPanel(
                 }
                 if (api.serverHost == null) {
                     Text("未配置 HTTPS 目录服务。请先在构建配置中设置 catalogUrl。")
+                    if (initialQuery.isNotBlank()) {
+                        TextButton(onClick = { onDismiss(); onSources(initialQuery) }) {
+                            Text("返回普通书源搜索")
+                        }
+                    }
                 } else if (!authorized) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("连接阅境服务 · ${api.serverHost}", style = MaterialTheme.typography.headlineSmall)

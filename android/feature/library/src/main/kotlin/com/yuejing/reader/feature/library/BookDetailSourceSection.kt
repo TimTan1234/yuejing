@@ -178,6 +178,13 @@ internal fun DetailBookSourceRow(
                         trackColor = tokens.divider,
                     )
                 }
+                if (uiState.searchSlow) {
+                    Text(
+                        text = stringResource(R.string.detail_sources_slow),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
 
             matchedGroup != null -> {
@@ -241,6 +248,7 @@ internal fun DetailBookSourceRow(
                     Text(
                         text = stringResource(
                             when (uiState.sourceSearchOutcome) {
+                                SourceSearchOutcome.NOT_STARTED -> R.string.detail_search_sources
                                 SourceSearchOutcome.STOPPED -> R.string.detail_search_stopped
                                 SourceSearchOutcome.SEARCH_FAILED -> R.string.book_detail_source_search_failed
                                 SourceSearchOutcome.NO_SOURCES -> R.string.book_detail_enable_sources_first
@@ -257,7 +265,7 @@ internal fun DetailBookSourceRow(
                         modifier = Modifier.heightIn(min = YueJingSpacing.MinTouchTarget),
                     ) {
                         Text(
-                            text = stringResource(R.string.library_browse_retry),
+                            text = stringResource(if (uiState.searchAttempted) R.string.detail_restart_search else R.string.detail_search_sources),
                             color = colors.primary,
                         )
                     }

@@ -52,7 +52,7 @@ internal sealed interface ReaderCommentsState {
     data class Loaded(val items: List<ReaderComment>) : ReaderCommentsState
 }
 
-internal enum class SourceSearchOutcome { SEARCHING, STOPPED, SEARCH_FAILED, NO_SOURCES, ALL_REQUESTS_FAILED, NO_MATCH }
+internal enum class SourceSearchOutcome { NOT_STARTED, SEARCHING, STOPPED, SEARCH_FAILED, NO_SOURCES, ALL_REQUESTS_FAILED, NO_MATCH }
 
 internal enum class DetailActionState { ON_SHELF, ADDING, RESELECT, READY, SEARCHING, TERMINAL }
 
@@ -69,6 +69,7 @@ internal data class BookDetailUiState(
     val totalSources: Int = 0,
     val failedSources: Int = 0,
     val searchFinished: Boolean = true,
+    val searchAttempted: Boolean = false,
     /** The search itself threw; distinct from sources that answered with errors. */
     val searchFailed: Boolean = false,
     val searchStopped: Boolean = false,
@@ -119,6 +120,7 @@ internal data class BookDetailUiState(
     /** What the source row says when there is no candidate; checked top-down. */
     val sourceSearchOutcome: SourceSearchOutcome
         get() = when {
+            !searchAttempted -> SourceSearchOutcome.NOT_STARTED
             !searchFinished -> SourceSearchOutcome.SEARCHING
             searchStopped -> SourceSearchOutcome.STOPPED
             searchFailed -> SourceSearchOutcome.SEARCH_FAILED
@@ -134,6 +136,7 @@ internal data class BookDetailUiState(
         totalSources = 0,
         failedSources = 0,
         searchFinished = false,
+        searchAttempted = true,
         searchFailed = false,
         searchStopped = false,
         searchSlow = false,
@@ -239,7 +242,7 @@ internal class BookDetailViewModel @Inject constructor(
                         rankedDetail = found,
                     )
                 }
-                if (found != null) startAutoSourceSearch(found.book)
+                // Source lookup fans out across many providers; wait for an explicit tap.
             } else {
                 _uiState.update { it.copy(isLoading = false) }
             }
@@ -292,7 +295,7 @@ internal class BookDetailViewModel @Inject constructor(
         }
     }
 
-    private fun startAutoSourceSearch(ranked: RankedBook) {
+    private fun startSourceSearch(ranked: RankedBook) {
         val generation = ++searchGeneration
         searchJob?.cancel()
         slowSearchJob?.cancel()
@@ -354,7 +357,7 @@ internal class BookDetailViewModel @Inject constructor(
     fun retrySourceSearch() {
         if (_uiState.value.isAdding || _uiState.value.existingBookId != null) return
         val ranked = _uiState.value.rankedDetail?.book ?: return
-        startAutoSourceSearch(ranked)
+        startSourceSearch(ranked)
     }
 
     fun stopSourceSearch() {

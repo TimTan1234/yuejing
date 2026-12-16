@@ -69,7 +69,9 @@ internal fun DetailBottomBar(
             BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 val stacked = maxWidth < 350.dp || fontScale >= 1.3f
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (action != DetailActionState.ON_SHELF) {
+                    if (action != DetailActionState.ON_SHELF && action != DetailActionState.SEARCHING &&
+                        !(action == DetailActionState.TERMINAL && !uiState.searchAttempted)
+                    ) {
                         Text(
                             text = when {
                                 uiState.isAdding -> stringResource(R.string.detail_adding)
@@ -79,6 +81,7 @@ internal fun DetailBottomBar(
                                 !uiState.searchFinished -> stringResource(R.string.book_detail_searching_sources,
                                     uiState.doneSources, uiState.totalSources)
                                 else -> stringResource(when (uiState.sourceSearchOutcome) {
+                                    SourceSearchOutcome.NOT_STARTED -> R.string.detail_search_sources
                                     SourceSearchOutcome.STOPPED -> R.string.detail_search_stopped
                                     SourceSearchOutcome.NO_SOURCES -> R.string.book_detail_enable_sources_first
                                     SourceSearchOutcome.SEARCH_FAILED -> R.string.book_detail_source_search_failed
@@ -89,9 +92,6 @@ internal fun DetailBottomBar(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    if (uiState.searchSlow && action == DetailActionState.SEARCHING) {
-                        Text(stringResource(R.string.detail_sources_slow), style = MaterialTheme.typography.bodySmall)
                     }
                     uiState.addError?.let {
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -117,7 +117,8 @@ internal fun DetailBottomBar(
                                     DetailActionState.RESELECT -> R.string.book_detail_reselect_source
                                     DetailActionState.SEARCHING -> R.string.detail_stop_search
                                     DetailActionState.TERMINAL -> if (uiState.sourceSearchOutcome == SourceSearchOutcome.NO_SOURCES)
-                                        R.string.detail_manage_sources else R.string.detail_restart_search
+                                        R.string.detail_manage_sources else if (uiState.searchAttempted)
+                                        R.string.detail_restart_search else R.string.detail_search_sources
                                 }))
                             }
                         },
