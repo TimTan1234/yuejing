@@ -856,12 +856,12 @@ internal fun ReaderSettingsBottomSheet(
         sheetState = sheetState,
         containerColor = colors.background,
         scrimColor = Color.Transparent,
-        modifier = Modifier.heightIn(max = screenHeight * (if (showAdvanced) 0.70f else 0.45f)),
     ) {
         ModalBottomSheetSystemBarsEffect(sheetBackground = colors.background)
         YueJingBottomSheetScaffold(
             title = stringResource(R.string.reader_settings_title),
             onDismiss = onDismiss,
+            modifier = Modifier.heightIn(max = screenHeight * (if (showAdvanced) 0.70f else 0.45f)),
             containerColor = colors.background,
             contentColor = colors.text,
             secondaryContentColor = colors.secondaryText,
@@ -1212,20 +1212,13 @@ internal fun ReaderPageTurnBottomSheet(
             containerColor = colors.background, contentColor = colors.text,
             secondaryContentColor = colors.secondaryText, dividerColor = colors.divider,
         ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                // 5. 翻页：覆盖、上下滚动、仿真 全部启用
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_page_turn),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.width(52.dp),
-                    )
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         PageTurnOptionChip(
@@ -1536,11 +1529,11 @@ internal fun ReaderMoreSettingsBottomSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.background,
         scrimColor = Color.Transparent,
-        modifier = Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.60f),
     ) {
         ModalBottomSheetSystemBarsEffect(colors.background)
         YueJingBottomSheetScaffold(
             title = stringResource(R.string.reader_more_title), onDismiss = onBack,
+            modifier = Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.60f),
             containerColor = colors.background, contentColor = colors.text,
             secondaryContentColor = colors.secondaryText, dividerColor = colors.divider,
         ) {

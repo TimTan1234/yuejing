@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
@@ -62,6 +63,7 @@ internal fun DetailHeader(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .clipToBounds()
             .background(tokens.detailHeaderBackdrop),
     ) {
         if (coverModel != null) {
