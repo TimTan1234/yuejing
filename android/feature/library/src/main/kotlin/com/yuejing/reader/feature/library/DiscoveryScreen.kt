@@ -1399,7 +1399,7 @@ private fun DiscoveryBookRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val intro = remember(book.intro, book.title) { rankedIntro(book.intro, book.title) }
+            val intro = remember(book.intro, book.title) { rankedPreview(book.intro, book.title) }
             if (intro.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(

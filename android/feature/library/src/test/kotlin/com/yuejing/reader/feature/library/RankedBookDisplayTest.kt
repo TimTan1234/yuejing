@@ -13,6 +13,12 @@ class RankedBookDisplayTest {
         assertEquals("", rankedIntro("文案：\n*\n...\n暂无简介", "书"))
     }
 
+    @Test fun shortFirstParagraphDoesNotLeaveAnEmptyPreviewLine() {
+        val raw = "每日更新。\n\n清晨，渡船靠岸。"
+        assertEquals("每日更新。 清晨，渡船靠岸。", rankedPreview(raw, "渡口"))
+        assertEquals(raw, rankedIntro(raw, "渡口"))
+    }
+
     @Test fun labelsKnownBoardsWithoutDuplicatingUnits() {
         assertEquals("月票 1.9万", rankedMetric(QIDIAN, "女频月票榜", "1.9万"))
         assertEquals("1.9万月票", rankedMetric(QIDIAN, "月票榜", "1.9万月票"))

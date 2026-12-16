@@ -12,6 +12,10 @@ internal fun rankedIntro(raw: String?, title: String): String =
         .joinToString("\n")
         .trim()
 
+// Keep paragraph breaks in details, but use both preview lines for text.
+internal fun rankedPreview(raw: String?, title: String): String =
+    rankedIntro(raw, title).lineSequence().filter(String::isNotBlank).joinToString(" ")
+
 // Corresponds to BoardSpec.metric in tools/qidian/catalog_service/models.py.
 internal fun rankedMetric(platform: DiscoveryPlatform, board: String, raw: String): String? {
     val value = raw.trim()
