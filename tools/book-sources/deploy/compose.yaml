@@ -1,0 +1,15 @@
+services:
+  checker:
+    image: yuejing-source-checker:ab
+    restart: "no"
+    read_only: true
+    user: "${CHECKER_UID:-10001}:${CHECKER_GID:-10001}"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 640m
+    cpus: 1.0
+    pids_limit: 96
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=48m,mode=1777
+    volumes:
+      - ./data:/data

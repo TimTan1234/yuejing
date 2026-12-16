@@ -1,0 +1,94 @@
+[
+  {
+    "bookSourceComment": "by二月无雪",
+    "bookSourceName": "笔趣阁 · bqquge.org",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://www.bqquge.org#yj-text",
+    "enabled": true,
+    "ruleBookInfo": {
+      "author": ".booktxt p a@text##作者：",
+      "coverUrl": ".bookdetail img@src",
+      "intro": ".des p@text",
+      "kind": ".booktxt p.1@text##类别：",
+      "lastChapter": ".newest h3 a@text",
+      "name": ".booktxt h1@text",
+      "wordCount": ".booktxt p.3@text##字数："
+    },
+    "ruleContent": {
+      "content": ".con p@text",
+      "nextContentUrl": "text.下一页@href"
+    },
+    "ruleSearch": {
+      "author": ".itemtxt p a@text##作者：",
+      "bookList": ".item",
+      "bookUrl": ".itemtxt h3 a@href",
+      "coverUrl": "img@src",
+      "kind": ".itemtxt p span.1@text",
+      "lastChapter": ".itemtxt ul li.-1 a@text",
+      "name": ".itemtxt h3 a@text"
+    },
+    "ruleToc": {
+      "chapterList": "#list li a",
+      "chapterName": "text##^\\d+\\.\\s*",
+      "chapterUrl": "href"
+    },
+    "searchUrl": "/so/{{key}}",
+    "bookSourceGroup": "阅境社区,男频"
+  },
+  {
+    "bookSourceName": "圣武书库",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://www.sswsk.com#yj-text",
+    "enabled": true,
+    "ruleBookInfo": {
+      "author": "[property=\"og:novel:author\"]@content",
+      "coverUrl": "[property=\"og:image\"]@content",
+      "intro": "[property=\"og:description\"]@content",
+      "kind": "[property~=category|status|update_time]@content",
+      "lastChapter": "[property~=las?test_chapter_name]@content",
+      "name": "[property=\"og:novel:book_name\"]@content"
+    },
+    "ruleContent": {
+      "content": "#cont-body p@text",
+      "nextContentUrl": "#content .pagination li.active + li a@href"
+    },
+    "ruleSearch": {
+      "author": "td.1@text",
+      "bookList": "table@tbody@tr",
+      "bookUrl": "a.0@href",
+      "name": "a.0@text##.*《|》"
+    },
+    "ruleToc": {
+      "chapterList": ".panel:has(.panel-title:contains(章节目录)) .row .col-md-6",
+      "chapterName": "a@text",
+      "chapterUrl": "a@href"
+    },
+    "searchUrl": "https://www.sswsk.com/plus/search.php?q={{key}}",
+    "bookSourceGroup": "阅境社区,男频,女频"
+  },
+  {
+    "bookSourceName": "BG小说 · 分页",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://m.bgnovel.com#yj-text",
+    "enabled": true,
+    "ruleBookInfo": {
+      "kind": "//td[@class='info_text']/text()"
+    },
+    "ruleContent": {
+      "content": "//td[@id='text']/p[position() < last()-1]"
+    },
+    "ruleSearch": {
+      "author": "//h2/span[2]/text()",
+      "bookList": "//h2",
+      "bookUrl": "//h2/a//@href",
+      "name": "//h2/a//text()"
+    },
+    "ruleToc": {
+      "chapterList": "//option",
+      "chapterName": "/text()",
+      "chapterUrl": "/@value"
+    },
+    "searchUrl": "https://m.bgnovel.com/e/search/index.php,{\n\"method\":\"post\",\n\"body\":\"keyboard={{key}}&show=title&tempid=1&tbname=article\"\n}",
+    "bookSourceGroup": "阅境社区,女频"
+  }
+]

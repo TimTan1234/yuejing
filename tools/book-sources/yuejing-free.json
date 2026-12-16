@@ -1,0 +1,109 @@
+[
+  {
+    "bookSourceName": "阅文男频 · 网页免费",
+    "bookSourceUrl": "https://m.qidian.com#yj-free",
+    "bookSourceGroup": "阅境免费,男频",
+    "bookSourceType": 0,
+    "enabled": true,
+    "searchUrl": "https://m.qidian.com/so/{{key}}.html?pageNum={{page}}",
+    "ruleSearch": {
+      "bookList": "a[data-bid][href*=/chapter/]:has(h2)",
+      "name": "h2@text",
+      "author": "p[class*=searchBookAuthor]@text",
+      "intro": "p[class*=searchBookDesc]@text",
+      "bookUrl": "data-bid##^(\\d+)$##https://m.qidian.com/book/$1/",
+      "coverUrl": "img@data-src"
+    },
+    "ruleBookInfo": {
+      "tocUrl": "a[href*=/catalog/]@href"
+    },
+    "ruleToc": {
+      "chapterList": ".y-list__item a[data-cid]:has(span:matchesOwn(^\\s*免费\\s*$))",
+      "chapterName": "h2@text",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": "main.content p@text"
+    }
+  },
+  {
+    "bookSourceName": "晋江文学城 · 网页免费",
+    "bookSourceUrl": "https://m.jjwxc.net#yj-free",
+    "bookSourceGroup": "阅境免费,女频",
+    "bookSourceType": 0,
+    "enabled": true,
+    "searchUrl": "https://m.jjwxc.net/search?kw={{key}},{\"charset\":\"gbk\"}",
+    "ruleSearch": {
+      "bookList": "li:has(> a[href^=/book2/]):has(> a[href^=/wapauthor/])",
+      "name": "a[href^=/book2/]@text",
+      "author": "a[href^=/wapauthor/]@text",
+      "bookUrl": "a[href^=/book2/]@href"
+    },
+    "ruleBookInfo": {
+      "tocUrl": "#chapter_list_box a[href*=whole=1]@href"
+    },
+    "ruleToc": {
+      "chapterList": "#chapter_list_box a[href^=/book2/]:has(span):not(:contains([锁]))",
+      "chapterName": "text##^\\d+\\.\\s*",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": ".content_ul > li@html"
+    }
+  },
+  {
+    "bookSourceName": "17K小说网 · 网页免费",
+    "bookSourceUrl": "https://h5.17k.com#yj-free",
+    "bookSourceGroup": "阅境免费,男频,女频",
+    "bookSourceType": 0,
+    "enabled": true,
+    "searchUrl": "https://h5.17k.com/ck/search/list?page={{page}}&keyword={{key}}",
+    "ruleSearch": {
+      "bookList": "$.data.lists[*]",
+      "name": "$.bookName",
+      "author": "$.authorPenName",
+      "bookUrl": "$.id##^(\\d+)$##https://h5.17k.com/book/$1.html",
+      "coverUrl": "$.coverImg",
+      "intro": "$.introduction",
+      "kind": "$.bookCategory.name"
+    },
+    "ruleBookInfo": {
+      "tocUrl": ".bookList a.list@href"
+    },
+    "ruleToc": {
+      "chapterList": "dl.listCont dd:has(span.free) a.name",
+      "chapterName": "text",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": "#Context article p@text"
+    }
+  },
+  {
+    "bookSourceName": "潇湘书院 · 网页免费",
+    "bookSourceUrl": "https://www.xxsy.net#yj-free",
+    "bookSourceGroup": "阅境免费,女频",
+    "bookSourceType": 0,
+    "enabled": true,
+    "searchUrl": "https://www.xxsy.net/search/{{key}}",
+    "ruleSearch": {
+      "bookList": ".result-list li",
+      "name": "h4 > a@text",
+      "author": ".subtitle a.0@ownText",
+      "intro": ".detail@text",
+      "bookUrl": "h4 > a@href",
+      "coverUrl": "img@src"
+    },
+    "ruleBookInfo": {
+      "tocUrl": "a[href^=/chapterlist/]@href"
+    },
+    "ruleToc": {
+      "chapterList": ".profile-main li a[href^=/chapter/]:not(:has(svg))",
+      "chapterName": "title",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": "#content p@text"
+    }
+  }
+]

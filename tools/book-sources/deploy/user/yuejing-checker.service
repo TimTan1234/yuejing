@@ -1,0 +1,14 @@
+[Unit]
+Description=Yuejing source observation (read only)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/yuejing-checker
+ExecStart=%h/.local/share/yuejing-checker/current/runtime/bin/java -Xmx320m -XX:ActiveProcessorCount=2 -Duser.timezone=Asia/Shanghai -Djava.io.tmpdir=%h/.local/share/yuejing-checker/tmp -cp current/lib/* com.yuejing.checker.MainKt data
+TimeoutStartSec=25min
+UMask=0077
+Nice=10
+NoNewPrivileges=yes
+MemoryMax=640M
+TasksMax=96
+CPUQuota=100%

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Yuejing book source checks
+
+[Timer]
+OnCalendar=*-*-* 03:25:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

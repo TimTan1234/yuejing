@@ -9,12 +9,23 @@ import okhttp3.OkHttpClient
  * Blocking entry points. Calls for the same source run one at a time; calls for different sources run in parallel.
  * Each search starts a new chain for its source; cookies survive for the engine lifetime.
  */
-class SourceEngine(client: OkHttpClient, log: (String) -> Unit = {}) {
+class SourceEngine private constructor(client: OkHttpClient, log: (String) -> Unit, allowScripts: Boolean) {
+    constructor(client: OkHttpClient, log: (String) -> Unit = {}) : this(client, log, true)
+
+    companion object {
+        /** For unattended checks. Even expressions constructed from page data must not invoke Rhino. */
+        fun withoutScripts(client: OkHttpClient): SourceEngine = SourceEngine(client, {}, false)
+    }
+
     private val log = log
     private val network = SourceNetwork(client, log)
-    private val scripts: JsEngine = JsEngine(::fetchFromJs, network::cookie, log, respond = ::respondToJs, editCookie = network::editCookie)
-    private val urls = AnalyzeUrl(scripts::eval, log)
-    private val rules = AnalyzeRule(scripts::eval)
+    private val scripts = if (!allowScripts) null else JsEngine(::fetchFromJs, network::cookie, log, respond = ::respondToJs, editCookie = network::editCookie)
+    private fun evaluateScript(code: String, frame: RuleFrame): Any? {
+        val engine = scripts ?: throw SourceException("脚本已禁用")
+        return engine.eval(code, frame)
+    }
+    private val urls = AnalyzeUrl(::evaluateScript, log)
+    private val rules = AnalyzeRule(::evaluateScript)
     private val states = ConcurrentHashMap<String, SourceState>()
     private val locks = ConcurrentHashMap<String, ReentrantLock>()
 
