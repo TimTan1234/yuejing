@@ -103,4 +103,6 @@
     <string name="bookshelf_filter_count">%1$d 本</string>
     <string name="bookshelf_filter_clear">清除筛选</string>
     <string name="bookshelf_filter_empty">没有符合条件的书籍</string>
+    <string name="bookshelf_import_local">导入本地书</string>
+    <string name="bookshelf_go_featured">去精选</string>
 </resources>

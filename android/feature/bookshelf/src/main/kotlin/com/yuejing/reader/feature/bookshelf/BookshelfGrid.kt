@@ -37,10 +37,10 @@ import com.yuejing.reader.core.model.ShelfItem
 /**
  * 书架首页与分组详情共用的自适应列数计算（16dp 两侧留白，单本最小宽 96dp）。
  */
-internal fun computeBookshelfColumns(availableWidth: Dp, columnGap: Dp = 28.dp): Int =
-    ((availableWidth - 32.dp + columnGap) / (96.dp + columnGap))
+internal fun computeBookshelfColumns(availableWidth: Dp, columnGap: Dp = 28.dp, fontScale: Float = 1f): Int =
+    ((availableWidth - 32.dp + columnGap) / (96.dp * fontScale.coerceIn(1f, 1.5f) + columnGap))
         .toInt()
-        .coerceIn(if (availableWidth < 320.dp) 2 else 3, 8)
+        .coerceIn(if (availableWidth <= 320.dp || fontScale >= 1.25f) 2 else 3, 8)
 
 /**
  * 书架宫格的一行（按可用宽度调整列数，外边距 16dp、列间距 28dp，同一排封面顶边对齐）。

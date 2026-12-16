@@ -63,7 +63,11 @@ import kotlinx.serialization.Serializable
 object BookshelfRoute
 
 @Serializable
-data class LibraryRoute(val searchKeyword: String? = null, val manageSources: Boolean = false)
+data class LibraryRoute(
+    val searchKeyword: String? = null,
+    val manageSources: Boolean = false,
+    val importLocal: Boolean = false,
+)
 
 @Serializable
 object MineRoute
@@ -205,6 +209,8 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             ) {
                 composable<BookshelfRoute> {
                     BookshelfScreen(
+                        onImportLocal = { navController.navigate(LibraryRoute(importLocal = true)) },
+                        onDiscover = { navController.navigate(LibraryRoute()) },
                         onOpenBook = { navController.navigate(ReaderRoute(it)) },
                         onOpenDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
                     )
@@ -215,6 +221,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                         LibraryScreen(
                             initialSearchKeyword = route.searchKeyword,
                             manageSources = route.manageSources,
+                            importLocal = route.importLocal,
                             modifier = contentWidth,
                             onReadBook = { navController.navigate(ReaderRoute(it)) },
                             onOpenBookDetail = { bookId, rankedBookId ->

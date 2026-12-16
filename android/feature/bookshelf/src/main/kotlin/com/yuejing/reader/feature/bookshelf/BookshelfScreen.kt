@@ -48,7 +48,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -106,6 +110,8 @@ fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenDetails: (String) -> Unit = {},
+    onImportLocal: () -> Unit = {},
+    onDiscover: () -> Unit = {},
 ) {
     val viewModel: BookshelfViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -139,6 +145,8 @@ fun BookshelfScreen(
 
     BookshelfScreenContent(
         uiState = uiState,
+        onImportLocal = onImportLocal,
+        onDiscover = onDiscover,
         onToggleViewMode = viewModel::toggleViewMode,
         onSelectSortOrder = viewModel::setSortOrder,
         onSelectWallpaper = viewModel::setWallpaper,
@@ -186,6 +194,8 @@ internal fun BookshelfScreenContent(
     onToggleGroupSelection: (ShelfItem.GroupItem) -> Unit,
     onBookClick: (Book) -> Unit,
     onOpenDetails: (String) -> Unit = {},
+    onImportLocal: () -> Unit = {},
+    onDiscover: () -> Unit = {},
     onOpenGroup: (String) -> Unit,
     onCloseGroup: () -> Unit,
     onCreateGroupAndMove: (String, Collection<String>) -> Unit,
@@ -259,7 +269,7 @@ internal fun BookshelfScreenContent(
 
     BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         val gridWidth = if (isOverlayBar) maxWidth.coerceAtMost(YueJingSpacing.SubPageMaxWidth) else maxWidth
-        val columns = computeBookshelfColumns(gridWidth)
+        val columns = computeBookshelfColumns(gridWidth, fontScale = density.fontScale)
         val headerHeight = if (maxHeight < 420.dp) 168.dp else (maxWidth / 2f).coerceIn(224.dp, 264.dp)
         val gridRows = remember(uiState.shelfItems, columns) { uiState.shelfItems.chunked(columns) }
         val visibleGridRows = remember(filteredItems, columns) { filteredItems.chunked(columns) }
@@ -470,10 +480,10 @@ internal fun BookshelfScreenContent(
                             onEnterManageMode = onEnterManageMode,
                         )
                     }
-                    item(key = "shelf_filters") {
+                    if (uiState.shelfItems.isNotEmpty()) item(key = "shelf_filters") {
                         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(bottom = 8.dp)) {
                             Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                                Modifier.fillMaxWidth().selectableGroup().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 listOf("all", "reading", "updates", "finished").forEach { key ->
@@ -491,7 +501,7 @@ internal fun BookshelfScreenContent(
                                         modifier = Modifier
                                             .clip(androidx.compose.foundation.shape.CircleShape)
                                             .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable { shelfFilter = key }
+                                            .selectable(selected, role = Role.Tab) { shelfFilter = key }
                                             .padding(horizontal = 12.dp, vertical = 7.dp),
                                     )
                                 }
@@ -514,7 +524,9 @@ internal fun BookshelfScreenContent(
                                         .fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (uiState.shelfItems.isEmpty()) BookshelfEmptyContent() else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    if (uiState.shelfItems.isEmpty()) {
+                                        BookshelfEmptyContent(onImportLocal, onDiscover)
+                                    } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(stringResource(R.string.bookshelf_filter_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         TextButton(onClick = { shelfFilter = "all" }) { Text(stringResource(R.string.bookshelf_filter_clear)) }
                                     }
@@ -792,7 +804,10 @@ private fun BatchActionBottomBar(
 }
 
 @Composable
-private fun BookshelfEmptyContent() {
+private fun BookshelfEmptyContent(
+    onImportLocal: (() -> Unit)? = null,
+    onDiscover: (() -> Unit)? = null,
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -809,12 +824,17 @@ private fun BookshelfEmptyContent() {
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
-            Text(
-                text = stringResource(R.string.bookshelf_empty_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
+            if (onImportLocal != null && onDiscover != null) {
+                Button(onClick = onImportLocal) { Text(stringResource(R.string.bookshelf_import_local)) }
+                TextButton(onClick = onDiscover) { Text(stringResource(R.string.bookshelf_go_featured)) }
+            } else {
+                Text(
+                    text = stringResource(R.string.bookshelf_empty_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }

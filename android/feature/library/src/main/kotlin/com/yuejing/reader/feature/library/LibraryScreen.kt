@@ -95,6 +95,7 @@ fun LibraryScreen(
     onOpenBookDetail: (bookId: String?, rankedBookId: String?) -> Unit = { _, _ -> },
     initialSearchKeyword: String? = null,
     manageSources: Boolean = false,
+    importLocal: Boolean = false,
 ) {
     val viewModel: LibraryViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -149,7 +150,14 @@ fun LibraryScreen(
         }
     }
 
-    var toolsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var toolsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(importLocal) }
+    var pendingImport by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(importLocal) }
+    LaunchedEffect(pendingImport) {
+        if (pendingImport) {
+            pendingImport = false
+            launcher.launch(SUPPORTED_IMPORT_MIME_TYPES)
+        }
+    }
     var onlineSearchKeyword by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialSearchKeyword) }
     LaunchedEffect(manageSources) { if (manageSources) viewModel.openBookSources() }
     var onlineSearchSessionId by androidx.compose.runtime.saveable.rememberSaveable { mutableLongStateOf(0L) }

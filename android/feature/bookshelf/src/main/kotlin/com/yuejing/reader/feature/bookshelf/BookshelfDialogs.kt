@@ -69,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
@@ -104,7 +105,7 @@ internal fun FolderDetailSheet(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            val gridColumns = computeBookshelfColumns(maxWidth, columnGap = 14.dp)
+            val gridColumns = computeBookshelfColumns(maxWidth, columnGap = 14.dp, fontScale = LocalDensity.current.fontScale)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
