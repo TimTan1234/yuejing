@@ -36,15 +36,15 @@
     <string name="reader_brightness">窗口亮度</string>
     <string name="reader_brightness_system">跟随系统亮度</string>
     <string name="reader_brightness_auto">自动</string>
-    <string name="reader_settings_expand">更多排版</string>
-    <string name="reader_settings_collapse">收起排版</string>
+    <string name="reader_settings_expand">精调</string>
+    <string name="reader_settings_collapse">常用</string>
     <string name="reader_relayout_failed">排版更新失败，已保留当前阅读位置。</string>
     <string name="reader_settings_page_turn">翻页</string>
     <string name="reader_settings_page_turn_cover">覆盖</string>
     <string name="reader_settings_page_turn_scroll">上下滚动</string>
     <string name="reader_settings_page_turn_curl">仿真</string>
     <string name="reader_settings_coming_soon">即将支持</string>
-    <string name="reader_settings_more">更多设置</string>
+    <string name="reader_settings_more">更多</string>
 
     <!-- 主题名称 -->
     <string name="reader_theme_charcoal_dark">炭灰暗黑</string>
@@ -149,4 +149,14 @@
     <string name="reader_change_source_current">当前</string>
     <string name="reader_change_source_latest">最新：%1$s</string>
     <string name="reader_change_source_failed">换源失败</string>
+    <string name="reader_spacing">间距</string>
+    <string name="reader_spacing_compact">紧凑</string>
+    <string name="reader_spacing_standard">标准</string>
+    <string name="reader_spacing_relaxed">舒展</string>
+    <string name="reader_spacing_details">行距 %1$.2f 倍，段距 %2$.2f 字</string>
+    <string name="reader_paper_white">素白</string>
+    <string name="reader_paper_warm">暖纸</string>
+    <string name="reader_paper_green">浅绿</string>
+    <string name="reader_paper_dark">深灰</string>
+    <string name="reader_paper_black">纯黑</string>
 </resources>

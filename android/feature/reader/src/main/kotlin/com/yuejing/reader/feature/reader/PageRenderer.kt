@@ -684,29 +684,19 @@ internal class PageRenderer(
         batteryRatio: Float,
     ) {
         val footerPaint = cachedFooterPaint ?: return
-        val baseline = geometry.footerTopPx - footerFm.ascent
+        val textVisualHeight = footerFm.descent - footerFm.ascent
+        val top = minOf(geometry.footerTopPx, geometry.heightPx - textVisualHeight - 3f * geometry.density)
+        val baseline = top - footerFm.ascent
         val percentLabel = String.format(Locale.US, "%.1f%%", com.yuejing.reader.core.model.readingProgressDisplay(progressPercent).readerPercent)
-
-        // 左侧：翻页模式显示「页/总页 + 2.5em + 百分比%」；滚动模式仅显示「百分比%」
-        if (showPageNumber) {
-            val pageLabel = "$pageInChapter/$totalPagesInChapter"
-            canvas.drawText(pageLabel, geometry.leftMarginPx, baseline, footerPaint)
-            val pageLabelWidth = footerPaint.measureText(pageLabel)
-            val gap = footerPaint.textSize * 2.5f
-            canvas.drawText(percentLabel, geometry.leftMarginPx + pageLabelWidth + gap, baseline, footerPaint)
-        } else {
-            canvas.drawText(percentLabel, geometry.leftMarginPx, baseline, footerPaint)
-        }
 
         // 右侧：HH:mm + 电池图标，右边缘对齐 w - leftMargin
         val rightEdge = geometry.widthPx - geometry.leftMarginPx
-        val textVisualHeight = footerFm.descent - footerFm.ascent
         val batteryHeight = textVisualHeight * 0.72f
         val batteryWidth = batteryHeight * 1.95f
         val tipWidth = max(1.5f * geometry.density, batteryHeight * 0.14f)
         val tipGap = max(0.8f * geometry.density, 1f)
         val tipHeight = batteryHeight * 0.44f
-        val batteryCenterY = geometry.footerTopPx + textVisualHeight * 0.52f
+        val batteryCenterY = top + textVisualHeight * 0.52f
 
         val bodyRight = rightEdge - tipWidth - tipGap
         val bodyLeft = bodyRight - batteryWidth
@@ -745,7 +735,21 @@ internal class PageRenderer(
         // 时间（电池左侧空 0.75em）
         val timeGap = footerPaint.textSize * 0.75f
         val timeWidth = footerPaint.measureText(timeText)
-        canvas.drawText(timeText, bodyLeft - timeGap - timeWidth, baseline, footerPaint)
+        val timeLeft = bodyLeft - timeGap - timeWidth
+        val pageLabel = if (showPageNumber) "$pageInChapter/$totalPagesInChapter" else ""
+        val gap = footerPaint.textSize
+        val left = geometry.leftMarginPx
+        val pageWidth = footerPaint.measureText(pageLabel)
+        val percentWidth = footerPaint.measureText(percentLabel)
+        val showTime = left + percentWidth + gap <= timeLeft
+        val available = (if (showTime) timeLeft else bodyLeft) - gap - left
+        if (showPageNumber && pageWidth + gap + percentWidth <= available) {
+            canvas.drawText(pageLabel, left, baseline, footerPaint)
+            canvas.drawText(percentLabel, left + pageWidth + gap, baseline, footerPaint)
+        } else if (percentWidth <= available) {
+            canvas.drawText(percentLabel, left, baseline, footerPaint)
+        }
+        if (showTime) canvas.drawText(timeText, timeLeft, baseline, footerPaint)
     }
 
     private fun drawVolumeCover(

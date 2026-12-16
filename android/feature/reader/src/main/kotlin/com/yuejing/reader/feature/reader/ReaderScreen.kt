@@ -502,6 +502,7 @@ private fun ReaderContent(
             onSelectMarginStop = { marginDp ->
                 viewModel.updateSettingsThrottled { it.copy(horizontalMarginDp = marginDp) }
             },
+            onSelectSpacing = { viewModel.updateSettingsImmediate(it::applyTo) },
             onSelectLineHeightStop = { lineHeight ->
                 viewModel.updateSettingsThrottled { it.copy(lineHeightMultiplier = lineHeight) }
             },

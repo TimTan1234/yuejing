@@ -42,6 +42,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -811,6 +814,7 @@ internal fun ReaderSettingsBottomSheet(
     onDismiss: () -> Unit,
     onSelectMarginStop: (Float?) -> Unit,
     onSelectLineHeightStop: (Float) -> Unit,
+    onSelectSpacing: (ReadingSpacing) -> Unit,
     onFinishTypographyChange: () -> Unit,
     onSelectFont: (String) -> Unit,
     onImportFonts: (List<Uri>) -> Unit,
@@ -866,286 +870,273 @@ internal fun ReaderSettingsBottomSheet(
             contentColor = colors.text,
             secondaryContentColor = colors.secondaryText,
             dividerColor = colors.divider,
+            headerActions = {
+                TextButton(onClick = { showAdvanced = !showAdvanced }) {
+                    Text(stringResource(if (showAdvanced) R.string.reader_settings_collapse
+                        else R.string.reader_settings_expand), color = colors.text)
+                }
+                TextButton(onClick = onOpenMoreSettings) {
+                    Text(stringResource(R.string.reader_settings_more), color = colors.text)
+                }
+            },
         ) {
+            val quickScroll = rememberScrollState()
+            val advancedScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .verticalScroll(if (showAdvanced) advancedScroll else quickScroll)
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                ReaderBrightnessControl(windowBrightness, onWindowBrightnessChange, colors)
+                if (!showAdvanced) {
+                    ReaderBrightnessControl(windowBrightness, onWindowBrightnessChange, colors)
 
-                // 3. 字号：A−、当前值、A+（步进 0.5sp，14–32sp）
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_font_size),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.width(52.dp),
-                    )
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        StepButton(
-                            label = stringResource(R.string.reader_settings_font_decrease),
-                            enabled = settings.fontSizeSp > 14f,
-                            colors = colors,
-                            onClick = { onStepFontSize(-0.5f) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f", settings.fontSizeSp),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.text,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(48.dp),
-                        )
-                        StepButton(
-                            label = stringResource(R.string.reader_settings_font_increase),
-                            enabled = settings.fontSizeSp < 32f,
-                            colors = colors,
-                            onClick = { onStepFontSize(0.5f) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-
-                // 4. 主题：5 个圆形色块
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_theme),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.secondaryText,
-                        modifier = Modifier.width(52.dp),
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val presets = listOf(
-                            ReaderColorPreset.MINIMAL_WHITE,
-                            ReaderColorPreset.PARCHMENT,
-                            ReaderColorPreset.EYE_CARE_GREEN,
-                            ReaderColorPreset.CHARCOAL_DARK,
-                            ReaderColorPreset.AMOLED_BLACK,
-                        )
-                        for (preset in presets) {
-                            val selected = preset == settings.colorPreset
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(preset.backgroundArgb))
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) colors.accent else colors.divider,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable { onSelectTheme(preset) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = colors.accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-
-                CapsuleStepSlider(
-                    title = stringResource(R.string.reader_settings_line_height),
-                    leftLabel = stringResource(R.string.reader_settings_line_height_small),
-                    rightLabel = stringResource(R.string.reader_settings_line_height_large),
-                    stepCount = LINE_HEIGHT_STOPS.size,
-                    selectedIndex = lineHeightStopIndex,
-                    colors = colors,
-                    onSelectIndex = { idx -> onSelectLineHeightStop(LINE_HEIGHT_STOPS[idx]) },
-                    onSelectionFinished = onFinishTypographyChange,
-                )
-
-                TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                    Text(stringResource(if (showAdvanced) R.string.reader_settings_collapse
-                        else R.string.reader_settings_expand), color = colors.accent)
-                }
-                if (showAdvanced) {
-                CapsuleStepSlider(
-                    title = stringResource(R.string.reader_settings_margin),
-                    leftLabel = stringResource(R.string.reader_settings_margin_narrow),
-                    rightLabel = stringResource(R.string.reader_settings_margin_wide),
-                    stepCount = MARGIN_STOPS_DP.size,
-                    selectedIndex = marginStopIndex,
-                    colors = colors,
-                    onSelectIndex = { idx -> onSelectMarginStop(MARGIN_STOPS_DP[idx]) },
-                    onSelectionFinished = onFinishTypographyChange,
-                )
-
-                // 2. 字体两列圆角卡片网格（末尾为「＋ 导入字体」）
-                if (fontImportError != null) {
-                    Surface(
-                        color = colors.surfaceElevated,
-                        shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Text(
+                            text = stringResource(R.string.reader_settings_font_size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.secondaryText,
+                            modifier = Modifier.width(52.dp),
+                        )
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = fontImportError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.accent,
+                            StepButton(
+                                label = stringResource(R.string.reader_settings_font_decrease),
+                                enabled = settings.fontSizeSp > 14f,
+                                colors = colors,
+                                onClick = { onStepFontSize(-0.5f) },
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
-                                onClick = onDismissFontError,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.reader_fonts_delete_cancel),
-                                    color = colors.secondaryText,
-                                )
-                            }
+                            Text(
+                                text = String.format(Locale.US, "%.1f", settings.fontSizeSp),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.text,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(48.dp),
+                            )
+                            StepButton(
+                                label = stringResource(R.string.reader_settings_font_increase),
+                                enabled = settings.fontSizeSp < 32f,
+                                colors = colors,
+                                onClick = { onStepFontSize(0.5f) },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
-                }
 
-                val gridCells = remember(fonts) {
-                    fonts.map { FontGridCell.FontItem(it) } + FontGridCell.ImportAction
-                }
-                val rows = remember(gridCells) { gridCells.chunked(2) }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    for (rowCells in rows) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reader_settings_theme),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.secondaryText,
+                            modifier = Modifier.width(52.dp),
+                        )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            for (cell in rowCells) {
-                                when (cell) {
-                                    is FontGridCell.FontItem -> {
-                                        val font = cell.font
-                                        val selected = font.id == settings.fontId
-                                        val fontFamily = remember(font.id, font.filePath) {
-                                            FontFamily(fontManager.getTypeface(font.id, 400))
-                                        }
-                                        val shape = RoundedCornerShape(10.dp)
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .clip(shape)
-                                                .background(
-                                                    if (selected) {
-                                                        colors.accent.copy(alpha = 0.14f)
-                                                    } else {
-                                                        colors.surfaceElevated
-                                                    },
-                                                )
-                                                .border(
-                                                    width = if (selected) 1.dp else 0.5.dp,
-                                                    color = if (selected) colors.accent else colors.divider,
-                                                    shape = shape,
-                                                )
-                                                .combinedClickable(
-                                                    onClick = { onSelectFont(font.id) },
-                                                    onLongClick = {
-                                                        if (!font.isBuiltIn) {
-                                                            fontToDelete = font
-                                                        }
-                                                    },
-                                                )
-                                                .padding(horizontal = 16.dp),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            Text(
-                                                text = if (selected) "✓ ${font.displayName}" else font.displayName,
-                                                fontFamily = fontFamily,
-                                                fontSize = 14.sp,
-                                                color = if (selected) colors.accent else colors.text,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-
-                                    FontGridCell.ImportAction -> {
-                                        val shape = RoundedCornerShape(10.dp)
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .clip(shape)
-                                                .background(colors.surfaceElevated)
-                                                .border(0.5.dp, colors.divider, shape)
-                                                .clickable {
-                                                    fontPickerLauncher.launch(FONT_IMPORT_MIME_TYPES)
-                                                }
-                                                .padding(horizontal = 10.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = stringResource(R.string.reader_fonts_import),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = colors.secondaryText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                            val presets = listOf(
+                                ReaderColorPreset.MINIMAL_WHITE,
+                                ReaderColorPreset.PARCHMENT,
+                                ReaderColorPreset.EYE_CARE_GREEN,
+                                ReaderColorPreset.CHARCOAL_DARK,
+                                ReaderColorPreset.AMOLED_BLACK,
+                            )
+                            for (preset in presets) {
+                                val selected = preset == settings.colorPreset
+                                val name = stringResource(when (preset) {
+                                    ReaderColorPreset.MINIMAL_WHITE -> R.string.reader_paper_white
+                                    ReaderColorPreset.PARCHMENT -> R.string.reader_paper_warm
+                                    ReaderColorPreset.EYE_CARE_GREEN -> R.string.reader_paper_green
+                                    ReaderColorPreset.CHARCOAL_DARK -> R.string.reader_paper_dark
+                                    ReaderColorPreset.AMOLED_BLACK -> R.string.reader_paper_black
+                                })
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(preset.backgroundArgb))
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) colors.accent else colors.divider,
+                                            shape = CircleShape,
+                                        )
+                                        .semantics { contentDescription = name }
+                                        .selectable(selected, role = Role.RadioButton) { onSelectTheme(preset) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
                             }
-                            if (rowCells.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                    ReadingSpacingRow(settings, colors, onSelectSpacing)
+                } else {
+                    CapsuleStepSlider(
+                        title = stringResource(R.string.reader_settings_line_height),
+                        leftLabel = stringResource(R.string.reader_settings_line_height_small),
+                        rightLabel = stringResource(R.string.reader_settings_line_height_large),
+                        stepCount = LINE_HEIGHT_STOPS.size,
+                        selectedIndex = lineHeightStopIndex,
+                        colors = colors,
+                        onSelectIndex = { idx -> onSelectLineHeightStop(LINE_HEIGHT_STOPS[idx]) },
+                        onSelectionFinished = onFinishTypographyChange,
+                    )
+
+                    CapsuleStepSlider(
+                        title = stringResource(R.string.reader_settings_margin),
+                        leftLabel = stringResource(R.string.reader_settings_margin_narrow),
+                        rightLabel = stringResource(R.string.reader_settings_margin_wide),
+                        stepCount = MARGIN_STOPS_DP.size,
+                        selectedIndex = marginStopIndex,
+                        colors = colors,
+                        onSelectIndex = { idx -> onSelectMarginStop(MARGIN_STOPS_DP[idx]) },
+                        onSelectionFinished = onFinishTypographyChange,
+                    )
+
+                    // 2. 字体两列圆角卡片网格（末尾为「＋ 导入字体」）
+                    if (fontImportError != null) {
+                        Surface(
+                            color = colors.surfaceElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = fontImportError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.accent,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = onDismissFontError,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.reader_fonts_delete_cancel),
+                                        color = colors.secondaryText,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                }
+                    val gridCells = remember(fonts) {
+                        fonts.map { FontGridCell.FontItem(it) } + FontGridCell.ImportAction
+                    }
+                    val rows = remember(gridCells) { gridCells.chunked(2) }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        for (rowCells in rows) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                for (cell in rowCells) {
+                                    when (cell) {
+                                        is FontGridCell.FontItem -> {
+                                            val font = cell.font
+                                            val selected = font.id == settings.fontId
+                                            val fontFamily = remember(font.id, font.filePath) {
+                                                FontFamily(fontManager.getTypeface(font.id, 400))
+                                            }
+                                            val shape = RoundedCornerShape(10.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(shape)
+                                                    .background(
+                                                        if (selected) {
+                                                            colors.accent.copy(alpha = 0.14f)
+                                                        } else {
+                                                            colors.surfaceElevated
+                                                        },
+                                                    )
+                                                    .border(
+                                                        width = if (selected) 1.dp else 0.5.dp,
+                                                        color = if (selected) colors.accent else colors.divider,
+                                                        shape = shape,
+                                                    )
+                                                    .combinedClickable(
+                                                        onClick = { onSelectFont(font.id) },
+                                                        onLongClick = {
+                                                            if (!font.isBuiltIn) {
+                                                                fontToDelete = font
+                                                            }
+                                                        },
+                                                    )
+                                                    .padding(horizontal = 16.dp),
+                                                contentAlignment = Alignment.CenterStart,
+                                            ) {
+                                                Text(
+                                                    text = if (selected) "✓ ${font.displayName}" else font.displayName,
+                                                    fontFamily = fontFamily,
+                                                    fontSize = 14.sp,
+                                                    color = if (selected) colors.accent else colors.text,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
 
-                HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
-
-                // 6. 更多设置
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenMoreSettings)
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.reader_settings_more),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.text,
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = colors.secondaryText,
-                    )
+                                        FontGridCell.ImportAction -> {
+                                            val shape = RoundedCornerShape(10.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(shape)
+                                                    .background(colors.surfaceElevated)
+                                                    .border(0.5.dp, colors.divider, shape)
+                                                    .clickable {
+                                                        fontPickerLauncher.launch(FONT_IMPORT_MIME_TYPES)
+                                                    }
+                                                    .padding(horizontal = 10.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.reader_fonts_import),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = colors.secondaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (rowCells.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1245,6 +1236,56 @@ internal fun ReaderPageTurnBottomSheet(
                     }
                 }
 
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingSpacingRow(
+    settings: ReaderSettings,
+    colors: ReaderPanelColors,
+    onSelect: (ReadingSpacing) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            stringResource(R.string.reader_spacing),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.secondaryText,
+            modifier = Modifier.width(52.dp),
+        )
+        Row(
+            modifier = Modifier.weight(1f).selectableGroup()
+                .clip(RoundedCornerShape(24.dp)).background(colors.surfaceElevated),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReadingSpacing.entries.forEach { preset ->
+                val selected = preset.matches(settings)
+                val label = stringResource(when (preset) {
+                    ReadingSpacing.COMPACT -> R.string.reader_spacing_compact
+                    ReadingSpacing.STANDARD -> R.string.reader_spacing_standard
+                    ReadingSpacing.RELAXED -> R.string.reader_spacing_relaxed
+                })
+                val description = stringResource(R.string.reader_spacing_details, preset.line, preset.paragraph)
+                Box(
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .selectable(selected, role = Role.RadioButton) { onSelect(preset) }
+                        .semantics { stateDescription = description }
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = colors.text,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) colors.background else Color.Transparent)
+                            .then(if (selected) Modifier.border(1.dp, colors.accent, RoundedCornerShape(20.dp)) else Modifier)
+                            .padding(vertical = 6.dp),
+                    )
+                }
             }
         }
     }
