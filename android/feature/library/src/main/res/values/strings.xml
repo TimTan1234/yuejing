@@ -372,4 +372,7 @@
     <string name="dao_source_link">章节信息来自 DaoSearch · 查看作品 ↗</string>
     <string name="detail_same_category">同类作品推荐</string>
     <string name="detail_same_board">同榜作品推荐</string>
+    <string name="discovery_all_platforms">全平台</string>
+    <string name="discovery_search_sources">使用普通书源搜索</string>
+    <string name="discovery_clear_filters">清除筛选</string>
 </resources>

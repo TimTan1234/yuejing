@@ -332,6 +332,7 @@ private fun DiscoveryPlatformContent(
             listOf("platform_empty_offline")
         isResultMode -> buildList {
             if (uiState.lastRefreshFailed) add("refresh_warning")
+            if (rows.isEmpty()) add("empty_results")
             addAll(rows.map { "book:${it.compositeId}" })
         }
         else -> buildList {
@@ -436,6 +437,13 @@ private fun DiscoveryPlatformContent(
         }
     }
     val keyboardController = LocalSoftwareKeyboardController.current
+    fun searchBySource() {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        keyboardController?.hide()
+        vm.recordSearch(trimmed)
+        onSearchSources(trimmed)
+    }
     val exitResultMode: () -> Unit = {
         keyboardController?.hide()
         query = ""
@@ -449,102 +457,108 @@ private fun DiscoveryPlatformContent(
     val metaSeparator = stringResource(R.string.discovery_meta_separator)
 
     Column(Modifier.fillMaxSize().background(tokens.pageBackground)) {
-        // 顶栏：胶囊搜索框（占位文字轮播书名）+ 图标文字书库入口
-        if (!isCompactTopBar) Row(
-            Modifier
-                .fillMaxWidth()
-                .background(tokens.pageBackground)
-                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        if (!isCompactTopBar) BoxWithConstraints(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         ) {
-            BasicTextField(
-                value = query,
-                onValueChange = { query = it; expanded = "" },
-                modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
-                    .onFocusChanged { state ->
-                        searchFocused = state.isFocused
-                        if (state.isFocused) expandSearchFromCompact = false
-                    },
-                singleLine = true,
-                textStyle = TextStyle(color = colors.onSurface, fontSize = 14.sp),
-                cursorBrush = Brush.linearGradient(listOf(colors.primary, colors.primary)),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = {
-                    val trimmed = query.trim()
-                    if (trimmed.isNotEmpty()) {
-                        keyboardController?.hide()
-                        vm.recordSearch(trimmed)
-                        onSearchSources(trimmed)
-                    }
-                }),
-                decorationBox = { innerTextField ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
-                            .background(tokens.cardSurface, CircleShape)
-                            .padding(horizontal = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = null,
-                            tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.weight(1f)) {
-                            if (query.isEmpty()) {
-                                val hint = stringResource(R.string.discovery_search_placeholder)
-                                Text(hint, fontSize = 14.sp, color = colors.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            innerTextField()
+            val split = maxWidth < 310.dp || LocalDensity.current.fontScale >= 1.25f
+            val actions: @Composable () -> Unit = {
+                TextButton(onClick = { keyboardController?.hide(); showInsights = true }) { Text(stringResource(R.string.discovery_all_platforms)) }
+                if (uiState.recentSearches.isNotEmpty() && (searchFocused || recentSearchMenuOpen)) {
+                    Box {
+                        TextButton(onClick = { recentSearchMenuOpen = true }) {
+                            Text(stringResource(R.string.discovery_recent_searches), maxLines = 1)
                         }
-                    }
-                },
-            )
-            TextButton(onClick = { keyboardController?.hide(); showInsights = true }) { Text("全平台") }
-            if (uiState.recentSearches.isNotEmpty() && (searchFocused || recentSearchMenuOpen)) {
-                Box {
-                    TextButton(onClick = { recentSearchMenuOpen = true }) {
-                        Text(stringResource(R.string.discovery_recent_searches), maxLines = 1)
-                    }
-                    DropdownMenu(expanded = recentSearchMenuOpen, onDismissRequest = { recentSearchMenuOpen = false }) {
-                        uiState.recentSearches.forEach { recent ->
+                        DropdownMenu(expanded = recentSearchMenuOpen, onDismissRequest = { recentSearchMenuOpen = false }) {
+                            uiState.recentSearches.forEach { recent ->
+                                DropdownMenuItem(
+                                    text = { Text(recent, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    onClick = {
+                                        query = recent
+                                        category = ""
+                                        expanded = ""
+                                        recentSearchMenuOpen = false
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text(recent, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                onClick = {
-                                    query = recent
-                                    category = ""
-                                    expanded = ""
-                                    recentSearchMenuOpen = false
-                                },
+                                text = { Text(stringResource(R.string.discovery_clear_recent_searches)) },
+                                onClick = { vm.clearRecentSearches(); recentSearchMenuOpen = false },
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.discovery_clear_recent_searches)) },
-                            onClick = { vm.clearRecentSearches(); recentSearchMenuOpen = false },
-                        )
                     }
                 }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = YueJingSpacing.MinTouchTarget)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            keyboardController?.hide()
+                            onLibrary()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = stringResource(R.string.discovery_library_entry),
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    if (!searchFocused || uiState.recentSearches.isEmpty()) Text(
+                        text = stringResource(R.string.discovery_library_entry),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurface,
+                    )
+                }
             }
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable {
-                        keyboardController?.hide()
-                        onLibrary()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Menu,
-                    contentDescription = stringResource(R.string.discovery_library_entry),
-                    tint = colors.onSurface,
-                    modifier = Modifier.size(18.dp),
-                )
-                if (!searchFocused || uiState.recentSearches.isEmpty()) Text(
-                    text = stringResource(R.string.discovery_library_entry),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurface,
-                )
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it; expanded = "" },
+                        modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
+                            .onFocusChanged { state ->
+                                searchFocused = state.isFocused
+                                if (state.isFocused) expandSearchFromCompact = false
+                            },
+                        singleLine = true,
+                        textStyle = TextStyle(color = colors.onSurface, fontSize = 14.sp),
+                        cursorBrush = Brush.linearGradient(listOf(colors.primary, colors.primary)),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = {
+                            searchBySource()
+                        }),
+                        decorationBox = { innerTextField ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = YueJingSpacing.MinTouchTarget)
+                                    .background(tokens.cardSurface, CircleShape)
+                                    .padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Default.Search, contentDescription = null,
+                                    tint = colors.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.weight(1f)) {
+                                    if (query.isEmpty()) {
+                                        val hint = stringResource(R.string.discovery_search_placeholder)
+                                        Text(hint, fontSize = 14.sp, color = colors.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    innerTextField()
+                                }
+                            }
+                        },
+                    )
+                    if (!split) actions()
+                }
+                if (split) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
+                    ) { actions() }
+                }
             }
         }
 
@@ -814,12 +828,23 @@ private fun DiscoveryPlatformContent(
                     item(key = "refresh_warning") { DiscoveryRefreshWarning(vm::refresh) }
                 }
                 if (rows.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.discovery_empty_search),
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                        )
+                    item(key = "empty_results") {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(stringResource(R.string.discovery_empty_search), color = colors.onSurfaceVariant)
+                            if (query.isNotBlank()) {
+                                Button(onClick = ::searchBySource) {
+                                    Text(stringResource(R.string.discovery_search_sources))
+                                }
+                            }
+                            TextButton(onClick = exitResultMode) {
+                                Text(stringResource(if (filtering) R.string.discovery_clear_filters
+                                    else R.string.discovery_back_to_featured))
+                            }
+                        }
                     }
                 }
                 itemsIndexed(rows, key = { _, book -> "book:${book.compositeId}" }) { index, book ->
