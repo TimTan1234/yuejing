@@ -33,6 +33,7 @@ internal fun InsightPanel(
     onDismiss: () -> Unit, onSources: (String) -> Unit,
 ) {
     var authorized by remember { mutableStateOf(api.session.isNotEmpty()) }
+    var rejected by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf(initialQuery.take(100)) }
     var author by rememberSaveable { mutableStateOf(authorSearch) }
@@ -44,13 +45,24 @@ internal fun InsightPanel(
     } }
     val current = stack.lastOrNull()
     fun back() {
-        if (stack.size > (if (initialBook == null && initialInsight == null) 0 else 1)) stack.removeAt(stack.lastIndex) else onDismiss()
+        if (authorized && stack.size > (if (initialBook == null && initialInsight == null) 0 else 1)) stack.removeAt(stack.lastIndex) else onDismiss()
     }
     fun submit() {
         submitted = query.trim()
         submittedAuthor = author
     }
-    val unauthorized = { api.session = ""; authorized = false; password = "" }
+    fun disconnect(invalid: Boolean) {
+        api.session = ""
+        authorized = false
+        password = ""
+        rejected = invalid
+    }
+    val unauthorized = { disconnect(true) }
+    val searchSources = {
+        val keyword = initialBook?.title ?: initialInsight?.title ?: query
+        onDismiss()
+        onSources(keyword.trim())
+    }
     Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
@@ -58,25 +70,32 @@ internal fun InsightPanel(
                     TextButton(onClick = ::back) { Text("返回") }
                     Text(if (current == null) "全平台搜书" else "作品口碑与推荐",
                         Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    if (authorized) TextButton(onClick = unauthorized) { Text("断开") }
+                    if (authorized) TextButton(onClick = { disconnect(false) }) { Text("断开") }
                 }
-                if (api.serverHost == null) {
-                    Text("未配置 HTTPS 目录服务。请先在构建配置中设置 catalogUrl。")
-                    if (initialQuery.isNotBlank()) {
-                        TextButton(onClick = { onDismiss(); onSources(initialQuery) }) {
-                            Text("返回普通书源搜索")
+                if (api.serverHost == null || !authorized) {
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (api.serverHost == null) {
+                            Text("当前版本未连接全平台搜索服务。你可以使用已启用的书源搜索书名或作者。")
+                        } else {
+                            Text("访问码由阅境服务管理员提供。普通书源搜索无需访问码。")
+                            Text("服务地址  ${api.serverHost}\n访问码仅在本次应用进程内保留，请勿输入 DaoSearch API 密钥。",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(password, { password = it.trim(); rejected = false },
+                                label = { Text("阅境访问码") }, isError = rejected,
+                                visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                                modifier = Modifier.fillMaxWidth())
+                            if (rejected) Text(InsightProblem.ACCESS.message, color = MaterialTheme.colorScheme.error)
+                            Button(onClick = { api.session = password; password = ""; authorized = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = password.length >= 24 && !password.startsWith("ds_") &&
+                                    password.all { it.code in 33..126 }) { Text("继续") }
                         }
-                    }
-                } else if (!authorized) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("连接阅境服务 · ${api.serverHost}", style = MaterialTheme.typography.headlineSmall)
-                        Text("输入自建服务访问码，仅在本次应用进程内保留。请勿输入 DaoSearch API 密钥。", Modifier.padding(vertical = 12.dp))
-                        OutlinedTextField(password, { password = it.trim() }, label = { Text("阅境访问码") },
-                            visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                            modifier = Modifier.fillMaxWidth())
-                        Button(onClick = { api.session = password; password = ""; authorized = true },
-                            enabled = password.length >= 24 && !password.startsWith("ds_") &&
-                                password.all { it.code in 33..126 }) { Text("继续") }
+                        OutlinedButton(onClick = searchSources, modifier = Modifier.fillMaxWidth()) {
+                            Text("使用普通书源搜索")
+                        }
                     }
                 } else if (current == null) {
                     Row {
@@ -95,7 +114,7 @@ internal fun InsightPanel(
                         Text("跨起点、晋江、番茄等 11 家平台检索。选书后可查看口碑和相似作品，或继续查找正文书源。",
                             Modifier.padding(vertical = 18.dp))
                     } else key(submitted, submittedAuthor) {
-                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                             Text("结果 · $submitted", Modifier.padding(vertical = 12.dp))
                             LoadInsights(api, "search", mapOf("query" to submitted,
                                 "mode" to if (submittedAuthor) "author" else "q"), unauthorized) {
@@ -103,6 +122,7 @@ internal fun InsightPanel(
                             }
                         }
                     }
+                    TextButton(onClick = searchSources) { Text("使用普通书源搜索") }
                 } else key(current) {
                     val args = mapOf("source" to current.source, "id" to current.id)
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -141,7 +161,6 @@ private fun LoadInsights(
     var response by remember { mutableStateOf<InsightResponse?>(null) }
     var error by remember { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
-    val context = LocalContext.current
     LaunchedEffect(action, args, attempt) {
         error = ""
         try {
@@ -149,16 +168,8 @@ private fun LoadInsights(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = when ((e as? InsightFailure)?.status) {
-                401 -> {
-                    Toast.makeText(context, "访问码无效，请重新输入", Toast.LENGTH_SHORT).show()
-                    unauthorized()
-                    ""
-                }
-                0, 404 -> "阅境服务尚未配置或接口未启用"
-                429 -> "服务繁忙或额度不足，请稍后再试"
-                else -> "加载失败，请检查网络或服务状态"
-            }
+            val problem = insightProblem(e)
+            if (problem == InsightProblem.ACCESS) unauthorized() else error = problem.message
         }
     }
     val result = response
