@@ -37,7 +37,14 @@ class ChapterTypesetter(
                         val indent = if (!isTitle && firstLine && spec.firstLineIndent) 2f * spec.bodyFontPx else 0f
                         val fit = lineEnd(text, start, advances, spacing, indent, breaks, halfEm)
                         val end = if (isTitle) balanceTitle(text, start, fit, advances, breaks)
-                            else avoidSingleTail(text, start, fit, breaks)
+                            else if (fit < text.length && text[fit] in "…—" &&
+                                (fit until text.length).all { text[it] in "…—" || text[it] in FORBIDDEN_LINE_START }) {
+                                val borrow = (fit - 1 downTo start + 1).firstOrNull {
+                                    breaks[it] && permitsBreak(text, it) && text[it].isLetterOrDigit()
+                                }
+                                if (borrow != null && lineEnd(text, borrow, advances, spacing, 0f, breaks, halfEm) == text.length)
+                                    borrow else fit
+                            } else avoidSingleTail(text, start, fit, breaks)
                         val top = pages.place(height, if (firstLine) gap else 0f, block.rawStart + start)
                         val line = makeLine(
                             text, start, end, advances, spacing, indent, isTitle, halfEm,
