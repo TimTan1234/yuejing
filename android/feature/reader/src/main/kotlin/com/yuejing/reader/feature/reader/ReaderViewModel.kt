@@ -71,7 +71,6 @@ internal enum class ReaderPanel {
     NONE,
     TOC,
     SETTINGS,
-    PAGE_TURN,
     MORE_SETTINGS,
     TAP_ZONES,
     SEARCH,
@@ -625,7 +624,7 @@ internal class ReaderViewModel @Inject constructor(
                 }
                 true
             }
-            ReaderPanel.SETTINGS, ReaderPanel.PAGE_TURN, ReaderPanel.TOC -> {
+            ReaderPanel.SETTINGS, ReaderPanel.TOC -> {
                 _uiState.update { it.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false) }
                 true
             }

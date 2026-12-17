@@ -79,6 +79,7 @@ private fun ReaderContent(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     ReaderWindowBrightnessEffect(activity?.window)
+    ReaderKeepScreenOnEffect(uiState.settings.keepScreenOn)
 
     val panelColors = remember(uiState.settings.colorPreset) {
         ReaderPanelColors.from(uiState.settings.colorPreset)
@@ -417,7 +418,6 @@ private fun ReaderContent(
                 onJumpToChapter = viewModel::jumpToChapter,
                 onOpenToc = { openPanel(ReaderPanel.TOC) },
                 onToggleDayNight = viewModel::toggleDayNight,
-                onOpenPageTurn = { openPanel(ReaderPanel.PAGE_TURN) },
                 onOpenSettings = { openPanel(ReaderPanel.SETTINGS) },
             )
         }
@@ -481,15 +481,6 @@ private fun ReaderContent(
             onResetTypography = viewModel::resetTypography,
         )
     }
-    if (uiState.activePanel == ReaderPanel.PAGE_TURN) {
-        ReaderPageTurnBottomSheet(
-            mode = uiState.settings.pageTurnMode,
-            colors = panelColors,
-            onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
-            onSelectPageTurnMode = viewModel::selectPageTurnMode,
-        )
-    }
-
     // 半屏面板：「文字设置」
     if (uiState.activePanel == ReaderPanel.SETTINGS) {
         ReaderSettingsBottomSheet(
@@ -505,6 +496,7 @@ private fun ReaderContent(
             onSelectMarginStop = { marginDp ->
                 viewModel.updateSettingsThrottled { it.copy(horizontalMarginDp = marginDp) }
             },
+            onSelectPageTurnMode = viewModel::selectPageTurnMode,
             onSelectSpacing = { viewModel.updateSettingsImmediate(it::applyTo) },
             onSelectLineHeightStop = { lineHeight ->
                 viewModel.updateSettingsThrottled { it.copy(lineHeightMultiplier = lineHeight) }

@@ -33,6 +33,7 @@ data class ReaderSettings(
     val colorPreset: ReaderColorPreset = ReaderColorPreset.CHARCOAL_DARK,
     val pageTurnMode: PageTurnMode = PageTurnMode.COVER,
     val localOverride: Boolean = false,
+    val keepScreenOn: Boolean = false,
     val volumeKeyTurn: Boolean = true,
     val volumeKeyReversed: Boolean = false,
     val tapZoneMode: TapZoneMode = TapZoneMode.STANDARD,
