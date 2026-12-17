@@ -239,3 +239,24 @@ data class OnlineBookEntity(
     @ColumnInfo(defaultValue = "0")
     val newChapterCount: Int = 0,
 )
+
+@Entity(
+    tableName = "book_metadata",
+    foreignKeys = [
+        ForeignKey(
+            entity = BookEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["bookId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class BookMetadataEntity(
+    @PrimaryKey val bookId: String,
+    val platform: String,
+    val platformBookId: String,
+    val intro: String?,
+    val category: String?,
+    val status: String?,
+    val fetchedAt: Long,
+)

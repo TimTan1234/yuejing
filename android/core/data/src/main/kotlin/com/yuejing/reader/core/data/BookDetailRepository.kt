@@ -2,16 +2,23 @@ package com.yuejing.reader.core.data
 
 import com.yuejing.reader.core.database.BookDao
 import com.yuejing.reader.core.database.BookFileDao
+import com.yuejing.reader.core.database.BookMetadataEntity
 import com.yuejing.reader.core.database.BookSourceDao
 import com.yuejing.reader.core.database.ChapterDao
 import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.asModel
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.model.sourceKindLabels
+import com.yuejing.reader.core.model.sourceStatus
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 
 @Singleton
 class BookDetailRepository @Inject constructor(
@@ -22,6 +29,10 @@ class BookDetailRepository @Inject constructor(
     private val progressDao: ReadingProgressDao,
     private val sourceDao: BookSourceDao,
 ) {
+    fun observeDetail(bookId: String) = bookDao.observeMetadata(bookId)
+        .distinctUntilChanged()
+        .map { metadata -> load(bookId, metadata) }
+
     suspend fun findOnShelf(title: String, author: String): ShelfBookDetail? {
         if (author.isBlank()) return null
         val hit = bookDao.getAll().singleOrNull {
@@ -31,18 +42,23 @@ class BookDetailRepository @Inject constructor(
     }
 
     /** Returns null when the book does not exist or has been removed from the shelf. */
-    suspend fun load(bookId: String): ShelfBookDetail? {
+    suspend fun load(bookId: String): ShelfBookDetail? = observeDetail(bookId).first()
+
+    private suspend fun load(bookId: String, metadata: BookMetadataEntity?): ShelfBookDetail? {
         val book = bookDao.getById(bookId)?.takeIf { !it.isDeleted } ?: return null
         val chapterCount = chapterDao.countByBookId(bookId)
         val progress = progressDao.getByBookKey(book.bookKey)
         val online = if (book.sourceType == SourceType.BOOK_SOURCE) onlineBookDao.getByBookId(bookId) else null
         val file = if (online == null) bookFileDao.getByBookId(bookId) else null
+        val fields = detailFields(online?.intro, online?.kind, metadata)
         return ShelfBookDetail(
             book = book.asModel(),
             coverPath = online?.coverPath ?: file?.coverPath,
             coverUrl = online?.coverUrl,
-            intro = online?.intro?.takeIf { it.isNotBlank() },
-            kind = online?.kind?.takeIf { it.isNotBlank() },
+            intro = fields.intro,
+            kind = fields.category,
+            status = fields.status,
+            metadataPlatform = fields.platform,
             sourceName = online?.let { sourceDao.getById(it.sourceId)?.name },
             chapterCount = chapterCount,
             lastChapterTitle = online?.lastChapter?.takeIf { it.isNotBlank() } ?: chapterDao.getLastByBookId(bookId)?.title,
@@ -63,4 +79,26 @@ class BookDetailRepository @Inject constructor(
         return chapterDao.getByIndexRange(bookId, (currentIndex - 1).coerceAtLeast(0), currentIndex + 1)
             .map { it.asModel() }
     }
+}
+
+internal data class DetailFields(
+    val intro: String?,
+    val category: String?,
+    val status: String?,
+    val platform: DiscoveryPlatform?,
+)
+
+internal fun detailFields(intro: String?, kind: String?, metadata: BookMetadataEntity?): DetailFields {
+    val labels = sourceKindLabels(kind)
+    val category = labels.filterNot(::sourceStatus).joinToString("、").ifBlank { null }
+    val status = labels.firstOrNull(::sourceStatus)
+    var used = false
+    fun choose(source: String?, extra: String?) = source?.takeIf(String::isNotBlank)
+        ?: extra?.takeIf(String::isNotBlank)?.also { used = true }
+    return DetailFields(
+        choose(intro, metadata?.intro),
+        choose(category, metadata?.category),
+        choose(status, metadata?.status),
+        if (used) DiscoveryPlatform.fromId(metadata?.platform) else null,
+    )
 }

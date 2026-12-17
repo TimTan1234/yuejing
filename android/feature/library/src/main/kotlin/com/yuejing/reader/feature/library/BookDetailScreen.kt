@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.model.sourceKindLabels
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -221,7 +222,12 @@ fun BookDetailScreen(
 
             else -> {
                 val shelfDetail = uiState.shelfDetail
-                val rankedDetail = uiState.rankedDetail
+                val rankedDetail = uiState.rankedDetail?.let { ranked ->
+                    ranked.copy(book = ranked.book.copy(
+                        category = shelfDetail?.kind ?: ranked.book.category,
+                        status = shelfDetail?.status ?: ranked.book.status,
+                    ))
+                }
 
                 val title = shelfDetail?.book?.title ?: rankedDetail!!.book.title
                 val author = shelfDetail?.book?.author ?: rankedDetail!!.book.author
@@ -296,6 +302,17 @@ fun BookDetailScreen(
                             if (cleanedIntro.isNotBlank()) item(key = "intro") {
                                 HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
                                 DetailIntroSection(intro = cleanedIntro)
+                            }
+                            shelfDetail.metadataPlatform?.let { platform ->
+                                item(key = "metadata_source") {
+                                    Text(
+                                        stringResource(if (platform == com.yuejing.reader.core.model.DiscoveryPlatform.JJWXC)
+                                            R.string.metadata_jinjiang else R.string.metadata_other),
+                                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             if (shelfDetail.chapterCount > 0) {
                                 item(key = "toc_preview") {
@@ -894,10 +911,8 @@ private fun buildUnreadMetaTokens(
     rankedDetail: RankedBookDetail?,
 ): List<String> {
     if (shelfDetail != null) {
-        // The board section below already shows better tags and status for ranked books.
-        return if (shelfDetail.book.sourceType == SourceType.BOOK_SOURCE && rankedDetail == null) {
-            sourceKindLabels(shelfDetail.kind).take(3)
-        } else emptyList()
+        val categories = sourceKindLabels(shelfDetail.kind ?: rankedDetail?.book?.category).take(2)
+        return categories + listOfNotNull(shelfDetail.status?.takeIf { rankedDetail == null })
     }
     if (rankedDetail != null) {
         return listOfNotNull(

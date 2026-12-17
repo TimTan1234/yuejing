@@ -235,8 +235,9 @@ class BackupRepository @Inject constructor(
                 shelfGroupDao.getAll().map { it.toDto() }, pack.groups, { it.id }, { it.updatedAt },
             )
             val groupIds = (shelfGroupDao.getAll().map { it.id } + pack.groups.map { it.id }).toSet()
+            val existingBooks = bookDao.getAll()
             val bookMerge = BackupMerge.mergeBooks(
-                bookDao.getAll().map { it.toDto() }, pack.books, { it in pack.bookFiles },
+                existingBooks.map { it.toDto() }, pack.books, { it in pack.bookFiles },
             )
             val sessionKeyToId = sessionDao.getAll().associate { Triple(it.bookKey, it.dateEpochDay, it.deviceId) to it.id }
             val sessions = pack.sessions.map { s ->
@@ -253,6 +254,10 @@ class BackupRepository @Inject constructor(
                 highlightDao.getAll().map { it.toDto() }, pack.highlights, { it.id }, { it.updatedAt },
             )
             shelfGroupDao.upsertAll(groupMerge.upserts.map { it.toEntity() })
+            val byId = existingBooks.associateBy { it.id }
+            bookMerge.upserts.forEach { restored ->
+                byId[restored.id]?.let { bookDao.invalidateIfRenamed(it, restored.title, restored.author) }
+            }
             bookDao.upsertAll(
                 bookMerge.upserts.map { b -> (if (b.groupId != null && b.groupId !in groupIds) b.copy(groupId = null) else b).toEntity() },
             )

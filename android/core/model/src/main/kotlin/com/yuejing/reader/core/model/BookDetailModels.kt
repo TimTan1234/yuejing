@@ -33,6 +33,8 @@ data class ShelfBookDetail(
     /** Persisted chapter index clamped to available chapters, or null when no ReadingProgress exists. */
     val progressChapterIndex: Int?,
     val newChapterCount: Int,
+    val status: String? = null,
+    val metadataPlatform: DiscoveryPlatform? = null,
 ) {
     fun readingProgressState(): BookReadingProgressState {
         return readingProgressDisplay(
@@ -42,3 +44,14 @@ data class ShelfBookDetail(
         ).state
     }
 }
+
+private val kindSeparator = Regex("""[,，、/|·\s]+""")
+
+/** Book sources pack categories, status, word counts and update times into one field. Keep only the words. */
+fun sourceKindLabels(kind: String?): List<String> = kind.orEmpty().split(kindSeparator)
+    .filter { label -> label.any(Char::isLetter) && label.none(Char::isDigit) }
+    .distinct()
+
+fun sourceStatus(label: String): Boolean = label in setOf(
+    "连载", "连载中", "完结", "已完结", "完本", "已完本", "已完成", "暂停", "暂停更新", "断更",
+)

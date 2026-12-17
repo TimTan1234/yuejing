@@ -283,6 +283,13 @@ class OnlineBookRepositoryTest {
 }
 
 internal class FakeBookDao : BookDao {
+    val metadata = mutableMapOf<String, com.yuejing.reader.core.database.BookMetadataEntity>()
+    override suspend fun saveMetadata(metadata: com.yuejing.reader.core.database.BookMetadataEntity) {
+        this.metadata[metadata.bookId] = metadata
+    }
+    override fun observeMetadata(id: String) = kotlinx.coroutines.flow.flowOf(metadata[id])
+    override fun observeMetadataIds() = kotlinx.coroutines.flow.flowOf(metadata.keys.toList())
+    override suspend fun clearMetadata(id: String) { metadata.remove(id) }
     val rows = mutableListOf<BookEntity>()
     override suspend fun insert(entity: BookEntity) { rows += entity }
     override suspend fun update(entity: BookEntity) { rows[rows.indexOfFirst { it.id == entity.id }] = entity }

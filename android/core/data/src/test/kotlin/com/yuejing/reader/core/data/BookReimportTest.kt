@@ -26,6 +26,12 @@ class BookReimportTest {
             val renamed = TxtParser.parse(file, "《新书名》作者：某人.txt")
 
             val restored = book.reimportedFrom(renamed, now = 2)
+            kotlinx.coroutines.runBlocking {
+                val dao = FakeBookDao()
+                dao.saveMetadata(com.yuejing.reader.core.database.BookMetadataEntity(book.id, "jjwxc", "12345", "旧", null, null, 1))
+                dao.invalidateIfRenamed(book, restored.title, restored.author)
+                assertFalse(dao.metadata.containsKey(book.id))
+            }
             assertEquals("新书名", restored.title)
             assertEquals("某人", restored.author)
             assertEquals(renamed.chapters.size, restored.totalChapters)

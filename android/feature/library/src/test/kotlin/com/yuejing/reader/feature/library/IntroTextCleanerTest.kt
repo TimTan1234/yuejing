@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.model.sourceKindLabels
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

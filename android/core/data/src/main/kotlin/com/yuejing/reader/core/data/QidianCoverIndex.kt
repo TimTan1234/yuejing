@@ -33,7 +33,7 @@ internal class QidianCoverIndex @Inject constructor(
         .followRedirects(false)
         .build()
 
-    suspend fun lookup(title: String, author: String, searchMobile: Boolean): Set<String> {
+    suspend fun lookup(title: String, author: String, searchMobile: Boolean, metadata: Boolean = false): Set<String> {
         val normalizedTitle = normalizeCoverTitle(title)
         val normalizedAuthor = normalizeCoverAuthor(author)
         if (normalizedTitle.isBlank()) return emptySet()
@@ -43,9 +43,10 @@ internal class QidianCoverIndex @Inject constructor(
         val matches = exactCoverMatches(normalizedTitle, normalizedAuthor, catalog + verifiedCoverBooks)
         if (matches.isNotEmpty()) return matches
 
-        val endpoint = context.getString(R.string.qidian_cover_lookup_endpoint)
+        // Automatic metadata and explicit local cover requests may send the normalized title
+        // to mobile search. Metadata never sends an author to a configured cover service.
+        val endpoint = if (metadata) null else context.getString(R.string.qidian_cover_lookup_endpoint)
             .toHttpUrlOrNull()?.takeIf { it.isHttps }
-        // Only an explicit local-book request may send a title to mobile search.
         if (endpoint == null) {
             if (!searchMobile) return emptySet()
             return exactCoverMatches(normalizedTitle, normalizedAuthor, searchMobileBooks(normalizedTitle))
@@ -57,15 +58,25 @@ internal class QidianCoverIndex @Inject constructor(
         )
     }
 
-    private suspend fun searchMobileBooks(title: String): List<CoverBookMatch> = runInterruptible {
+    suspend fun metadata(id: String): MetadataPage {
+        require(isQidianBookId(id))
+        val url = HttpUrl.Builder().scheme("https").host("m.qidian.com").addPathSegments("book/$id/").build()
+        return qidianMetadata(Jsoup.parse(mobilePage(url)), id)
+    }
+
+    private suspend fun searchMobileBooks(title: String): List<CoverBookMatch> {
         val url = HttpUrl.Builder().scheme("https").host("m.qidian.com")
             .addPathSegment("soushu").addPathSegment("$title.html").build()
+        return mobileCoverBooks(mobilePage(url))
+    }
+
+    private suspend fun mobilePage(url: HttpUrl): String = runInterruptible {
         val request = Request.Builder().url(url).header("Accept", "text/html").build()
         lookupClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Mobile search HTTP ${response.code}")
             val source = response.body?.source() ?: throw IOException("Missing search response")
             if (source.request(2L * 1024 * 1024 + 1)) throw IOException("Search page too large")
-            mobileCoverBooks(source.readUtf8())
+            source.readUtf8()
         }
     }
 

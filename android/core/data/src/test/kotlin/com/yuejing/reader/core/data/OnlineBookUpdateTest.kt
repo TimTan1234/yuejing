@@ -50,16 +50,20 @@ class OnlineBookUpdateTest {
     fun refreshRepairsLegacyMetadataAndSwitchRejectsForeignDetail() = withRepo { repo, _ ->
         detailTitle = "《斗 罗》：番外"
         val id = shelve(repo)
+        val metadata = com.yuejing.reader.core.database.BookMetadataEntity(id, "jjwxc", "12345", "补充", null, null, 1)
+        books.saveMetadata(metadata)
         val row = online.getByBookId(id)!!
         assertEquals("详情", row.intro)
         online.upsert(row.copy(coverPath = "manual"))
         detailTitle = "异书"
         repo.checkUpdates(force = true)
+        assertEquals(metadata, books.metadata[id])
         val fixed = online.getByBookId(id)!!
         assertEquals(null, fixed.intro)
         assertEquals(null, fixed.coverUrl)
         assertEquals("manual", fixed.coverPath)
         repo.changeSource(id, hit("s2").copy(intro = "新源"))
+        assertEquals(metadata, books.metadata[id])
         assertEquals("新源", online.getByBookId(id)!!.intro)
         assertEquals("manual", online.getByBookId(id)!!.coverPath)
     }

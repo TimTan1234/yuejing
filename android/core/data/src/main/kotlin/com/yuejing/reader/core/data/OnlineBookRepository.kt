@@ -479,6 +479,7 @@ class OnlineBookRepository internal constructor(
                         ),
                     )
                 } else {
+                    bookDao.invalidateIfRenamed(existing, name, author)
                     bookDao.update(
                         existing.copy(
                             title = name, author = author, totalChapters = chapters.size,

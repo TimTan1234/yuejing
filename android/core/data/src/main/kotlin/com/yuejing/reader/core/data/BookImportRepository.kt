@@ -126,6 +126,7 @@ class BookImportRepository @Inject constructor(
                         // A record restored by sync has no local chapter rows yet; rebuild them from the file.
                         chapterDao.deleteByBookId(existing.id)
                         chapterDao.insertAll(installed.chapters)
+                        bookDao.invalidateIfRenamed(existing, updated.title, updated.author)
                         bookDao.update(updated)
                     }
                     committed = true

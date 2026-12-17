@@ -30,6 +30,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -204,6 +206,15 @@ internal class BookDetailViewModel @Inject constructor(
 
     init {
         loadDetail()
+        viewModelScope.launch {
+            uiState.map { it.shelfDetail?.book?.id }.distinctUntilChanged().collectLatest { id ->
+                if (id == null) return@collectLatest
+                bookDetailRepository.observeDetail(id).collect { detail ->
+                    if (detail == null) return@collect
+                    _uiState.update { if (it.shelfDetail?.book?.id == id) it.copy(shelfDetail = detail) else it }
+                }
+            }
+        }
     }
 
     private var commentsJob: Job? = null

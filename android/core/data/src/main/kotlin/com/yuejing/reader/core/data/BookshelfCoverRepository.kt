@@ -5,13 +5,20 @@ import android.graphics.BitmapFactory
 import androidx.room.withTransaction
 import com.yuejing.reader.core.database.BookDao
 import com.yuejing.reader.core.database.BookFileDao
+import com.yuejing.reader.core.database.BookMetadataEntity
 import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.YueJingDatabase
+import com.yuejing.reader.core.model.DiscoveryPlatform
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -20,11 +27,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.io.IOException
-import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
-import javax.inject.Inject
 
 enum class ShelfCoverResult { SAVED, SKIPPED_EXISTING, NOT_FOUND, DOWNLOAD_FAILED, INVALID_LINK, BOOK_UNAVAILABLE }
 
@@ -58,12 +60,12 @@ class BookshelfCoverRepository @Inject internal constructor(
         }
 
         val directBook = if (bookLink.isBlank()) null else {
-            coverBookReference(bookLink) ?: return@withContext ShelfCoverResult.INVALID_LINK
+            bookReference(bookLink) ?: return@withContext ShelfCoverResult.INVALID_LINK
         }
         val sourceCover = if (directBook == null) onlineBook?.coverUrl?.toHttpUrlOrNull() else null
         val sourceImage = sourceCover?.let { downloadCover(it) }
         val image = sourceImage ?: try {
-            val reference = directBook ?: onlineBook?.bookUrl?.let(::coverBookReference)
+            val reference = directBook ?: onlineBook?.bookUrl?.let(::bookReference)
                 ?: findBook(book.title, book.author, searchMobile = !automatic && onlineBook == null)
             if (reference == null) {
                 return@withContext if (sourceCover == null) ShelfCoverResult.NOT_FOUND else ShelfCoverResult.DOWNLOAD_FAILED
@@ -77,17 +79,41 @@ class BookshelfCoverRepository @Inject internal constructor(
         saveCover(bookId, image, automatic)
     }
 
-    private suspend fun findBook(title: String, author: String, searchMobile: Boolean): CoverBookReference? = coroutineScope {
+    private suspend fun findBook(title: String, author: String, searchMobile: Boolean): BookReference? = coroutineScope {
         val jj = async { coverLookup { jinjiang.search(title, author) } }
         val qd = async { coverLookup { qidianIndex.lookup(title, author, searchMobile) } }
         val jinjiangMatches = jj.await()
         val qidianMatches = qd.await()
-        val matches = jinjiangMatches.orEmpty().map { CoverBookReference(CoverPlatform.JINJIANG, it) } +
-            qidianMatches.orEmpty().map { CoverBookReference(CoverPlatform.QIDIAN, it) }
-        if (matches.isEmpty() && (jinjiangMatches == null || qidianMatches == null)) {
-            throw IOException("Cover lookup temporarily unavailable")
+        if (jinjiangMatches.isNullOrEmpty() && qidianMatches.isNullOrEmpty() &&
+            (jinjiangMatches == null || qidianMatches == null)
+        ) throw IOException("Cover lookup temporarily unavailable")
+        uniqueBook(jinjiangMatches.orEmpty(), qidianMatches.orEmpty())
+    }
+
+    internal suspend fun fetchMetadata(bookId: String): ShelfCoverResult = withContext(Dispatchers.IO) {
+        val book = books.getById(bookId)?.takeUnless { it.isDeleted }
+            ?: return@withContext ShelfCoverResult.BOOK_UNAVAILABLE
+        val onlineBook = online.getByBookId(bookId)
+        val ref = onlineBook?.bookUrl?.let(::bookReference) ?: metadataMatch(
+            book.author,
+            jinjiang = { jinjiang.search(book.title, book.author) },
+            qidian = { qidianIndex.lookup(book.title, book.author, searchMobile = true, metadata = true) },
+        ) ?: return@withContext ShelfCoverResult.NOT_FOUND
+        val page = when (ref.platform) {
+            DiscoveryPlatform.JJWXC -> jinjiang.metadata(ref.id)
+            DiscoveryPlatform.QIDIAN -> qidianIndex.metadata(ref.id)
         }
-        matches.singleOrNull()
+        if (!page.matches(book.title, book.author)) return@withContext ShelfCoverResult.NOT_FOUND
+        database.withTransaction {
+            val current = books.getById(bookId)
+            if (current == null || current.isDeleted || current.title != book.title || current.author != book.author ||
+                online.getByBookId(bookId)?.bookUrl != onlineBook?.bookUrl
+            ) return@withTransaction ShelfCoverResult.BOOK_UNAVAILABLE
+            books.saveMetadata(BookMetadataEntity(
+                bookId, ref.platform.id, ref.id, page.intro, page.category, page.status, System.currentTimeMillis(),
+            ))
+            ShelfCoverResult.SAVED
+        }
     }
 
     private suspend fun coverLookup(lookup: suspend () -> Collection<String>): Collection<String>? = try {
@@ -96,8 +122,8 @@ class BookshelfCoverRepository @Inject internal constructor(
         null
     }
 
-    private suspend fun fetchImage(book: CoverBookReference): ByteArray? {
-        if (book.platform == CoverPlatform.JINJIANG) {
+    private suspend fun fetchImage(book: BookReference): ByteArray? {
+        if (book.platform == DiscoveryPlatform.JJWXC) {
             return jinjiang.coverUrl(book.id)?.let { downloadCover(it, staticHostOnly = true) }
         }
         val embedded = try {
@@ -183,14 +209,6 @@ class BookshelfCoverRepository @Inject internal constructor(
         return true
     }
 }
-
-private enum class CoverPlatform { JINJIANG, QIDIAN }
-
-private data class CoverBookReference(val platform: CoverPlatform, val id: String)
-
-private fun coverBookReference(link: String): CoverBookReference? =
-    parseJinjiangBookId(link)?.let { CoverBookReference(CoverPlatform.JINJIANG, it) }
-        ?: parseQidianBookId(link)?.let { CoverBookReference(CoverPlatform.QIDIAN, it) }
 
 internal fun parseQidianBookId(link: String): String? {
     val url = link.trim().toHttpUrlOrNull() ?: return null

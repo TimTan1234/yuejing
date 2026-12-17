@@ -379,4 +379,6 @@
     <string name="library_source_status_restricted">访问受限</string>
     <string name="library_source_recent">近期 %1$s</string>
     <string name="library_source_network_skipped">网络异常，已保留 %1$d 个书源的原状态</string>
+    <string name="metadata_jinjiang">资料来自晋江</string>
+    <string name="metadata_other">资料来自其他平台</string>
 </resources>
