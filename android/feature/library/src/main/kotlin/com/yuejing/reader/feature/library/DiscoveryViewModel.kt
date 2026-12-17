@@ -50,6 +50,7 @@ internal class DiscoveryViewModel @Inject constructor(
     stats: com.yuejing.reader.core.data.ReadingStatsRepository,
 ) : ViewModel() {
     val catalogShelf = shelf.catalogShelf()
+    val catalog = CatalogState(savedStateHandle)
     fun savePosition(context: String, itemKey: String, offset: Int, index: Int, groupKey: String = "") {
         savedStateHandle["discovery.position.$context"] =
             arrayListOf(itemKey, offset.toString(), index.toString(), groupKey)

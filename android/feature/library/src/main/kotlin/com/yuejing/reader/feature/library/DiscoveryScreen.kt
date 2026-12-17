@@ -181,13 +181,12 @@ internal fun DiscoveryScreen(
         vm.refreshIfStale()
     }
     val holder = rememberSaveableStateHolder()
-    var catalog by rememberSaveable { mutableStateOf(false) }
-    if (catalog) {
-        CatalogScreen(vm, onSearchSources) { catalog = false }
+    if (vm.catalog.open) {
+        CatalogScreen(vm, onSearchSources) { vm.catalog.open = false }
         return
     }
     holder.SaveableStateProvider(uiState.selectedPlatform.id) {
-        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail) { catalog = true }
+        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail) { vm.catalog.open = true }
     }
 }
 

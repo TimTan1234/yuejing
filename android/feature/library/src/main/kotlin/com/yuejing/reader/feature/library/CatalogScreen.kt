@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,12 +32,27 @@ private val labels = mapOf(
 )
 
 private fun words(n: Number) = if (n.toLong() % 10000 == 0L) "${n.toLong() / 10000}万" else n.toString()
-private fun CatalogFilters.summary() = listOfNotNull(
-    status?.let(labels::get), genre, subgenre, minWords?.let { "${words(it)}字以上" },
-    maxWords?.let { "${words(it)}字以下" }, updated?.let(labels::get), "隐藏停更".takeIf { hideDropped },
-    audience?.let(labels::get), pov, access?.let(labels::get),
-    minimum?.let { "${labels[it.param]} ≥ ${it.value}" }, tagMatch?.let(labels::get),
-).plus(tags).plus(excludeTags.map { "排除$it" }).joinToString(" · ")
+
+/** Each active condition with the filters that remain once it is removed. */
+internal fun CatalogFilters.conditions(): List<Pair<String, CatalogFilters>> = listOfNotNull(
+    status?.let { (labels[it] ?: it) to copy(status = null) },
+    genre?.let { it to copy(genre = null, subgenre = null) },
+    subgenre?.let { it to copy(subgenre = null) },
+    minWords?.let { "${words(it)}字以上" to copy(minWords = null) },
+    maxWords?.let { "${words(it)}字以下" to copy(maxWords = null) },
+    updated?.let { (labels[it] ?: it) to copy(updated = null) },
+    ("隐藏停更" to copy(hideDropped = false)).takeIf { hideDropped },
+    audience?.let { (labels[it] ?: it) to copy(audience = null) },
+    pov?.let { it to copy(pov = null) },
+    access?.let { (labels[it] ?: it) to copy(access = null) },
+    minimum?.let { "${labels[it.param]} ≥ ${it.value.toString().removeSuffix(".0")}" to copy(minimum = null) },
+    tagMatch?.let { "标签匹配${labels[it] ?: it}" to copy(tagMatch = null) },
+) + tags.map { tag ->
+    val left = tags - tag
+    tag to copy(tags = left, tagMatch = tagMatch.takeIf { left.size > 1 })
+} + excludeTags.map { "排除$it" to copy(excludeTags = excludeTags - it) }
+
+private fun CatalogFilters.summary() = conditions().joinToString(" · ") { it.first }
 
 @Composable
 private fun Strip(content: @Composable RowScope.() -> Unit) {
@@ -49,8 +66,9 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
     BackHandler(onBack = back)
     val api = vm.insights
     val revision by api.sessionRevision.collectAsState()
-    var query by remember { mutableStateOf(CatalogQuery("fanqie")) }
-    var options by remember(revision, query.source) { mutableStateOf<CatalogOptions?>(null) }
+    val state = vm.catalog
+    remember(revision) { state.useSession(revision) }
+    var query by state::query
     var error by remember(revision, query.source) { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
@@ -66,7 +84,7 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
         Strip {
             TextButton(back) { Text("返回") }
             Text("找书", style = MaterialTheme.typography.titleLarge)
-            if (options != null) {
+            if (state.options != null) {
                 TextButton({
                     save((listOf(query) + saved).distinct().take(20))
                     if (query in saved) notify("已保存")
@@ -81,6 +99,7 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
             return@Column
         }
         LaunchedEffect(revision, query.source, attempt) {
+            if (state.options != null) return@LaunchedEffect
             error = ""
             try {
                 val o = requireNotNull(api.load("options", mapOf("source" to query.source)).options)
@@ -88,23 +107,24 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
                 val supported = query.supported(o)
                 if (query != supported) notify("已移除不支持的条件")
                 query = supported
-                options = o
+                state.options = o
+                state.platforms = o.platforms
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = insightProblem(e).message
             }
         }
-        val o = options
+        Strip {
+            state.platforms.forEach { (id, name) ->
+                FilterChip(query.source == id, { query = query.copy(source = id) }, { Text(name) })
+            }
+        }
+        val o = state.options
         if (o == null) {
             if (error.isBlank()) LinearProgressIndicator(Modifier.fillMaxWidth())
             else TextButton({ attempt++ }) { Text("$error 重试") }
             return@Column
-        }
-        Strip {
-            o.platforms.forEach { (id, name) ->
-                FilterChip(query.source == id, { query = query.copy(source = id) }, { Text(name) })
-            }
         }
         if (history) AlertDialog(onDismissRequest = { history = false }, title = { Text("已保存条件") },
             text = {
@@ -127,9 +147,12 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
         }
         Strip {
             Button({ editing = true }) { Text("筛选") }
-            val summary = query.filters.summary()
-            if (summary.isNotEmpty()) {
-                Text(summary, style = MaterialTheme.typography.bodyMedium)
+            val conditions = query.filters.conditions()
+            if (conditions.isNotEmpty()) {
+                conditions.forEach { (name, remaining) ->
+                    InputChip(true, { query = query.copy(filters = remaining) }, { Text(name) },
+                        trailingIcon = { Icon(Icons.Default.Close, "移除", Modifier.size(16.dp)) })
+                }
                 TextButton({ query = query.copy(filters = CatalogFilters()) }) { Text("清空") }
             } else {
                 fun preset(f: CatalogFilters) { query = query.copy(filters = f) }
@@ -141,8 +164,8 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
                 }
             }
         }
-        key(query, revision) {
-            CatalogResults(vm, query, o, { query = query.copy(sort = it) }, onSources)
+        key(state.results) {
+            CatalogResults(vm, state.results, query, o, { query = query.copy(sort = it) }, onSources)
         }
     }
 }
@@ -150,26 +173,26 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
 internal fun InsightResponse.hasNext(page: Int) = page < last
 
 @Composable
-private fun CatalogResults(vm: DiscoveryViewModel, query: CatalogQuery, o: CatalogOptions,
+private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState, query: CatalogQuery, o: CatalogOptions,
                            sort: (String) -> Unit, onSources: (String) -> Unit) {
     val shelf by vm.catalogShelf.collectAsState(emptySet<String>() to emptySet<Pair<String, String>>())
     var selected by remember { mutableStateOf<InsightBook?>(null) }
     selected?.let { InsightPanel(vm.insights, it.title, initialInsight = it, onDismiss = { selected = null }, onSources = onSources) }
-    val books = remember { mutableStateListOf<InsightBook>() }
-    var result by remember { mutableStateOf<InsightResponse?>(null) }
-    var page by remember { mutableIntStateOf(1) }
+    val books = results.books
+    val result = results.response
+    var page by results::page
     var attempt by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(results.loadedPage < results.page) }
     var error by remember { mutableStateOf("") }
     LaunchedEffect(page, attempt) {
+        if (results.loadedPage >= page) return@LaunchedEffect
         loading = true
         error = ""
         try {
             if (page == 1) delay(600)
             val response = vm.insights.catalog(query.copy(page = page))
             ensureActive()
-            books.addAll(response.books.filter { row -> books.none { it.id == row.id } })
-            result = response
+            results.add(page, response)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -183,7 +206,7 @@ private fun CatalogResults(vm: DiscoveryViewModel, query: CatalogQuery, o: Catal
             FilterChip((query.sort ?: o.defaultSort) == id, { sort(id) }, { Text(o.sortLabels[id] ?: labels[id] ?: id) })
         }
     }
-    LazyColumn {
+    LazyColumn(state = results.list) {
         items(books, key = { it.id }) { b ->
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().clickable { selected = b }.padding(vertical = 10.dp),

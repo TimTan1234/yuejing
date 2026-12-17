@@ -8,7 +8,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_service.discovery_api import (
-    Discovery, Handler, Limited, ThreadingHTTPServer, card, profile, reputation,
+    Discovery, Handler, capabilities, Limited, ThreadingHTTPServer, card, profile, reputation,
 )
 
 
@@ -74,6 +74,19 @@ class DiscoveryApiTest(unittest.TestCase):
         self.assertEqual(result["last"], 2)
         self.api.run("catalog", dict(args, page=2))
         self.assertEqual(self.requests[-1].params["page"], "2")
+
+    def test_cached_page_needs_no_usage_check(self):
+        self.options()
+        self.responses = [dict(remaining=3000, listed_today=0, listed_free=1000), httpx.Response(200, json=dict(
+            data=[dict(book(source="fanqie"), metrics=[])], page=dict(count=1, total=1, total_capped=False, last=1)))]
+        first = self.api.run("catalog", {"source": "fanqie"})
+        self.now = 301
+        self.assertEqual(first, self.api.run("catalog", {"source": "fanqie"}))
+
+    def test_sort_without_chinese_name_gets_one(self):
+        row = dict(source="fanqie", catalogue=dict(sorts=["reads_all"], default_sort="reads_all", length_steps=[], facets=[]),
+                   metrics=[dict(key="reads_all_time", zh=None, sort="reads_all")])
+        self.assertEqual(capabilities([row])["fanqie"]["sortLabels"], {"reads_all": "总阅读"})
 
     def test_etag_renewal(self):
         self.responses = [httpx.Response(200, headers={"ETag": '"v1"'}, json={"data": book()}),

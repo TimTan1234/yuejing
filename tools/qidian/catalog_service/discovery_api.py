@@ -100,6 +100,8 @@ MINIMUMS = {"min_recs", "min_fans", "min_reads", "min_score", "min_favs", "min_f
 COMMON = {"status": ["ongoing", "completed"], "updated": ["1m", "3m", "6m", "1y", "2y", "4y"],
           "tagMatch": ["all", "any"]}
 FACETS = {"audience", "pov", "access"}
+# Upstream records no Chinese name for some figures it sorts by.
+SORT_NAMES = {"reads_all": "总阅读"}
 
 
 def capabilities(data):
@@ -108,7 +110,7 @@ def capabilities(data):
         if row["source"] not in SOURCES:
             continue
         cat = row["catalogue"]
-        metrics = row["metrics"]
+        metrics = [dict(m, zh=m.get("zh") or SORT_NAMES.get(m.get("sort"))) for m in row["metrics"]]
         result[row["source"]] = dict(
             sorts=cat["sorts"], defaultSort=cat["default_sort"], lengths=cat["length_steps"],
             choices={**COMMON, **{f["param"]: f["values"] for f in cat["facets"] if f["param"] in FACETS}},
@@ -211,7 +213,7 @@ class Discovery:
             self.calls.popleft()
         if path != "limits/me" and now < self.reset and self.remaining < self.thresholds[tier]:
             raise Limited("daily")
-        if len(self.calls) >= 20 or now < self.pause_until:
+        if len(self.calls) >= 40 or now < self.pause_until:
             raise Limited()
         self.calls.append(now)
         response = self.client.get(path, params=params, headers={"If-None-Match": etag} if etag else {})
@@ -245,10 +247,10 @@ class Discovery:
         with self.slot(tier):
             now = self.clock()
             until, result, etag = self.cache.get(key, (0, None, None))
-            if path.endswith("/books") and now >= self.list_checked:
-                self.usage()
             if now < until:
                 return result
+            if path.endswith("/books") and now >= self.list_checked:
+                self.usage()
             response = self.upstream(path, params, tier, etag)
             if response.status_code != 304:
                 payload = response.json()
