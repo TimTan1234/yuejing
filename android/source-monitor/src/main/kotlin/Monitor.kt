@@ -1,6 +1,7 @@
 import com.yuejing.reader.core.source.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.io.IOException
 import java.net.*
@@ -26,18 +27,20 @@ val samples = listOf(
     Sample("www.sswsk.com", "女", "重生之人渣反派自救系统", "墨香铜臭", 81),
     Sample("m.bgnovel.com", "女", "重生七零，炮灰真千金当杠精改命", "这边的山", 175),
     Sample("m.bgnovel.com", "女", "穿越七十年代交换人生", "喜欢黄心菜的陈小凡", 108),
+    Sample("m.hongxiu.com", "女", "春棠锦", "梵缺", 24),
+    Sample("m.hongxiu.com", "女", "香归", "寂寞的清泉", 44),
 )
 
 // Only execute reviewed snapshots. Re-review scripts and destinations before changing hashes.
 val packs = mapOf(
-    "free" to "c53532d6664f4df1937690bf78fd722c0cb7d84e890e5ef6ff85997bb5cf42bf",
-    "community" to "da08ccb649f18936978a56a280b9e8882f7fe77907828c9e183787612feee5b9",
+    "free" to "c0a616a36d1beb88cfdca1e8b399c52c1cbec404d13df1c285ed16e5ea8e03c9",
+    "community" to "815dac0356a223bde01cf0734ebc4ef7ded05ece1bc8fd49928d79ff9df1e03f",
 )
 fun sources() = packs.flatMap { (pack, hash) ->
     val bytes = File("yuejing-$pack.json").readBytes()
     require(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == hash)
     BookSourceJson.parse(bytes.decodeToString()).sources.map { it.source }
-}.associateBy { it.bookSourceUrl.toHttpUrl().host }
+}.mapNotNull { s -> s.bookSourceUrl.toHttpUrlOrNull()?.host?.let { it to s } }.toMap()
 
 class Budget(val host: String) : Interceptor {
     var reason = ""
