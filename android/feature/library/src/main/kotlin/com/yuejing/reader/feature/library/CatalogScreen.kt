@@ -207,7 +207,7 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
         loading = false
     }
     Strip {
-        result?.total?.let { Text(if (result.capped) "$it+ 本" else "$it 本") }
+        result?.total?.let { Text(if (result.capped) "$it+ 本" else "${amount(it)} 本") }
         o.sorts.forEach { id ->
             FilterChip((query.sort ?: o.defaultSort) == id, { sort(id) }, { Text(o.sortLabels[id] ?: labels[id] ?: id) })
         }
