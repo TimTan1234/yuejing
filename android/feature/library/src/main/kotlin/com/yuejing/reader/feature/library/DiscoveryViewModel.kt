@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.data.CatalogQuery
 import com.yuejing.reader.core.data.InsightBook
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -54,7 +55,8 @@ internal class DiscoveryViewModel @Inject constructor(
     val catalogShelf = combine(platformKeys, shelf.observeBooks()) { keys, books ->
         keys.values.toSet() to books.map { it.title.trim() to it.author.trim() }.toSet()
     }
-    val browse = CatalogState(SavedStateHandle())
+    val boards = CatalogState(SavedStateHandle()).apply { query = CatalogQuery("fanqie", action = "board") }
+    val bookLists = CatalogState(SavedStateHandle()).apply { query = CatalogQuery("fanqie", action = "favorites") }
     val catalog = CatalogState(savedStateHandle)
     fun savePosition(context: String, itemKey: String, offset: Int, index: Int, groupKey: String = "") {
         savedStateHandle["discovery.position.$context"] =

@@ -113,7 +113,8 @@ private fun Rail(scroll: ScrollState = rememberScrollState(), gap: Int = 8, cont
 }
 
 @Composable
-internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, state: CatalogState = vm.catalog, back: () -> Unit) {
+internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, state: CatalogState = vm.catalog,
+                           show: ((String) -> Unit)? = null, back: () -> Unit) {
     fun leave() {
         if (state.selected != null) state.selected = null else back()
     }
@@ -144,7 +145,10 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
             "favorites" -> "收藏的书单"
             else -> "找书"
         }
-        YueJingTopBar(title, ::leave) {
+        YueJingTopBar(::leave, {
+            if (show != null && selected == null) PageTabs(query.action, show)
+            else Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }) {
             if (selected != null) {
                 val rest = favorites.filterNot { it.source == selected.source && it.id == selected.id }
                 val added = rest.size < favorites.size
@@ -265,6 +269,21 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
         val genres = remember(query.source) { ScrollState(0) }
         key(state.results) {
             CatalogResults(vm, state.results, query, onOpen, o, genres, { query = it }, { editing = true })
+        }
+    }
+}
+
+@Composable
+private fun PageTabs(current: String, show: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.selectableGroup()) {
+        listOf("catalog" to "找书", "board" to "榜单", "favorites" to "书单").forEach { (id, name) ->
+            val active = id == current
+            Box(Modifier.selectable(active, role = Role.Tab) { show(id) }.heightIn(min = YueJingSpacing.MinTouchTarget)
+                .padding(end = 16.dp), contentAlignment = Alignment.Center) {
+                Text(name, style = if (active) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                    color = if (active) colors.onSurface else colors.onSurfaceVariant, maxLines = 1)
+            }
         }
     }
 }

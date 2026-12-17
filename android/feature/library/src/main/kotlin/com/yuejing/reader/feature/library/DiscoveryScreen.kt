@@ -65,6 +65,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -185,12 +186,21 @@ internal fun DiscoveryScreen(
         vm.refreshIfStale()
     }
     val holder = rememberSaveableStateHolder()
-    if (vm.browse.open) {
-        CatalogScreen(vm, onOpenWork, vm.browse) { vm.browse.open = false }
-        return
-    }
     if (vm.catalog.open) {
-        CatalogScreen(vm, onOpenWork) { onCatalogBack?.invoke() ?: run { vm.catalog.open = false } }
+        fun show(action: String) {
+            vm.boards.open = action == "board"
+            vm.bookLists.open = action == "favorites"
+        }
+        val state = if (vm.boards.open) vm.boards else if (vm.bookLists.open) vm.bookLists else vm.catalog
+        // A page opened for one tag or book has its own way back, so it gets no tabs.
+        key(state) {
+            CatalogScreen(vm, onOpenWork, state, if (onCatalogBack == null) ::show else null) {
+                onCatalogBack?.invoke() ?: run {
+                    show("catalog")
+                    vm.catalog.open = false
+                }
+            }
+        }
         return
     }
     holder.SaveableStateProvider(uiState.selectedPlatform.id) {
@@ -931,17 +941,6 @@ private fun DiscoveryPlatformContent(
                         },
                     )
                     Column(Modifier.padding(horizontal = 16.dp)) {
-                        Row {
-                            fun browse(action: String) {
-                                if (vm.browse.query.action != action) {
-                                    vm.browse.boards = null
-                                    vm.browse.query = com.yuejing.reader.core.data.CatalogQuery("fanqie", action = action)
-                                }
-                                vm.browse.open = true
-                            }
-                            TextButton({ browse("board") }) { Text("全平台榜单") }
-                            TextButton({ browse("favorites") }) { Text("收藏的书单") }
-                        }
                         val suggestions by vm.recommendations.collectAsStateWithLifecycle()
                         if (suggestions.isNotEmpty()) {
                             Text("猜你喜欢 · 相似作品", style = MaterialTheme.typography.titleMedium)
