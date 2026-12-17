@@ -39,6 +39,18 @@ import kotlin.test.assertTrue
 private fun hit(source: String, name: String, author: String = "作", cover: String? = null, bookUrl: String = "u") =
     OnlineSearchHit(source, source, bookUrl, name, author, cover, null, null, null)
 
+class SerialUnreadTest {
+    @Test
+    fun onlyOngoingBooksShowUnopenedChapters() {
+        assertEquals(69, serialUnreadCount("连载中", 100, 30, false))
+        assertEquals(100, serialUnreadCount("连载", 100, null, false))
+        assertNull(serialUnreadCount("完结", 100, 30, false))
+        assertNull(serialUnreadCount(null, 100, 30, false))
+        assertNull(serialUnreadCount("连载", 100, 99, false))
+        assertNull(serialUnreadCount("连载", 100, 30, true))
+    }
+}
+
 class OnlineGroupingTest {
     @Test
     fun bookKeyIgnoresSurroundingWhitespace() {

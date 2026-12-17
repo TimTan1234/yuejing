@@ -17,6 +17,9 @@ sealed interface ShelfItem {
         val newChapterCount: Int = 0,
         /** Non-null only while a batch cache job is running. */
         val cacheProgress: CacheProgress? = null,
+        val progressChapterIndex: Int? = null,
+        val sourceKind: String? = null,
+        val unreadChapters: Int? = null,
     ) : ShelfItem
 
     data class GroupItem(

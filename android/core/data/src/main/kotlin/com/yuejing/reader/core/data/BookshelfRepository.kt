@@ -60,6 +60,8 @@ class BookshelfRepository @Inject constructor(
                 coverPath = coverByBook[entity.id],
                 progressPercent = progressByKey[entity.bookKey]?.progressPercent,
                 lastChapterTitle = progressByKey[entity.bookKey]?.chapterTitle,
+                progressChapterIndex = progressByKey[entity.bookKey]?.chapterIndex,
+                sourceKind = onlineById[entity.id]?.kind,
                 newChapterCount = onlineById[entity.id]?.newChapterCount ?: 0,
                 cacheProgress = caching[entity.id]?.takeIf { it.running },
             )
@@ -199,4 +201,12 @@ class BookshelfRepository @Inject constructor(
             shelfGroupDao.update(group.copy(isDeleted = true, updatedAt = now))
         }
     }
+}
+
+
+/** Count unopened chapters after the current one. Update badges are tracked separately. */
+fun serialUnreadCount(status: String?, total: Int, current: Int?, finished: Boolean): Int? {
+    if (status == null || "连载" !in status || "完结" in status || "完本" in status || finished) return null
+    if (current != null && current !in 0 until total) return null
+    return (total - (current?.plus(1) ?: 0)).takeIf { it > 0 }
 }

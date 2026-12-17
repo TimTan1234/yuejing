@@ -233,6 +233,10 @@ internal fun bookCardStatusText(item: ShelfItem.BookItem): Pair<String, Boolean>
         caching != null && caching.running -> {
             stringResource(R.string.bookshelf_card_caching, caching.done, caching.total) to false
         }
+        item.unreadChapters != null -> {
+            stringResource(R.string.bookshelf_card_unread_chapters, item.unreadChapters ?: 0) to
+                (item.newChapterCount > 0)
+        }
         item.newChapterCount > 0 -> {
             stringResource(R.string.bookshelf_card_unread_chapters, item.newChapterCount) to true
         }
