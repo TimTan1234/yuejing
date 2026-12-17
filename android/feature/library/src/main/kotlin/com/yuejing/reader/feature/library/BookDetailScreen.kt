@@ -59,6 +59,8 @@ import com.yuejing.reader.core.designsystem.component.YueJingErrorState
 import com.yuejing.reader.core.designsystem.component.YueJingLazyListFastScroller
 import com.yuejing.reader.core.designsystem.component.YueJingLoadingState
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.catalogInfo
+import com.yuejing.reader.core.model.chapterPercent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -291,17 +293,16 @@ fun BookDetailScreen(
                                     rankedDetail = rankedDetail,
                                 )
                             }
+                            if (cleanedIntro.isNotBlank()) item(key = "intro") {
+                                HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
+                                DetailIntroSection(intro = cleanedIntro)
+                            }
                             if (shelfDetail.chapterCount > 0) {
                                 item(key = "toc_preview") {
                                     HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
                                     DetailChapterPreview(
-                                        chapters = uiState.chapterPreview,
                                         chapterCount = shelfDetail.chapterCount,
-                                        lastChapterTitle = shelfDetail.lastChapterTitle,
-                                        newChapterCount = shelfDetail.newChapterCount,
-                                        currentIndex = shelfDetail.progressChapterIndex,
                                         onOpenToc = vm::openTocSheet,
-                                        onReadChapter = { index -> onReadChapter(shelfDetail.book.id, index) },
                                     )
                                 }
                             } else {
@@ -375,11 +376,6 @@ fun BookDetailScreen(
                                 onRetry = vm::retrySourceSearch,
                                 onManualSearch = ::searchByTitle,
                             )
-                        }
-
-                        if (shelfDetail != null && cleanedIntro.isNotBlank()) item(key = "intro") {
-                            HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
-                            DetailIntroSection(intro = cleanedIntro)
                         }
 
                         item(key = "insights") {
@@ -481,6 +477,8 @@ fun BookDetailScreen(
             bookTitle = shelfDetailForToc.book.title,
             chapters = uiState.tocChapters,
             currentChapterIndex = shelfDetailForToc.progressChapterIndex,
+            currentPercent = chapterPercent(shelfDetailForToc.progressPercent,
+                shelfDetailForToc.progressChapterIndex, shelfDetailForToc.chapterCount),
             isLoading = uiState.tocLoading,
             errorMessage = uiState.tocError,
             onRetry = vm::openTocSheet,
@@ -499,6 +497,7 @@ private fun DetailTocBottomSheet(
     bookTitle: String,
     chapters: List<Chapter>,
     currentChapterIndex: Int?,
+    currentPercent: Int?,
     isLoading: Boolean,
     errorMessage: String?,
     onRetry: () -> Unit,
@@ -620,6 +619,9 @@ private fun DetailTocBottomSheet(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val info = chapter.catalogInfo(currentPercent.takeIf { isCurrent })
+                                    if (info.isNotEmpty()) Text(info, color = colors.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall)
                                 }
                                 HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
                             }
@@ -781,13 +783,8 @@ private fun DetailMetaChipsRow(metaTokens: List<String>) {
 
 @Composable
 private fun DetailChapterPreview(
-    chapters: List<Chapter>,
     chapterCount: Int,
-    lastChapterTitle: String?,
-    newChapterCount: Int,
-    currentIndex: Int?,
     onOpenToc: () -> Unit,
-    onReadChapter: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val tokens = YueJingThemeTokens.extendedColors
@@ -808,38 +805,6 @@ private fun DetailChapterPreview(
             Text(stringResource(R.string.book_detail_toc_all), style = MaterialTheme.typography.labelLarge,
                 color = colors.primary)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
-        }
-        if (!lastChapterTitle.isNullOrBlank()) {
-            Text(stringResource(R.string.online_search_latest_chapter, lastChapterTitle),
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        }
-        if (newChapterCount > 0) {
-            Text(stringResource(R.string.book_detail_new_chapters, newChapterCount),
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.labelSmall, color = colors.primary)
-        }
-        if (chapters.isNotEmpty()) {
-            chapters.forEach { chapter ->
-                val current = chapter.index == currentIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = YueJingSpacing.MinTouchTarget)
-                        .clickable { onReadChapter(chapter.index) }
-                        .padding(horizontal = 20.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(chapter.title, modifier = Modifier.weight(1f),
-                        style = if (current) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (current) colors.primary else colors.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (current) Text(stringResource(R.string.book_detail_current_chapter),
-                        style = MaterialTheme.typography.labelSmall, color = colors.primary)
-                }
-                HorizontalDivider(Modifier.padding(horizontal = 20.dp), 0.5.dp, tokens.divider)
-            }
         }
     }
 }

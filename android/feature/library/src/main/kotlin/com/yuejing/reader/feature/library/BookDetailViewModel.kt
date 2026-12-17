@@ -71,7 +71,6 @@ internal data class BookDetailUiState(
     val comments: ReaderCommentsState = ReaderCommentsState.Collapsed,
     val isLoading: Boolean = true,
     val shelfDetail: ShelfBookDetail? = null,
-    val chapterPreview: List<Chapter> = emptyList(),
     val bookmarks: List<Bookmark> = emptyList(),
     val highlightNotes: List<HighlightNote> = emptyList(),
     val rankedDetail: RankedBookDetail? = null,
@@ -210,7 +209,6 @@ internal class BookDetailViewModel @Inject constructor(
     private var commentsJob: Job? = null
     private var bookmarkJob: Job? = null
     private var highlightJob: Job? = null
-    private var previewJob: Job? = null
 
     fun setCommentsExpanded(expanded: Boolean) {
         val book = _uiState.value.rankedDetail?.book ?: return
@@ -242,7 +240,7 @@ internal class BookDetailViewModel @Inject constructor(
             val shelf = bookId?.takeIf(String::isNotBlank)?.let { bookDetailRepository.load(it) }
             if (shelf != null) {
                 _uiState.update { it.copy(isLoading = false, shelfDetail = shelf) }
-                loadShelfExtras(shelf.book.id, shelf)
+                loadShelfExtras(shelf.book.id)
             }
             val rankedId = route.rankedBookId
             if (shelf != null || !rankedId.isNullOrBlank()) {
@@ -258,7 +256,7 @@ internal class BookDetailViewModel @Inject constructor(
                     val book = hitPair.second
                     bookDetailRepository.findOnShelf(book.title, book.author)?.let { loaded ->
                         _uiState.update { it.copy(shelfDetail = loaded) }
-                        loadShelfExtras(loaded.book.id, loaded)
+                        loadShelfExtras(loaded.book.id)
                     }
                 }
                 val found = hitPair?.let { (board, book) ->
@@ -300,23 +298,11 @@ internal class BookDetailViewModel @Inject constructor(
             _uiState.update { current ->
                 current.copy(shelfDetail = refreshed ?: current.shelfDetail)
             }
-            refreshed?.let { loadShelfExtras(bookId, it) }
+            refreshed?.let { loadShelfExtras(bookId) }
         }
     }
 
-    private fun loadShelfExtras(bookId: String, detail: ShelfBookDetail) {
-        previewJob?.cancel()
-        _uiState.update { it.copy(chapterPreview = emptyList()) }
-        previewJob = viewModelScope.launch {
-            val preview = try {
-                bookDetailRepository.loadChapterPreview(bookId, detail.progressChapterIndex ?: 0)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-            _uiState.update { it.copy(chapterPreview = preview) }
-        }
+    private fun loadShelfExtras(bookId: String) {
         bookmarkJob?.cancel()
         bookmarkJob = viewModelScope.launch {
             annotationRepository.observeBookmarks(bookId).collect { list ->
@@ -368,7 +354,7 @@ internal class BookDetailViewModel @Inject constructor(
                         }
                         if (loaded != null && generation == searchGeneration) {
                             _uiState.update { it.copy(shelfDetail = loaded, sourceSheetOpen = false) }
-                            loadShelfExtras(shelfBookId, loaded)
+                            loadShelfExtras(shelfBookId)
                             finishSearch()
                         }
                     }
@@ -513,7 +499,7 @@ internal class BookDetailViewModel @Inject constructor(
                         tocChapters = emptyList(),
                     )
                 }
-                refreshed?.let { loadShelfExtras(bookId, it) }
+                refreshed?.let { loadShelfExtras(bookId) }
                 _toastEvents.trySend(SOURCE_CHANGED_SIGNAL)
             } catch (e: CancellationException) {
                 throw e
@@ -575,7 +561,7 @@ internal class BookDetailViewModel @Inject constructor(
                         matchedGroup = it.matchedGroup?.copy(shelfBookId = newBookId),
                     )
                 }
-                loaded?.let { loadShelfExtras(newBookId, it) }
+                loaded?.let { loadShelfExtras(newBookId) }
                 if (openReaderAfter) {
                     onOpenReader(newBookId)
                 } else {
@@ -607,7 +593,6 @@ internal class BookDetailViewModel @Inject constructor(
         commentsJob?.cancel()
         bookmarkJob?.cancel()
         highlightJob?.cancel()
-        previewJob?.cancel()
         super.onCleared()
     }
 
