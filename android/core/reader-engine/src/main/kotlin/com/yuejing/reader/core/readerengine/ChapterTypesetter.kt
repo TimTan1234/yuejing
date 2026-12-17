@@ -31,20 +31,24 @@ class ChapterTypesetter(
                     val spacing = if (isTitle) 0f else spec.letterSpacingPx
                     val halfEm = if (!isTitle && spec.punctuationCompression) 0.5f * spec.bodyFontPx else 0f
                     val breaks = breakBoundaries(text, advances, spacing)
+                    val lastBodyChar = text.indexOfLast { !it.isTailPunctuation() }
                     var start = 0
                     do {
                         val firstLine = start == 0
                         val indent = if (!isTitle && firstLine && spec.firstLineIndent) 2f * spec.bodyFontPx else 0f
                         val fit = lineEnd(text, start, advances, spacing, indent, breaks, halfEm)
-                        val end = if (isTitle) balanceTitle(text, start, fit, advances, breaks)
-                            else if (fit < text.length && text[fit] in "…—" &&
-                                (fit until text.length).all { text[it] in "…—" || text[it] in FORBIDDEN_LINE_START }) {
-                                val borrow = (fit - 1 downTo start + 1).firstOrNull {
-                                    breaks[it] && permitsBreak(text, it) && text[it].isLetterOrDigit()
+                        val end = when {
+                            isTitle -> balanceTitle(text, start, fit, advances, breaks)
+                            fit < text.length && fit > lastBodyChar -> {
+                                // Reuse measured legal boundaries, including surrogate pairs and Latin words.
+                                val borrow = (lastBodyChar downTo start + 1).firstOrNull {
+                                    breaks[it] && permitsBreak(text, it) && !text[it].isTailPunctuation()
                                 }
                                 if (borrow != null && lineEnd(text, borrow, advances, spacing, 0f, breaks, halfEm) == text.length)
                                     borrow else fit
-                            } else avoidSingleTail(text, start, fit, breaks)
+                            }
+                            else -> avoidSingleTail(text, start, fit, breaks)
+                        }
                         val top = pages.place(height, if (firstLine) gap else 0f, block.rawStart + start)
                         val line = makeLine(
                             text, start, end, advances, spacing, indent, isTitle, halfEm,
@@ -177,6 +181,9 @@ class ChapterTypesetter(
         }
         return if (gaps >= 8) candidate else fit
     }
+
+    private fun Char.isTailPunctuation() = isWhitespace() || this in FORBIDDEN_LINE_START ||
+        this in "…—" || isFullWidthPunctuation()
 
     private fun permitsBreak(text: String, offset: Int): Boolean =
         text[offset] !in FORBIDDEN_LINE_START && text[offset - 1] !in FORBIDDEN_LINE_END
