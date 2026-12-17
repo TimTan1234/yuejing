@@ -13,7 +13,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -137,6 +139,37 @@ class OnlineExactSearchTest {
             }
         }
         assertEquals(1, pauses)
+    }
+
+    @Test
+    fun renamedBookIsFoundByAnotherNameOfTheSameAuthor() = withRepo(extra = 10) { repo ->
+        suspend fun search(author: String, vararg names: String) =
+            repo.searchDetail("新书名", author, true, DetailSearchGate()) { names.toList() }
+
+        val found = DetailSearchGate().let { gate ->
+            repo.searchDetail("新书名", "纪婴", true, gate) { listOf("新书名", "没有的书", "小师妹", "不再尝试") }
+                .onEach { if (it.paused) gate.continueAll() }.toList()
+        }
+        assertEquals("小师妹", found.last().alias)
+        assertTrue(found.last().finished)
+        assertTrue(found.last().groups.single().hits.all { path(it.bookUrl) in goodUrls })
+        // A different author never counts, and only two other names are tried.
+        for (names in listOf(arrayOf("小师妹"), arrayOf("一", "二", "小师妹"))) {
+            val author = if (names.size == 1) "别的作者" else "纪婴"
+            val state = search(author, *names).first { it.finished || it.groups.isNotEmpty() }
+            assertTrue(state.groups.isEmpty())
+            assertEquals(null, state.alias)
+        }
+    }
+
+    @Test
+    fun originalSearchResumesWhenOtherNamesFindNothing() = withRepo(extra = 50) { repo ->
+        val gate = DetailSearchGate()
+        val states = repo.searchDetail("新书名", "纪婴", true, gate) { listOf("没有的书") }
+            .onEach { if (it.paused) gate.continueAll() }.toList()
+        assertEquals(1, states.count { it.paused })
+        assertTrue(states.last().finished && states.last().alias == null)
+        assertEquals(53, states.last().doneSources)
     }
 
     @Test

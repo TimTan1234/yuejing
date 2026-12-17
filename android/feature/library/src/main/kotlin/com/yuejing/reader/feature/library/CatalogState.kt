@@ -16,7 +16,7 @@ import kotlinx.serialization.json.Json
 
 /** Owned by the view model: searching sources replaces the whole discovery page, so the page cannot keep it. */
 internal class CatalogState(private val saved: SavedStateHandle) {
-    private var openState by mutableStateOf(saved.get<Boolean>(OPEN) ?: false)
+    private var openState by mutableStateOf(saved.get<Boolean>(OPEN) ?: (saved.get<String>(ROUTE) != null))
     var open: Boolean
         get() = openState
         set(value) {
@@ -25,7 +25,7 @@ internal class CatalogState(private val saved: SavedStateHandle) {
         }
 
     private var queryState by mutableStateOf(
-        saved.get<String>(QUERY)?.let { runCatching { Json.decodeFromString<CatalogQuery>(it) }.getOrNull() }
+        (saved.get<String>(QUERY) ?: saved.get<String>(ROUTE))?.let { runCatching { Json.decodeFromString<CatalogQuery>(it) }.getOrNull() }
             ?: CatalogQuery("fanqie"),
     )
     var query: CatalogQuery
@@ -60,6 +60,8 @@ internal class CatalogState(private val saved: SavedStateHandle) {
     private companion object {
         const val OPEN = "catalog.open"
         const val QUERY = "catalog.query"
+        /** Argument of the page when it is opened for a tag. */
+        const val ROUTE = "catalog"
     }
 }
 

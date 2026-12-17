@@ -32,7 +32,17 @@ data class InsightBook(
     val intro: String = "", val status: String = "", val words: Long? = null,
     val cover: String = "", val metric: String = "", val updatedAt: String? = null,
     val chapter: String = "", val chapters: Int? = null,
+    /** Former names first, then other names the platform itself gives the book. */
+    val aliases: List<String> = emptyList(), val editions: List<InsightBook> = emptyList(),
+    val pace: String = "", val boards: List<String> = emptyList(), val listCount: Int? = null,
 ) {
+    internal fun trusted(): InsightBook? = takeIf { validLink() }?.copy(
+        cover = cover.takeIf {
+            it.toHttpUrlOrNull()?.run { isHttps && (host == "daosearch.io" || host.endsWith(".daosearch.io")) } == true
+        }.orEmpty(),
+        editions = editions.mapNotNull { it.trusted() },
+    )
+
     fun validLink(): Boolean = source.matches(Regex("[a-z0-9]+")) && id.matches(Regex("[0-9]{1,24}")) &&
         url.matches(Regex("https://daosearch\\.io/$source/book/$id(?:/[A-Za-z0-9_-]{1,240})?/?"))
 }
@@ -180,10 +190,8 @@ class DiscoveryInsights internal constructor(
         if (body.source().request(512 * 1024L)) throw IOException()
         val data = json.decodeFromString<InsightResponse>(body.string())
         return data.copy(
-            books = data.books.filter { it.validLink() && (action != "catalog" || it.source == args["source"]) },
-            book = data.book?.takeIf {
-                it.validLink() && it.source == args["source"] && it.id == args["id"]
-            },
+            books = data.books.mapNotNull { it.trusted() }.filter { action != "catalog" || it.source == args["source"] },
+            book = data.book?.trusted()?.takeIf { it.source == args["source"] && it.id == args["id"] },
         )
     }
 }

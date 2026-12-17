@@ -40,6 +40,20 @@ def reputation(comments):
     return {"sample": len(seen), "topics": dict(topics.most_common(5)), **signals}
 
 
+def amount(value):
+    """848768 -> 84.9万, the way Chinese readers count."""
+    for unit, name in ((100_000_000, "亿"), (10_000, "万")):
+        if value >= unit:
+            return f"{value / unit:.1f}".removesuffix(".0") + name
+    return str(value)
+
+
+def cover(book):
+    """Covers are served by DaoSearch, at a different path for each source."""
+    url = book.get("cover_url") or ""
+    return url if re.match(r"https://(?:[a-z0-9-]+\.)*daosearch\.io/", url) else ""
+
+
 def card(book):
     source = book.get("source")
     raw = str(book.get("source_book_id", ""))
@@ -59,7 +73,7 @@ def cards(rows, exclude=None):
         if item:
             key = (item["source"], item["id"])
             if key != exclude:
-                unique.setdefault(key, item)
+                unique.setdefault(key, dict(item, cover=cover(row)))
     return list(unique.values())
 
 
@@ -72,7 +86,19 @@ def profile(book):
     if type(score) not in (int, float) or not 0 < score <= 10 or (item["source"] == "fanqie" and score == 5.8):
         score = None
     count = book.get("source_rating_count") or metrics.get("ratings")
-    return dict(item, genre=zh(book.get("genre")), tags=list(dict.fromkeys(
+    names = [(n.get("name") or "").strip()[:160] for n in book.get("other_names") or []
+             if n.get("kind") in ("former", "source_alias")]
+    pace = book.get("pace") or {}
+    editions = [card(dict(e, title=book["title"], author=book.get("author"))) for e in book.get("also_on") or []]
+    return dict(item, cover=cover(book), updatedAt=book.get("updated_at"),
+        aliases=[n for n in dict.fromkeys(names) if n and n != item["title"]][:5],
+        editions=[e for e in editions if e],
+        pace="近期未更新" if pace.get("paused") else
+        f'每周约 {pace["chapters_per_week"]:g} 章' if pace.get("chapters_per_week") else "",
+        boards=[f'{" · ".join(filter(None, (b.get("channel_zh"), b["board_zh"])))} 第{b["position"]}名'
+                for b in book.get("rankings") or [] if b.get("board_zh")][:6],
+        listCount=book.get("booklist_count"),
+        genre=zh(book.get("genre")), tags=list(dict.fromkeys(
         zh(t) for t in book.get("tags") or [] if zh(t)))[:10],
         score=score, ratings=count if type(count) is int and count > 0 else None,
         intro=(book.get("synopsis_zh") or "")[:600], chapter=(book.get("latest_chapter") or "")[:160],
@@ -164,13 +190,12 @@ def catalog_page(payload, source, options):
         item = card(book)
         if not item or item["source"] != source:
             continue
-        cover = book.get("cover_url") or ""
-        metric = next((f'{options["labels"][m["key"]]} {m["value"]}' for m in book["metrics"]
+        metric = next((f'{options["labels"][m["key"]]} {amount(m["value"])}' for m in book["metrics"]
                        if m["key"] in options["labels"] and not m.get("few_raters")
                        and type(m.get("value")) in (int, float)), "")
         rows.append(dict(item, genre=zh(book.get("genre")), words=book.get("word_count"),
                          updatedAt=book.get("updated_at"), metric=metric,
-                         cover=cover if cover.startswith("https://daosearch.io/img/cover/") else "",
+                         cover=cover(book),
                          status={"ongoing": "连载", "completed": "完结"}.get(book.get("status"), "")))
     page = payload["page"]
     return dict(books=rows, last=page["last"], total=page["total"], capped=page["total_capped"])

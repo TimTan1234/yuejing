@@ -103,6 +103,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
+import com.yuejing.reader.core.data.InsightBook
 import com.yuejing.reader.core.model.BookBoard
 import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.RankedBook
@@ -140,6 +141,7 @@ private enum class QuickAction(
     @StringRes val jjwxcLabelRes: Int,
 ) {
     CATEGORY(R.string.discovery_action_category, R.string.discovery_action_category),
+    FIND(R.string.discovery_action_find, R.string.discovery_action_find),
     YUEPIAO(R.string.discovery_action_yuepiao, R.string.discovery_action_jjwxc_month),
     HOTSALES(R.string.discovery_action_hotsales, R.string.discovery_action_jjwxc_gold),
     NEWBOOK(R.string.discovery_action_newbook, R.string.discovery_action_jjwxc_finished),
@@ -174,6 +176,8 @@ internal fun DiscoveryScreen(
     onLibrary: () -> Unit,
     onSearchSources: (String) -> Unit,
     onOpenBookDetail: (bookId: String?, rankedBookId: String?) -> Unit,
+    onOpenWork: (InsightBook) -> Unit,
+    onCatalogBack: (() -> Unit)?,
 ) {
     val vm: DiscoveryViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -182,11 +186,11 @@ internal fun DiscoveryScreen(
     }
     val holder = rememberSaveableStateHolder()
     if (vm.catalog.open) {
-        CatalogScreen(vm, onSearchSources) { vm.catalog.open = false }
+        CatalogScreen(vm, onOpenWork) { onCatalogBack?.invoke() ?: run { vm.catalog.open = false } }
         return
     }
     holder.SaveableStateProvider(uiState.selectedPlatform.id) {
-        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail) { vm.catalog.open = true }
+        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail, onOpenWork) { vm.catalog.open = true }
     }
 }
 
@@ -198,6 +202,7 @@ private fun DiscoveryPlatformContent(
     onLibrary: () -> Unit,
     onSearchSources: (String) -> Unit,
     onOpenBookDetail: (String?, String?) -> Unit,
+    onOpenWork: (InsightBook) -> Unit,
     onCatalog: () -> Unit,
 ) {
     val selectedPlatform = uiState.selectedPlatform
@@ -217,7 +222,8 @@ private fun DiscoveryPlatformContent(
     var recentSearchMenuOpen by remember { mutableStateOf(false) }
     var compactPlatformMenuOpen by remember { mutableStateOf(false) }
     var showInsights by rememberSaveable { mutableStateOf(false) }
-    if (showInsights) InsightPanel(vm.insights, query, onDismiss = { showInsights = false }, onSources = onSearchSources)
+    if (showInsights) InsightPanel(vm.insights, query, onDismiss = { showInsights = false },
+        onSources = onSearchSources, onOpen = onOpenWork)
     val searchFocusRequester = remember(selectedPlatform) { FocusRequester() }
 
     val origin = LocalOrigin.current
@@ -463,12 +469,10 @@ private fun DiscoveryPlatformContent(
     val metaSeparator = stringResource(R.string.discovery_meta_separator)
 
     Column(Modifier.fillMaxSize().background(tokens.pageBackground)) {
-        if (!isCompactTopBar) BoxWithConstraints(
-            Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        if (!isCompactTopBar) Box(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
         ) {
-            val split = maxWidth < 410.dp || LocalDensity.current.fontScale >= 1.25f
-            val actions: @Composable () -> Unit = {
-                TextButton(onClick = { keyboardController?.hide(); onCatalog() }) { Text("找书") }
+            val searchTools: @Composable () -> Unit = {
                 TextButton(onClick = { keyboardController?.hide(); showInsights = true }) { Text(stringResource(R.string.discovery_all_platforms)) }
                 if (uiState.recentSearches.isNotEmpty() && (searchFocused || recentSearchMenuOpen)) {
                     Box {
@@ -493,30 +497,6 @@ private fun DiscoveryPlatformContent(
                             )
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = YueJingSpacing.MinTouchTarget)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            keyboardController?.hide()
-                            onLibrary()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = stringResource(R.string.discovery_library_entry),
-                        tint = colors.onSurface,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    if (!searchFocused || uiState.recentSearches.isEmpty()) Text(
-                        text = stringResource(R.string.discovery_library_entry),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.onSurface,
-                    )
                 }
             }
             Column {
@@ -557,14 +537,18 @@ private fun DiscoveryPlatformContent(
                             }
                         },
                     )
-                    if (!split) actions()
+                    IconButton(onClick = { keyboardController?.hide(); onLibrary() }) {
+                        Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.discovery_library_entry),
+                            tint = colors.onSurface)
+                    }
                 }
-                if (split) {
+                // Other ways to search matter only while searching.
+                if (searchFocused || recentSearchMenuOpen || query.isNotBlank()) {
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End,
-                    ) { actions() }
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) { searchTools() }
                 }
             }
         }
@@ -908,7 +892,7 @@ private fun DiscoveryPlatformContent(
                     val visibleQuickActions = remember(selectedPlatform, channelKey, sectionSlugs) {
                         if (selectedPlatform == DiscoveryPlatform.JJWXC) {
                             QuickAction.entries.filter { action ->
-                                action == QuickAction.CATEGORY ||
+                                action == QuickAction.CATEGORY || action == QuickAction.FIND ||
                                     jjwxcQuickActionTargetSlug(channelKey, action.name) in sectionSlugs
                             }
                         } else {
@@ -922,6 +906,8 @@ private fun DiscoveryPlatformContent(
                             keyboardController?.hide()
                             if (action == QuickAction.CATEGORY) {
                                 pickCategory = true
+                            } else if (action == QuickAction.FIND) {
+                                onCatalog()
                             } else if (selectedPlatform == DiscoveryPlatform.JJWXC) {
                                 // Strictly stay within current channel; never fall back to another channel.
                                 val targetSlug = jjwxcQuickActionTargetSlug(channelKey, action.name)
@@ -933,7 +919,7 @@ private fun DiscoveryPlatformContent(
                                     QuickAction.YUEPIAO -> "yuepiao"
                                     QuickAction.HOTSALES -> "hotsales"
                                     QuickAction.NEWBOOK -> if (channel == DiscoveryChannel.FEMALE) "newsign" else "pubnewbook"
-                                    QuickAction.CATEGORY -> ""
+                                    QuickAction.CATEGORY, QuickAction.FIND -> ""
                                 }
                                 expanded = (sections.firstOrNull { it.slug.contains(keyword) }
                                     ?: boards.firstOrNull { it.slug.contains(keyword) })?.slug.orEmpty()
@@ -1236,6 +1222,7 @@ private fun QuickActionCard(
             actions.forEach { action ->
                 val tint = when (action) {
                     QuickAction.CATEGORY -> tokens.discoveryCategoryBadge
+                    QuickAction.FIND -> colors.primary
                     QuickAction.YUEPIAO -> tokens.discoveryYuepiaoBadge
                     QuickAction.HOTSALES -> tokens.discoveryHotsalesBadge
                     QuickAction.NEWBOOK -> tokens.discoveryNewbookBadge
@@ -1271,6 +1258,7 @@ private fun QuickActionArt(action: QuickAction, tint: Color) {
                 "M25 5h6q4 0 4 4v6q0 4 -4 4h-6q-4 0 -4 -4v-6q0 -4 4 -4 " +
                 "M9 21h6q4 0 4 4v6q0 4 -4 4h-6q-4 0 -4 -4v-6q0 -4 4 -4 " +
                 "M25 21h6q4 0 4 4v6q0 4 -4 4h-6q-4 0 -4 -4v-6q0 -4 4 -4"
+            QuickAction.FIND -> "M4 17a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Z M24 29L29 24L36 31Q38 34 36 36Q34 38 31 36Z"
             QuickAction.YUEPIAO -> "M5 10L29 5Q33 4 34 8L36 14Q30 19 37 22L38 26Q39 30 35 31L10 36Q6 37 5 33L4 28Q10 23 3 20L2 15Q1 11 5 10Z"
             QuickAction.HOTSALES -> "M4 13Q3 11 6 12L13 17L19 6Q20 4 21 6L27 17L34 12Q37 11 36 14L33 30Q32 34 28 34H12Q8 34 7 30Z"
             QuickAction.NEWBOOK -> "M11 5H30Q34 5 34 9V32Q34 35 31 35H11Q6 35 6 30V10Q6 5 11 5Z"
@@ -1279,6 +1267,7 @@ private fun QuickActionArt(action: QuickAction, tint: Color) {
     }
     val highlight = when (action) {
         QuickAction.CATEGORY -> Color(0xFFFFB18F)
+        QuickAction.FIND -> androidx.compose.ui.graphics.lerp(tint, Color.White, 0.5f)
         QuickAction.YUEPIAO -> Color(0xFFC2ABFF)
         QuickAction.HOTSALES -> Color(0xFFFFE780)
         QuickAction.NEWBOOK -> Color(0xFF8AE7E3)
@@ -1298,6 +1287,7 @@ private fun QuickActionArt(action: QuickAction, tint: Color) {
             drawPath(silhouette, Brush.linearGradient(listOf(highlight, tint), Offset(9f, 6f), Offset(25f, 35f)))
             when (action) {
                 QuickAction.CATEGORY -> drawCircle(ink.copy(alpha = .45f), 2f, Offset(10f, 10f))
+                QuickAction.FIND -> drawCircle(ink, 7.5f, Offset(17f, 17f))
                 QuickAction.YUEPIAO -> {
                     drawArc(ink, 40f, 180f, false, Offset(12f, 12f),
                         androidx.compose.ui.geometry.Size(16f, 16f))

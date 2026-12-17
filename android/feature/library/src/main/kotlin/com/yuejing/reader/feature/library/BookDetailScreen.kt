@@ -48,11 +48,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import com.yuejing.reader.core.designsystem.component.YueJingBottomSheetScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
@@ -82,6 +84,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yuejing.reader.core.data.supportsComments
 import com.yuejing.reader.core.designsystem.theme.ReportStatusBarAppearance
 import com.yuejing.reader.core.designsystem.theme.SystemBarRouteKeys
+import com.yuejing.reader.core.data.CatalogFilters
+import com.yuejing.reader.core.data.CatalogQuery
+import com.yuejing.reader.core.data.InsightBook
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.BookReadingProgressState
@@ -89,6 +94,9 @@ import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import java.util.Locale
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.Date
 import java.text.SimpleDateFormat
 
@@ -102,32 +110,47 @@ fun BookDetailScreen(
     modifier: Modifier = Modifier,
     onManualSearch: (String) -> Unit = {},
     onManageSources: () -> Unit = {},
+    onOpenWork: (BookDetailRoute) -> Unit = {},
+    onFindBooks: (String) -> Unit = {},
 ) {
     val vm: BookDetailViewModel = hiltViewModel()
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     fun searchByTitle() {
-        val title = uiState.rankedDetail?.book?.title ?: return
+        val title = uiState.rankedDetail?.book?.title ?: uiState.work?.title ?: return
         vm.stopSourceSearch()
         onManualSearch(title.trim())
     }
-    var showInsights by remember { mutableStateOf(false) }
-    var authorQuery by remember { mutableStateOf("") }
+    val openWork: (InsightBook) -> Unit = { onOpenWork(workRoute(it)) }
+    var showInsights by rememberSaveable { mutableStateOf(false) }
+    var authorQuery by rememberSaveable { mutableStateOf("") }
     if (authorQuery.isNotEmpty()) InsightPanel(vm.insights, authorQuery, authorSearch = true,
-        onDismiss = { authorQuery = "" }, onSources = onManualSearch)
-    var selectedInsight by remember { mutableStateOf<com.yuejing.reader.core.data.InsightBook?>(null) }
-    val edition = rememberEdition(vm.insights, uiState.rankedDetail?.book,
-        showInsights || selectedInsight != null || authorQuery.isNotEmpty())
-    selectedInsight?.let { selected ->
-        InsightPanel(vm.insights, selected.title, initialInsight = selected,
-            onDismiss = { selectedInsight = null }, onSources = onManualSearch)
+        onDismiss = { authorQuery = "" }, onSources = onManualSearch, onOpen = openWork)
+    val session by vm.insights.sessionRevision.collectAsStateWithLifecycle()
+    val connected = remember(session) { vm.insights.connected }
+    val ranked = uiState.rankedDetail?.book
+    val known = ranked != null || uiState.work != null
+    // For a known book the panel only asks for the access code.
+    val searchOpen = showInsights && !(known && connected)
+    if (searchOpen) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title ?: ranked?.title ?: uiState.work?.title.orEmpty(),
+        onDismiss = { showInsights = false }, onSources = onManualSearch, onOpen = openWork)
+    val listState = rememberLazyListState()
+    var insightsSeen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "insights" } }.first { it }
+        insightsSeen = true
     }
-    if (showInsights) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title.orEmpty(),
-        initialBook = uiState.rankedDetail?.book, onDismiss = { showInsights = false }, onSources = onManualSearch)
+    var insightsAttempt by remember { mutableIntStateOf(0) }
+    val edition = rememberEdition(vm.insights, ranked?.platform?.id ?: uiState.work?.source, ranked?.id ?: uiState.work?.id,
+        prefetch = ranked != null, paused = searchOpen || authorQuery.isNotEmpty(), seen = insightsSeen, attempt = insightsAttempt)
+    val work = uiState.work?.let { row -> edition.profile?.let { it.copy(cover = it.cover.ifBlank { row.cover }) } ?: row }
+    fun findByTag(tag: String) {
+        val source = edition.profile?.source ?: return
+        onFindBooks(Json.encodeToString(CatalogQuery(source, CatalogFilters(tags = listOf(tag)))))
+    }
     val context = LocalContext.current
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
     val isLightSurface = tokens.cardSurface.luminance() > 0.5f
-    val listState = rememberLazyListState()
     val density = LocalDensity.current
     val collapseAt = WindowInsets.statusBars.getTop(density) + with(density) { 80.dp.roundToPx() }
 
@@ -136,7 +159,7 @@ fun BookDetailScreen(
         vm.refreshShelfDetail()
     }
 
-    val hasHeroContent = !uiState.isLoading && (uiState.shelfDetail != null || uiState.rankedDetail != null)
+    val hasHeroContent = !uiState.isLoading && (uiState.shelfDetail != null || known)
     val isScrolledPastHero by remember(collapseAt, hasHeroContent) {
         derivedStateOf {
             if (!hasHeroContent) return@derivedStateOf true
@@ -191,7 +214,7 @@ fun BookDetailScreen(
                 }
             }
 
-            uiState.shelfDetail == null && uiState.rankedDetail == null -> {
+            uiState.shelfDetail == null && !known -> {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier
@@ -229,19 +252,19 @@ fun BookDetailScreen(
                     ))
                 }
 
-                val title = shelfDetail?.book?.title ?: rankedDetail!!.book.title
-                val author = shelfDetail?.book?.author ?: rankedDetail!!.book.author
+                val title = shelfDetail?.book?.title ?: rankedDetail?.book?.title ?: work!!.title
+                val author = shelfDetail?.book?.author ?: rankedDetail?.book?.author ?: work!!.author
                 val coverModel = resolveDetailCoverModel(
                     shelfDetail = shelfDetail,
                     rankedDetail = rankedDetail,
-                )
-                val rawIntro = shelfDetail?.intro ?: rankedDetail?.book?.intro?.takeIf { it.isNotBlank() }
+                ) ?: work?.cover?.takeIf { it.isNotBlank() }
+                val rawIntro = shelfDetail?.intro ?: rankedDetail?.book?.intro?.takeIf { it.isNotBlank() } ?: work?.intro
                 val isRankedIntro = shelfDetail?.intro == null && rankedDetail != null
                 val cleanedIntro = remember(rawIntro, title, isRankedIntro) {
                     if (isRankedIntro) rankedIntro(rawIntro, title) else cleanIntro(rawIntro, title)
                 }
                 val showSourceRow = (shelfDetail != null && shelfDetail.book.sourceType == SourceType.BOOK_SOURCE) ||
-                    (shelfDetail == null && rankedDetail != null) || uiState.originalSiteInSourceRow
+                    (shelfDetail == null && known) || uiState.originalSiteInSourceRow
                 val headerMeta = if (shelfDetail != null) {
                     buildList {
                         add(sourceFormatLabel(shelfDetail.book.sourceType))
@@ -258,7 +281,8 @@ fun BookDetailScreen(
                         listOf(platform, detail.book.category.takeIf { it.isNotBlank() },
                             if (uiState.existingBookId != null) stringResource(R.string.book_detail_on_shelf_check) else null)
                             .filterNotNull().joinToString(stringResource(R.string.discovery_meta_separator))
-                    }.orEmpty()
+                    } ?: listOfNotNull(work?.platform, work?.genre?.takeIf { it.isNotBlank() })
+                        .joinToString(stringResource(R.string.discovery_meta_separator))
                 }
                 val recentAnnotations = remember(uiState.bookmarks, uiState.highlightNotes) {
                     recentDetailAnnotations(uiState.bookmarks, uiState.highlightNotes)
@@ -342,18 +366,29 @@ fun BookDetailScreen(
                                 val base = rankedDetail.book
                                 DetailRankedDecisionSection(book = base.copy(
                                     tags = (base.tags + edition.profile?.tags.orEmpty()).distinct(),
-                                ), boardName = rankedDetail.boardName)
+                                ), boardName = rankedDetail.boardName, searchable = edition.profile?.tags.orEmpty(), onTag = ::findByTag)
                                 if (shelfDetail == null && cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro, showHeading = false)
                             }
                         }
-                        if (rankedDetail != null && shelfDetail == null) {
+                        if (work != null) item(key = "work") {
+                            DetailFacts(
+                                stats = listOfNotNull(
+                                    work.words?.takeIf { it > 0 }?.let { "${amount(it)}字" to stringResource(R.string.book_detail_word_count_label) },
+                                    work.status.takeIf(String::isNotBlank)?.let { it to stringResource(R.string.book_detail_status_label) },
+                                    work.score?.let { "$it" to "平台评分" },
+                                ),
+                                details = emptyList(), tags = work.tags, searchable = work.tags, onTag = ::findByTag,
+                            )
+                            if (shelfDetail == null && cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro, showHeading = false)
+                        }
+                        if (known && shelfDetail == null) {
                             val live = edition.profile
                             if (live != null && live.chapter.isNotBlank()) {
                                 item(key = "live_chapter") {
                                     DetailUnavailableToc(listOfNotNull(live.chapters?.let { "共 ${it} 章" }, live.chapter).joinToString(" · "))
                                 }
                             } else {
-                                rankedDetail.book.daoSearch?.let { edition ->
+                                rankedDetail?.book?.daoSearch?.let { edition ->
                                     item(key = "dao_search_edition") {
                                         val handler = LocalUriHandler.current
                                         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -376,7 +411,7 @@ fun BookDetailScreen(
                                         }
                                     }
                                 }
-                                item(key = "toc_unavailable") {
+                                if (rankedDetail != null) item(key = "toc_unavailable") {
                                     DetailUnavailableToc(stringResource(R.string.book_detail_toc_ranked_unavailable))
                                 }
                             }
@@ -396,9 +431,7 @@ fun BookDetailScreen(
                         }
 
                         item(key = "insights") {
-                            InlineReputation(edition, rankedDetail != null, { showInsights = true }) {
-                                selectedInsight = it
-                            }
+                            InlineReputation(edition, known, connected, { showInsights = true }, { insightsAttempt++ }, openWork)
                         }
                         if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {
                             item(key = "extra_metadata") {
@@ -434,7 +467,7 @@ fun BookDetailScreen(
 
                     }
 
-                    val shareUrl = rankedDetail?.book?.safePlatformUrl()
+                    val shareUrl = rankedDetail?.book?.safePlatformUrl() ?: work?.url
                     DetailToolbar(isScrolledPastHero, showSummary, shareUrl?.let { url ->
                         {
                             val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -967,21 +1000,36 @@ private fun hasExtraRankedDetailMetadata(book: RankedBook): Boolean =
         book.viewpoint.isNotBlank() ||
         book.style.isNotBlank()
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DetailRankedDecisionSection(book: RankedBook, boardName: String) {
-    val colors = MaterialTheme.colorScheme
+private fun DetailRankedDecisionSection(book: RankedBook, boardName: String, searchable: List<String>, onTag: (String) -> Unit) {
     val wordText = book.wordCountText.ifBlank {
         book.wordCount?.let { count ->
             if (count >= 10_000) String.format(Locale.US, "%.1f万字", count / 10_000.0) else "${count}字"
         }.orEmpty()
     }
-    val tokens = YueJingThemeTokens.extendedColors
     val stats = buildList {
         if (wordText.isNotBlank()) add(wordText to stringResource(R.string.book_detail_word_count_label))
         if (book.status.isNotBlank()) add(book.status to stringResource(R.string.book_detail_status_label))
         if (book.rank > 0 && boardName.isNotBlank()) add("No. ${book.rank}" to boardName)
     }
+    val details = listOfNotNull(
+        book.metricText.takeUnless { it.trim() == wordText }?.let {
+            rankedMetric(book.platform, boardName, it)
+        },
+        book.lastChapterUpdatedAt.takeIf(String::isNotBlank)?.let {
+            "${stringResource(R.string.book_detail_last_updated_label)} $it"
+        },
+    )
+    DetailFacts(stats, details, book.tags.take(5), searchable, onTag)
+}
+
+/** Tags in [searchable] open the find-books page; the others are only labels. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailFacts(stats: List<Pair<String, String>>, details: List<String>, tags: List<String>,
+                        searchable: List<String>, onTag: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tokens = YueJingThemeTokens.extendedColors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (stats.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             stats.forEachIndexed { index, (value, label) ->
@@ -993,22 +1041,15 @@ private fun DetailRankedDecisionSection(book: RankedBook, boardName: String) {
                 }
             }
         }
-        val details = listOfNotNull(
-            book.metricText.takeUnless { it.trim() == wordText }?.let {
-                rankedMetric(book.platform, boardName, it)
-            },
-            book.lastChapterUpdatedAt.takeIf(String::isNotBlank)?.let {
-                "${stringResource(R.string.book_detail_last_updated_label)} $it"
-            },
-        )
         if (details.isNotEmpty()) Text(details.joinToString(stringResource(R.string.discovery_meta_separator)),
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        if (book.tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (tags.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            book.tags.take(5).forEach { tag ->
+            tags.forEach { tag ->
                 Text(tag, style = MaterialTheme.typography.bodySmall, color = tokens.tagChipText,
-                    modifier = Modifier.background(tokens.tagChipBackground, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 4.dp))
+                    modifier = Modifier.clip(CircleShape).background(tokens.tagChipBackground)
+                        .then(if (tag in searchable) Modifier.clickable { onTag(tag) } else Modifier)
+                        .padding(horizontal = 10.dp, vertical = if (tag in searchable) 8.dp else 4.dp))
             }
         }
     }

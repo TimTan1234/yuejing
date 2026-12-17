@@ -14,6 +14,7 @@ import com.yuejing.reader.core.data.OnlineBookRepository
 import com.yuejing.reader.core.data.ReaderComment
 import com.yuejing.reader.core.data.ReaderCommentsRepository
 import com.yuejing.reader.core.data.DetailSearchGate
+import com.yuejing.reader.core.data.InsightBook
 import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.HighlightNote
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
 internal data class RankedBookDetail(
@@ -76,6 +78,10 @@ internal data class BookDetailUiState(
     val bookmarks: List<Bookmark> = emptyList(),
     val highlightNotes: List<HighlightNote> = emptyList(),
     val rankedDetail: RankedBookDetail? = null,
+    /** A DaoSearch work that is not on our boards. */
+    val work: InsightBook? = null,
+    /** The other name that led to [matchedGroup]. */
+    val matchedAlias: String? = null,
     val matchedGroup: OnlineSearchGroup? = null,
     val doneSources: Int = 0,
     val totalSources: Int = 0,
@@ -142,7 +148,7 @@ internal data class BookDetailUiState(
         }
 
     val canStartSourceSearch: Boolean
-        get() = rankedDetail != null && searchFinished && !isAdding && existingBookId == null
+        get() = (rankedDetail != null || work != null) && searchFinished && !isAdding && existingBookId == null
 
     fun withSearchEnded(stopped: Boolean = false): BookDetailUiState = copy(
         searchFinished = true, searchSlow = false, searchPaused = false, searchStopped = stopped,
@@ -151,6 +157,7 @@ internal data class BookDetailUiState(
     /** Start or retry: clears progress, candidates, choice and the failure flag. */
     fun withSearchStarted(): BookDetailUiState = copy(
         matchedGroup = null,
+        matchedAlias = null,
         doneSources = 0,
         totalSources = 0,
         failedSources = 0,
@@ -171,6 +178,7 @@ internal data class BookDetailUiState(
     /** Applies one search update; a manual selection stays locked to its sourceId + bookUrl. */
     fun withSearchUpdate(matched: OnlineSearchGroup?, state: OnlineSearchState): BookDetailUiState = copy(
         matchedGroup = matched,
+        matchedAlias = state.alias,
         doneSources = state.doneSources,
         totalSources = state.totalSources,
         failedSources = state.failedSources,
@@ -253,7 +261,10 @@ internal class BookDetailViewModel @Inject constructor(
                 _uiState.update { it.copy(isLoading = false, shelfDetail = shelf) }
                 loadShelfExtras(shelf.book.id)
             }
-            val rankedId = route.rankedBookId
+            val work = route.work?.let { runCatching { Json.decodeFromString<InsightBook>(it) }.getOrNull() }
+            // Works on our own boards keep the richer page.
+            val rankedId = route.rankedBookId ?: work?.takeIf { w -> DiscoveryPlatform.entries.any { it.id == w.source } }
+                ?.let { "${it.source}:${it.id}" }
             if (shelf != null || !rankedId.isNullOrBlank()) {
                 val hitPair = if (shelf == null) discoveryRepository.findRankedBook(rankedId!!) else {
                     DiscoveryPlatform.entries.firstNotNullOfOrNull { platform ->
@@ -264,11 +275,7 @@ internal class BookDetailViewModel @Inject constructor(
                     }
                 }
                 if (shelf == null && hitPair != null) {
-                    val book = hitPair.second
-                    bookDetailRepository.findOnShelf(book.title, book.author)?.let { loaded ->
-                        _uiState.update { it.copy(shelfDetail = loaded) }
-                        loadShelfExtras(loaded.book.id)
-                    }
+                    showIfOnShelf(hitPair.second.title, hitPair.second.author)
                 }
                 val found = hitPair?.let { (board, book) ->
                     val pool = discoveryRepository.observeBoards(book.platform).first().flatMap { it.books }
@@ -283,15 +290,34 @@ internal class BookDetailViewModel @Inject constructor(
                 }
                 _uiState.update {
                     it.copy(
-                        isLoading = false,
+                        isLoading = found == null && work != null,
                         rankedDetail = found,
                     )
                 }
                 // Source lookup fans out across many providers; wait for an explicit tap.
+            }
+            if (work != null && _uiState.value.rankedDetail == null) {
+                showIfOnShelf(work.title, work.author)
+                _uiState.update { it.copy(isLoading = false, work = work) }
             } else {
                 _uiState.update { it.copy(isLoading = false) }
             }
         }
+    }
+
+    private suspend fun showIfOnShelf(title: String, author: String) {
+        val loaded = bookDetailRepository.findOnShelf(title, author) ?: return
+        _uiState.update { it.copy(shelfDetail = loaded) }
+        loadShelfExtras(loaded.book.id)
+    }
+
+    /** Other names known for the book; none without a connection, so the search simply ends as before. */
+    private suspend fun aliases(source: String, id: String): List<String> = try {
+        insights.load("book", mapOf("source" to source, "id" to id, "prefetch" to "true")).book?.aliases.orEmpty()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        emptyList()
     }
 
     /**
@@ -328,7 +354,7 @@ internal class BookDetailViewModel @Inject constructor(
         }
     }
 
-    private fun startSourceSearch(ranked: RankedBook) {
+    private fun startSourceSearch(title: String, author: String, source: String, id: String) {
         val generation = ++searchGeneration
         searchJob?.cancel()
         slowSearchJob?.cancel()
@@ -342,7 +368,7 @@ internal class BookDetailViewModel @Inject constructor(
         val gate = DetailSearchGate()
         searchGate = gate
         searchJob = viewModelScope.launch {
-            onlineBookRepository.searchDetail(ranked.title, ranked.author, ranked.platform == DiscoveryPlatform.JJWXC, gate)
+            onlineBookRepository.searchDetail(title, author, source == DiscoveryPlatform.JJWXC.id, gate) { aliases(source, id) }
                 .map { it.groups.firstOrNull() to it }
                 // Only search errors land here; shelf loading below is handled on its own.
                 .catch { e ->
@@ -379,8 +405,8 @@ internal class BookDetailViewModel @Inject constructor(
 
     fun retrySourceSearch() {
         if (!_uiState.value.canStartSourceSearch) return
-        val ranked = _uiState.value.rankedDetail?.book ?: return
-        startSourceSearch(ranked)
+        _uiState.value.rankedDetail?.book?.let { startSourceSearch(it.title, it.author, it.platform.id, it.id) }
+            ?: _uiState.value.work?.let { startSourceSearch(it.title, it.author, it.source, it.id) }
     }
 
     fun stopSourceSearch() {

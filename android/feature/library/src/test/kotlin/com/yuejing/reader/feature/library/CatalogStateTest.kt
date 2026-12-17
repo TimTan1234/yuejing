@@ -40,6 +40,21 @@ class CatalogStateTest {
     }
 
     @Test
+    fun openedForATagStartsWithThatCondition() {
+        val tag = CatalogQuery("qimao", CatalogFilters(tags = listOf("种田")))
+        val state = CatalogState(SavedStateHandle(mapOf("catalog" to kotlinx.serialization.json.Json.encodeToString(
+            CatalogQuery.serializer(), tag))))
+        assertTrue(state.open)
+        assertEquals(tag, state.query)
+    }
+
+    @Test
+    fun largeNumbersAreShortened() {
+        assertEquals(listOf("9.5", "9999", "1万", "84.9万", "375.8万", "2.3亿"),
+            listOf<Number>(9.5, 9999L, 10000, 848768L, 3757961.0, 230000000L).map(::amount))
+    }
+
+    @Test
     fun newAccessCodeDropsFetchedResults() {
         val state = CatalogState(SavedStateHandle())
         state.useSession(1)

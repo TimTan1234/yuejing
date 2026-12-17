@@ -33,6 +33,8 @@ data class OnlineSearchState(
     val failedSources: Int,
     val finished: Boolean,
     val paused: Boolean = false,
+    /** Set when the results come from another name of the book, not from [keyword]'s original title. */
+    val alias: String? = null,
 )
 
 /** [total] counts chapters to fetch; [done] successes; [error] is set only when the job stopped after repeated failures. */

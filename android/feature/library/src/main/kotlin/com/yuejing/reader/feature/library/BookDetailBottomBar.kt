@@ -66,6 +66,7 @@ internal fun DetailBottomBar(
     var showHint by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(!tips.getBoolean("add_read", false)) }
     val shape = RoundedCornerShape(50)
     val action = uiState.actionState
+    val searchFirst = action == DetailActionState.TERMINAL && uiState.work != null && !uiState.searchAttempted
     Surface(color = tokens.cardSurface, shadowElevation = 4.dp) {
         Column(Modifier.fillMaxWidth()) {
             HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
@@ -87,7 +88,8 @@ internal fun DetailBottomBar(
                                     DetailActionState.ADDING, DetailActionState.READY -> onAddToShelf
                                     DetailActionState.RESELECT -> onOpenSourceSheet
                                     DetailActionState.SEARCHING -> onStopSearch
-                                    DetailActionState.TERMINAL -> if (uiState.sourceSearchOutcome == SourceSearchOutcome.NO_SOURCES)
+                                    DetailActionState.TERMINAL -> if (searchFirst) onManualSearch
+                                        else if (uiState.sourceSearchOutcome == SourceSearchOutcome.NO_SOURCES)
                                         onManageSources else onRetrySearch
                                 },
                                 enabled = action != DetailActionState.ADDING &&
@@ -100,7 +102,8 @@ internal fun DetailBottomBar(
                                     DetailActionState.ADDING, DetailActionState.READY -> R.string.online_detail_add_to_shelf
                                     DetailActionState.RESELECT -> R.string.book_detail_reselect_source
                                     DetailActionState.SEARCHING -> R.string.detail_stop_search
-                                    DetailActionState.TERMINAL -> if (uiState.sourceSearchOutcome == SourceSearchOutcome.NO_SOURCES)
+                                    DetailActionState.TERMINAL -> if (searchFirst) R.string.detail_manual_search
+                                        else if (uiState.sourceSearchOutcome == SourceSearchOutcome.NO_SOURCES)
                                         R.string.detail_manage_sources else if (uiState.searchAttempted)
                                         R.string.detail_restart_search else R.string.detail_search_sources
                                 }))
@@ -118,7 +121,7 @@ internal fun DetailBottomBar(
                                         showHint = false
                                         onAddFirstAndRead()
                                     })
-                                    else -> openExit
+                                    else -> if (searchFirst) onRetrySearch else openExit
                                 },
                                 enabled = action != DetailActionState.ADDING,
                                 contentPadding = PaddingValues(horizontal = 8.dp),
@@ -132,7 +135,8 @@ internal fun DetailBottomBar(
                                     DetailActionState.ON_SHELF -> stringResource(R.string.book_detail_read_continue)
                                     DetailActionState.READY -> stringResource(R.string.detail_add_and_read)
                                     DetailActionState.ADDING -> stringResource(R.string.detail_adding)
-                                    else -> if (ranked != null && platformUrl != null && !linkFailed) {
+                                    else -> if (searchFirst) stringResource(R.string.detail_search_sources)
+                                    else if (ranked != null && platformUrl != null && !linkFailed) {
                                         stringResource(ranked.platformReadLabel())
                                     } else stringResource(R.string.detail_manual_search)
                                 })

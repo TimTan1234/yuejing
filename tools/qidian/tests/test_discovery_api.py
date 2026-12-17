@@ -8,7 +8,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_service.discovery_api import (
-    Discovery, Handler, capabilities, Limited, ThreadingHTTPServer, card, profile, reputation,
+    Discovery, Handler, capabilities, Limited, ThreadingHTTPServer, amount, card, profile, reputation,
 )
 
 
@@ -133,6 +133,29 @@ class DiscoveryApiTest(unittest.TestCase):
         self.assertEqual(result["score"], 9.3)
         self.assertFalse(profile(dict(b, mature=True)))
         self.assertIsNone(card(dict(b, url="https://example.org")))
+
+    def test_profile_detail_fields(self):
+        b = dict(book(source="fanqie"), cover_url="https://img.daosearch.io/fanqie/1.jpg", booklist_count=3,
+                 pace=dict(chapters_per_week=14.0, paused=False, days=90),
+                 rankings=[dict(board_zh="阅读榜", channel_zh="男频", position=4), dict(board_zh=None, position=1)],
+                 other_names=[dict(name=n, kind=k) for n, k in [
+                     ("旧名", "former"), ("样书", "former"), ("别名", "source_alias"), ("旧名", "source_alias"),
+                     (None, "rt"), ("Nick", "nickname")]],
+                 also_on=[dict(source="qimao", source_book_id="9", url="https://daosearch.io/qimao/book/9/demo"),
+                          dict(source="unknown", source_book_id="9", url="https://daosearch.io/unknown/book/9")])
+        result = profile(b)
+        self.assertEqual(result["aliases"], ["旧名", "别名"])
+        self.assertEqual([(e["source"], e["title"]) for e in result["editions"]], [("qimao", "样书")])
+        self.assertEqual((result["pace"], result["boards"]), ("每周约 14 章", ["男频 · 阅读榜 第4名"]))
+        self.assertEqual((result["cover"], result["listCount"]), (b["cover_url"], 3))
+        for url in ("https://daosearch.io.evil.org/1.jpg", "http://daosearch.io/1.jpg", "https://evil.org/daosearch.io/", None):
+            self.assertEqual(profile(dict(b, cover_url=url))["cover"], "")
+        bare = profile(book())
+        self.assertEqual((bare["aliases"], bare["editions"], bare["pace"], bare["boards"]), ([], [], "", []))
+
+    def test_large_numbers_are_shortened(self):
+        self.assertEqual([amount(n) for n in (9.3, 9999, 10000, 848768, 3757961, 230000000)],
+                         ["9.3", "9999", "1万", "84.9万", "375.8万", "2.3亿"])
 
     def test_search_modes_cache_and_ttl(self):
         self.responses = [[book(), book(), book(source="faloo")], [], []]
