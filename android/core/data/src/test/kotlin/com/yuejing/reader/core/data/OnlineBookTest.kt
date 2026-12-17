@@ -289,6 +289,7 @@ internal class FakeBookDao : BookDao {
     }
     override fun observeMetadata(id: String) = kotlinx.coroutines.flow.flowOf(metadata[id])
     override fun observeMetadataIds() = kotlinx.coroutines.flow.flowOf(metadata.keys.toList())
+    override fun observePlatformIds() = kotlinx.coroutines.flow.flowOf(metadata.values.map { "${it.platform}:${it.platformBookId}" })
     override suspend fun clearMetadata(id: String) { metadata.remove(id) }
     val rows = mutableListOf<BookEntity>()
     override suspend fun insert(entity: BookEntity) { rows += entity }

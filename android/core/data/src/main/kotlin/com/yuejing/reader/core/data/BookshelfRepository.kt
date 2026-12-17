@@ -37,6 +37,11 @@ class BookshelfRepository @Inject constructor(
     private val readingProgressDao: ReadingProgressDao,
     private val onlineBookRepository: OnlineBookRepository,
 ) {
+    fun catalogShelf() = combine(bookDao.observeBookshelf(), bookDao.observePlatformIds(), onlineBookDao.observeAll()) { books, ids, online ->
+        val active = books.map { it.id }.toSet()
+        val links = online.filter { it.bookId in active }.mapNotNull { bookReference(it.bookUrl) }
+        (ids + links.map { "${it.platform.id}:${it.id}" }).toSet() to books.map { it.title.trim() to it.author.trim() }.toSet()
+    }
     fun observeBooks(): Flow<List<Book>> =
         bookDao.observeBookshelf().map { list -> list.map { it.asModel() } }
 

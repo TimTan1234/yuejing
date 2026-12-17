@@ -1,6 +1,9 @@
 package com.yuejing.reader.core.data
 
 import android.content.Context
+import java.io.File
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resumeWithException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -27,6 +30,7 @@ data class InsightBook(
     val title: String, val author: String = "", val genre: String = "",
     val tags: List<String> = emptyList(), val score: Double? = null, val ratings: Long? = null,
     val intro: String = "", val status: String = "", val words: Long? = null,
+    val cover: String = "", val metric: String = "", val updatedAt: String? = null,
     val chapter: String = "", val chapters: Int? = null,
 ) {
     fun validLink(): Boolean = source.matches(Regex("[a-z0-9]+")) && id.matches(Regex("[0-9]{1,24}")) &&
@@ -42,57 +46,145 @@ data class ReviewSignals(
 @Serializable
 data class InsightResponse(
     val books: List<InsightBook> = emptyList(), val book: InsightBook? = null,
+    val options: CatalogOptions? = null, val remaining: Int? = null,
+    val last: Int = 1, val total: Int? = null, val capped: Boolean = false, val manual: Boolean = true,
     val reviews: ReviewSignals? = null, val reason: String = "",
 )
 
-class InsightFailure(val status: Int) : IOException()
+class InsightFailure(val status: Int, val daily: Boolean = false, val refreshOptions: Boolean = false) : IOException()
 
 @Singleton
-class DiscoveryInsights @Inject constructor(@ApplicationContext context: Context) {
-    private val endpoint = context.getString(R.string.catalog_endpoint).toHttpUrlOrNull()
-        ?.takeIf { it.isHttps }?.resolve("/discovery/v1/")
-    val serverHost: String? get() = endpoint?.host
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .callTimeout(18, TimeUnit.SECONDS).build()
-    private val json = Json { ignoreUnknownKeys = true }
+class DiscoveryInsights internal constructor(
+    catalogUrl: String,
+    directory: File,
+    private val encrypt: (String) -> String,
+    private val decrypt: (String) -> String?,
+    private val client: OkHttpClient,
+) {
+    @Inject constructor(@ApplicationContext context: Context) : this(
+        context.getString(R.string.catalog_endpoint), context.noBackupFilesDir,
+        CredentialCipher()::encrypt, CredentialCipher()::decrypt,
+        OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(18, TimeUnit.SECONDS).build(),
+    )
 
-    // Private server session only. Never save credentials to Android saved state or disk.
+    private val endpoint = catalogUrl.toHttpUrlOrNull()?.takeIf { it.isHttps }?.resolve("/discovery/v1/")
+    val serverHost: String? get() = endpoint?.host
+    private val json = Json { ignoreUnknownKeys = true }
+    private val credential = File(directory, "discovery-session")
+    private val presets = File(directory, "discovery-filters")
+
+    fun savedQueries(): List<CatalogQuery> = runCatching {
+        json.decodeFromString<List<CatalogQuery>>(presets.readText())
+    }.getOrDefault(emptyList())
+
+    fun saveQueries(queries: List<CatalogQuery>) = runCatching {
+        presets.writeText(json.encodeToString(queries.distinct().take(20)))
+    }.isSuccess
+
+    private fun restore(): String = runCatching {
+        decrypt(credential.readText())?.removePrefixForHost()
+    }.getOrNull().orEmpty()
+
+    private fun String.removePrefixForHost() = takeIf { startsWith("$serverHost\n") }?.substringAfter('\n')
+
+    @Volatile var rejected = false
+        private set
     private val revision = MutableStateFlow(0L)
     val sessionRevision = revision.asStateFlow()
     @Volatile private var cache = InsightCache()
-    @Volatile var session = ""
-        @Synchronized set(value) {
-            field = value
-            cache = InsightCache()
-            revision.value++
-        }
+    val connected: Boolean get() = session.isNotEmpty()
+    @Volatile private var session = restore()
 
-    suspend fun load(action: String, args: Map<String, String>): InsightResponse = withContext(Dispatchers.IO) {
-        require(action in setOf("search", "book", "reviews", "similar"))
-        val (token, current) = synchronized(this@DiscoveryInsights) { session to cache }
-        if (token.isBlank()) throw InsightFailure(401)
-        current.get(action, args) {
-            if (cache !== current) throw InsightFailure(401)
-            request(action, args, token)
-        }.also { if (cache !== current) throw InsightFailure(401) }
+    @Synchronized fun connect(value: String): Boolean {
+        if (serverHost == null || value.length !in 24..512 || value.startsWith("ds_") ||
+            !value.all { it.code in 33..126 }) return false
+        if (runCatching { credential.writeText(encrypt("$serverHost\n$value")) }.isFailure) return false
+        changeSession(value, false)
+        return true
     }
 
-    private fun request(action: String, args: Map<String, String>, token: String): InsightResponse {
+    @Synchronized fun disconnect() = changeSession("", false)
+
+    private fun changeSession(value: String, invalid: Boolean) {
+        if (value.isEmpty()) credential.delete()
+        session = value
+        rejected = invalid
+        cache = InsightCache()
+        revision.value++
+    }
+
+    suspend fun catalog(query: CatalogQuery): InsightResponse {
+        val args = mapOf("source" to query.source)
+        val payload = json.encodeToString(query)
+        return try {
+            send("catalog", payload, args)
+        } catch (error: InsightFailure) {
+            if (!error.refreshOptions) throw error
+            load("options", args)
+            send("catalog", payload, args)
+        }
+    }
+
+    suspend fun load(action: String, args: Map<String, String>): InsightResponse {
+        require(action in setOf("search", "book", "reviews", "similar", "options", "usage"))
+        return send(action, json.encodeToString(args), args)
+    }
+
+    private suspend fun send(action: String, body: String, args: Map<String, String>): InsightResponse =
+        withContext(Dispatchers.IO) {
+            val (token, current) = synchronized(this@DiscoveryInsights) { session to cache }
+            if (token.isBlank()) throw InsightFailure(401)
+            suspend fun fetch(): InsightResponse {
+                if (current !== cache) throw kotlinx.coroutines.CancellationException()
+                return try {
+                    request(action, args, body, token)
+                } catch (e: InsightFailure) {
+                    synchronized(this@DiscoveryInsights) {
+                        if (current !== cache) throw kotlinx.coroutines.CancellationException()
+                        if (e.status == 401) changeSession("", true)
+                    }
+                    throw e
+                }
+            }
+            val result = if (action in setOf("usage", "options", "catalog")) fetch()
+                else current.get(action, args - "prefetch") { fetch() }
+            if (current !== cache) throw kotlinx.coroutines.CancellationException()
+            result
+        }
+
+    private suspend fun request(action: String, args: Map<String, String>, payload: String, token: String): InsightResponse {
         val url = endpoint?.resolve(action) ?: throw InsightFailure(0)
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .post(json.encodeToString(args).toRequestBody("application/json".toMediaType())).build()
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw InsightFailure(response.code)
-            val body = response.body ?: throw IOException()
-            if (body.source().request(512 * 1024L)) throw IOException()
-            val data = json.decodeFromString<InsightResponse>(body.string())
-            data.copy(
-                books = data.books.filter { it.validLink() },
-                book = data.book?.takeIf {
-                    it.validLink() && it.source == args["source"] && it.id == args["id"]
-                },
-            )
+            .post(payload.toRequestBody("application/json".toMediaType())).build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) = continuation.resumeWithException(e)
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    continuation.resumeWith(runCatching { response.use { decode(it, args, action) } })
+                }
+            })
         }
+    }
+
+    private fun decode(response: okhttp3.Response, args: Map<String, String>, action: String): InsightResponse {
+        if (!response.isSuccessful) {
+            val reason = runCatching {
+                json.decodeFromString<InsightResponse>(response.peekBody(1024).string()).reason
+            }.getOrNull()
+            throw InsightFailure(response.code, reason == "daily", response.code == 400 && reason == "options")
+        }
+        val body = response.body ?: throw IOException()
+        if (body.source().request(512 * 1024L)) throw IOException()
+        val data = json.decodeFromString<InsightResponse>(body.string())
+        return data.copy(
+            books = data.books.filter { it.validLink() && (action != "catalog" || it.source == args["source"]) },
+            book = data.book?.takeIf {
+                it.validLink() && it.source == args["source"] && it.id == args["id"]
+            },
+        )
     }
 }
 
@@ -103,7 +195,7 @@ internal class InsightCache(private val now: () -> Long = { System.nanoTime() / 
     private data class Entry(val until: Long, val response: InsightResponse)
     private val entries = LinkedHashMap<Pair<String, Map<String, String>>, Entry>(64, 0.75f, true)
 
-    suspend fun get(action: String, args: Map<String, String>, fetch: () -> InsightResponse): InsightResponse =
+    suspend fun get(action: String, args: Map<String, String>, fetch: suspend () -> InsightResponse): InsightResponse =
         lock.withLock {
             val key = action to args.toMap()
             entries[key]?.takeIf { it.until > now() }?.let { return@withLock it.response }

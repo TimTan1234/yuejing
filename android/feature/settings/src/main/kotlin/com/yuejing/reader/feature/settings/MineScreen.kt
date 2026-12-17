@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -120,6 +121,7 @@ fun MineScreen(
     Box(modifier = modifier.fillMaxSize()) {
         when (uiState.currentPage) {
             MinePage.Home -> MineHomeContent(
+                insights = viewModel.insights,
                 appearance = appearance,
                 onAppearance = onAppearance,
                 themePreferences = uiState.themePreferences,
@@ -187,6 +189,7 @@ fun MineScreen(
 
 @Composable
 private fun MineHomeContent(
+    insights: com.yuejing.reader.core.data.DiscoveryInsights,
     appearance: AppAppearance,
     onAppearance: (AppAppearance) -> Unit,
     themePreferences: ThemePreferences,
@@ -432,6 +435,7 @@ private fun MineHomeContent(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    DiscoveryServiceEntry(insights)
                     MineEntryRow(
                         title = stringResource(R.string.mine_entry_about),
                         onClick = { onNavigate(MinePage.About) },
@@ -620,4 +624,37 @@ private fun MineEntryRow(
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun DiscoveryServiceEntry(api: com.yuejing.reader.core.data.DiscoveryInsights) {
+    var open by remember { mutableStateOf(false) }
+    MineEntryRow("全平台服务") { open = true }
+    if (!open) return
+    val revision by api.sessionRevision.collectAsState()
+    var message by remember(revision) {
+        mutableStateOf(when {
+            api.rejected -> "访问码已失效，请在精选重新输入"
+            !api.connected -> "未连接，可在精选输入访问码"
+            else -> "已连接 · 正在查询额度"
+        })
+    }
+    LaunchedEffect(revision) {
+        if (api.connected) try {
+            val left = api.load("usage", emptyMap()).remaining
+            message = "已连接 · 今日剩余 $left 点"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            message = "已保存访问码，暂时无法查询额度"
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("全平台服务") }, text = { Text(message) },
+        confirmButton = { androidx.compose.material3.TextButton({ open = false }) { Text("关闭") } },
+        dismissButton = {
+            if (api.connected) androidx.compose.material3.TextButton({ api.disconnect() }) { Text("断开") }
+        },
+    )
 }

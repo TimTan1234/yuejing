@@ -181,8 +181,13 @@ internal fun DiscoveryScreen(
         vm.refreshIfStale()
     }
     val holder = rememberSaveableStateHolder()
+    var catalog by rememberSaveable { mutableStateOf(false) }
+    if (catalog) {
+        CatalogScreen(vm, onSearchSources) { catalog = false }
+        return
+    }
     holder.SaveableStateProvider(uiState.selectedPlatform.id) {
-        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail)
+        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail) { catalog = true }
     }
 }
 
@@ -194,6 +199,7 @@ private fun DiscoveryPlatformContent(
     onLibrary: () -> Unit,
     onSearchSources: (String) -> Unit,
     onOpenBookDetail: (String?, String?) -> Unit,
+    onCatalog: () -> Unit,
 ) {
     val selectedPlatform = uiState.selectedPlatform
     val availablePlatforms = uiState.availablePlatforms
@@ -461,8 +467,9 @@ private fun DiscoveryPlatformContent(
         if (!isCompactTopBar) BoxWithConstraints(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         ) {
-            val split = maxWidth < 310.dp || LocalDensity.current.fontScale >= 1.25f
+            val split = maxWidth < 410.dp || LocalDensity.current.fontScale >= 1.25f
             val actions: @Composable () -> Unit = {
+                TextButton(onClick = { keyboardController?.hide(); onCatalog() }) { Text("找书") }
                 TextButton(onClick = { keyboardController?.hide(); showInsights = true }) { Text(stringResource(R.string.discovery_all_platforms)) }
                 if (uiState.recentSearches.isNotEmpty() && (searchFocused || recentSearchMenuOpen)) {
                     Box {

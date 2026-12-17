@@ -7,6 +7,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class InsightSearchStateTest {
+    @Test fun filteredEmptyPageCanHaveMoreResults() {
+        val page = com.yuejing.reader.core.data.InsightResponse(last = 2)
+        assertEquals(true, page.hasNext(1))
+        assertEquals(false, page.hasNext(2))
+        assertEquals(InsightProblem.DAILY, insightProblem(InsightFailure(429, daily = true)))
+    }
+
     @Test fun onlyAccessFailuresRequestAnotherCode() {
         assertEquals(InsightProblem.ACCESS, insightProblem(InsightFailure(401)))
         assertEquals(InsightProblem.ACCESS, insightProblem(InsightFailure(403)))

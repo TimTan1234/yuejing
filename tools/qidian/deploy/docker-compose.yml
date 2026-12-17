@@ -109,6 +109,9 @@ services:
     environment:
       DAOSEARCH_KEY: ${DAOSEARCH_KEY:-}
       YUEJING_DISCOVERY_TOKEN: ${YUEJING_DISCOVERY_TOKEN:-}
+      DISCOVERY_INTERACTIVE: ${DISCOVERY_INTERACTIVE:-725}
+      DISCOVERY_PREFETCH: ${DISCOVERY_PREFETCH:-1200}
+      DISCOVERY_BACKGROUND: ${DISCOVERY_BACKGROUND:-1800}
     read_only: true
     security_opt:
       - no-new-privileges:true

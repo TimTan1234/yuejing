@@ -18,6 +18,9 @@ interface BookDao {
     @Query("SELECT bookId FROM book_metadata")
     fun observeMetadataIds(): Flow<List<String>>
 
+    @Query("SELECT platform || ':' || platformBookId FROM book_metadata JOIN books ON books.id = bookId WHERE isDeleted = 0")
+    fun observePlatformIds(): Flow<List<String>>
+
     @Query("DELETE FROM book_metadata WHERE bookId = :id")
     suspend fun clearMetadata(id: String)
 
