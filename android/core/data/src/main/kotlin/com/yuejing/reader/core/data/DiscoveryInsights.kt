@@ -37,9 +37,8 @@ data class InsightBook(
     val pace: String = "", val boards: List<String> = emptyList(), val listCount: Int? = null,
 ) {
     internal fun trusted(): InsightBook? = takeIf { validLink() }?.copy(
-        cover = cover.takeIf {
-            it.toHttpUrlOrNull()?.run { isHttps && (host == "daosearch.io" || host.endsWith(".daosearch.io")) } == true
-        }.orEmpty(),
+        // Some covers stay on the platform's own image host.
+        cover = cover.takeIf { it.toHttpUrlOrNull()?.isHttps == true }.orEmpty(),
         editions = editions.mapNotNull { it.trusted() },
     )
 

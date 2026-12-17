@@ -135,7 +135,7 @@ class DiscoveryApiTest(unittest.TestCase):
         self.assertIsNone(card(dict(b, url="https://example.org")))
 
     def test_profile_detail_fields(self):
-        b = dict(book(source="fanqie"), cover_url="https://img.daosearch.io/fanqie/1.jpg", booklist_count=3,
+        b = dict(book(source="fanqie"), cover_url="https://p3-novel.byteimg.com/novel-pic/1~tplv-resize:480:0.jpeg", booklist_count=3,
                  pace=dict(chapters_per_week=14.0, paused=False, days=90),
                  rankings=[dict(board_zh="阅读榜", channel_zh="男频", position=4), dict(board_zh=None, position=1)],
                  other_names=[dict(name=n, kind=k) for n, k in [
@@ -148,7 +148,7 @@ class DiscoveryApiTest(unittest.TestCase):
         self.assertEqual([(e["source"], e["title"]) for e in result["editions"]], [("qimao", "样书")])
         self.assertEqual((result["pace"], result["boards"]), ("每周约 14 章", ["男频 · 阅读榜 第4名"]))
         self.assertEqual((result["cover"], result["listCount"]), (b["cover_url"], 3))
-        for url in ("https://daosearch.io.evil.org/1.jpg", "http://daosearch.io/1.jpg", "https://evil.org/daosearch.io/", None):
+        for url in ("http://daosearch.io/1.jpg", "https://user@host/1.jpg", "file:///1.jpg", None):
             self.assertEqual(profile(dict(b, cover_url=url))["cover"], "")
         bare = profile(book())
         self.assertEqual((bare["aliases"], bare["editions"], bare["pace"], bare["boards"]), ([], [], "", []))
