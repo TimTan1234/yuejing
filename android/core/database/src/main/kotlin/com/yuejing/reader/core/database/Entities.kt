@@ -208,6 +208,8 @@ data class SourceCheckResultEntity(
     val totalLatencyMs: Long?,
     val failureCount: Int,
     val checkedAt: Long,
+    val countedAt: Long? = null,
+    val recentStatuses: String? = null,
 )
 
 @Entity(

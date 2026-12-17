@@ -791,6 +791,15 @@ private fun BookSourceRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val recent = item.checkInfo.recentStatuses
+            if (recent.size > 1) {
+                val labels = recent.map { stringResource(statusPresentation(it).first) }
+                Text(
+                    text = stringResource(R.string.library_source_recent, labels.joinToString(" → ")),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             val errorReason = item.checkInfo.errorMessage?.takeIf { it.isNotBlank() }
             val failedStep = item.checkInfo.failedStep
             if (item.checkInfo.isAbnormal && failedStep != null && errorReason != null) {
@@ -1301,19 +1310,20 @@ private fun ScopeOptionButton(
 
 @Composable
 private fun SourceCheckStatusBadge(status: SourceCheckStatus) {
-    val (labelRes, tone) = when (status) {
+    val (labelRes, tone) = statusPresentation(status)
+    YueJingStatusBadge(text = stringResource(labelRes), tone = tone)
+}
+
+private fun statusPresentation(status: SourceCheckStatus) = when (status) {
         SourceCheckStatus.OK -> R.string.library_source_status_ok to YueJingBadgeTone.Success
         SourceCheckStatus.PARTIAL -> R.string.library_source_status_partial to YueJingBadgeTone.Warning
+        SourceCheckStatus.TEMPORARY -> R.string.library_source_status_temporary to YueJingBadgeTone.Warning
+        SourceCheckStatus.RESTRICTED -> R.string.library_source_status_restricted to YueJingBadgeTone.Warning
         SourceCheckStatus.SUSPECT -> R.string.library_source_status_suspect to YueJingBadgeTone.Warning
         SourceCheckStatus.INVALID -> R.string.library_source_status_invalid to YueJingBadgeTone.Error
         SourceCheckStatus.UNSUPPORTED -> R.string.library_source_status_unsupported to YueJingBadgeTone.Neutral
         SourceCheckStatus.UNCHECKED -> R.string.library_source_status_unchecked to YueJingBadgeTone.Neutral
     }
-    YueJingStatusBadge(
-        text = stringResource(labelRes),
-        tone = tone,
-    )
-}
 
 private fun stepLabelRes(step: SourceCheckStep): Int = when (step) {
     SourceCheckStep.PREPARE -> R.string.library_source_step_prepare

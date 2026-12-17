@@ -66,6 +66,7 @@ internal sealed interface SourceSnackbarMessage {
     data class ImportFailed(val reason: String) : SourceSnackbarMessage
     data class SubscriptionFailed(val reason: String) : SourceSnackbarMessage
     data object ClipboardEmpty : SourceSnackbarMessage
+    data class NetworkSkipped(val count: Int) : SourceSnackbarMessage
     data class CheckFinished(
         val completed: Int,
         val total: Int,
@@ -776,6 +777,8 @@ internal class SourceBatchCheckCoordinator(
                             cancelled && userCancelled -> SourceSnackbarMessage.CheckCancelled(completed, total)
                             cancelled -> state.pendingSnackbar
                             failed -> SourceSnackbarMessage.CheckFailed
+                            (finalResult?.networkSkipped ?: 0) > 0 ->
+                                SourceSnackbarMessage.NetworkSkipped(finalResult!!.networkSkipped)
                             else -> SourceSnackbarMessage.CheckFinished(
                                 completed = completed,
                                 total = total,

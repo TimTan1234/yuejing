@@ -375,4 +375,8 @@
     <string name="discovery_all_platforms">全平台</string>
     <string name="discovery_search_sources">使用普通书源搜索</string>
     <string name="discovery_clear_filters">清除筛选</string>
+    <string name="library_source_status_temporary">暂时异常</string>
+    <string name="library_source_status_restricted">访问受限</string>
+    <string name="library_source_recent">近期 %1$s</string>
+    <string name="library_source_network_skipped">网络异常，已保留 %1$d 个书源的原状态</string>
 </resources>

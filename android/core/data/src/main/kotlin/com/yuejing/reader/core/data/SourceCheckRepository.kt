@@ -6,6 +6,7 @@ import com.yuejing.reader.core.database.BookSourceEntity
 import com.yuejing.reader.core.database.SourceCheckResultDao
 import com.yuejing.reader.core.database.SourceCheckResultEntity
 import com.yuejing.reader.core.database.YueJingDatabase
+import com.yuejing.reader.core.model.SourceCheckErrorCode
 import com.yuejing.reader.core.model.SourceCheckStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -33,9 +34,11 @@ data class SourceBatchCheckProgress(
     val total: Int,
     val abnormalCount: Int,
     val internalErrorCount: Int = 0,
+    val networkSkipped: Int = 0,
 )
 
 internal interface SourceCheckStorage {
+    suspend fun previousResult(id: String): SourceCheckResultEntity? = null
     suspend fun getActiveSource(id: String): BookSourceEntity?
     suspend fun commitCheckResult(
         sourceId: String,
@@ -55,6 +58,8 @@ internal class RoomSourceCheckStorage(
     private val sourceDao: BookSourceDao,
     private val checkResultDao: SourceCheckResultDao,
 ) : SourceCheckStorage {
+    override suspend fun previousResult(id: String) = checkResultDao.getBySourceId(id)
+
     override suspend fun getActiveSource(id: String): BookSourceEntity? = sourceDao.getById(id)
 
     override suspend fun commitCheckResult(
@@ -67,6 +72,7 @@ internal class RoomSourceCheckStorage(
         if (sha256Hex(current.rawLegadoJson) != checkedHash) return@withTransaction null
         val previous = checkResultDao.getBySourceId(sourceId)
             ?.takeIf { it.sourceHash == checkedHash }
+        if (previous != null && previous.checkedAt > checkedAt) return@withTransaction null
         val next = SourceCheckEvaluator.evaluate(
             sourceId = sourceId,
             sourceHash = checkedHash,
@@ -113,14 +119,19 @@ class SourceCheckRepository internal constructor(
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.IO,
     maxGlobalConcurrency: Int = SOURCE_CHECK_GLOBAL_CONCURRENCY,
     private val singleSourceTimeoutMs: Long = DEFAULT_SINGLE_SOURCE_TIMEOUT_MS,
+    private val offline: () -> Boolean = { false },
 ) {
     @Inject
     internal constructor(
+        @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
         database: YueJingDatabase,
         sourceDao: BookSourceDao,
         checkResultDao: SourceCheckResultDao,
         sourceChecker: SourceChecker,
     ) : this(
+        offline = {
+            context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork == null
+        },
         storage = RoomSourceCheckStorage(database, sourceDao, checkResultDao),
         sourceChecker = sourceChecker,
         clock = SystemSourceCheckClock,
@@ -146,6 +157,9 @@ class SourceCheckRepository internal constructor(
             return SourceBatchCheckProgress(completed = 0, total = 0, abnormalCount = 0, internalErrorCount = 0)
         }
 
+        if (offline()) return SourceBatchCheckProgress(0, total, 0, networkSkipped = total)
+        val pending = java.util.concurrent.ConcurrentLinkedQueue<suspend (Boolean) -> Unit>()
+        val attempted = java.util.concurrent.atomic.AtomicInteger()
         val progressLock = Any()
         var completed = 0
         var abnormal = 0
@@ -198,9 +212,10 @@ class SourceCheckRepository internal constructor(
                                 currentCoroutineContext().ensureActive()
                                 globalSemaphore.withPermit {
                                     currentCoroutineContext().ensureActive()
+                                    val prior = storage.previousResult(sourceId)?.takeIf { it.sourceHash == sourceHash }
                                     sourceChecker.check(
                                         rawLegadoJson = snapshot.rawLegadoJson,
-                                        timeoutMs = singleSourceTimeoutMs,
+                                        timeoutMs = checkBudget(singleSourceTimeoutMs, prior),
                                     )
                                 }
                             }
@@ -217,18 +232,31 @@ class SourceCheckRepository internal constructor(
                             return@async
                         }
 
-                        val saved = storage.commitCheckResult(
-                            sourceId = sourceId,
-                            checkedHash = sourceHash,
-                            outcome = outcome,
-                            checkedAt = clock.currentTimeMillis(),
-                        )
-                        settled = true
-                        settleAndEmit(
-                            isAbnormal = saved != null && isAbnormalStatus(saved.status),
-                            isInternalError = false,
-                            isCallerActive = currentCoroutineContext().isActive,
-                        )
+                        val checkedAt = clock.currentTimeMillis()
+                        if (snapshot.supported) attempted.incrementAndGet()
+                        suspend fun commit(skip: Boolean) {
+                            currentCoroutineContext().ensureActive()
+                            val saved = if (skip) null else storage.commitCheckResult(
+                                sourceId, sourceHash, outcome, checkedAt,
+                            )
+                            settled = true
+                            settleAndEmit(saved != null && isAbnormalStatus(saved.status), false, currentCoroutineContext().isActive)
+                        }
+                        // Wait for the batch denominator before writing even the first network failure.
+                        if (outcome is SourceCheckOutcome.Failed &&
+                            (outcome.errorCode == SourceCheckErrorCode.NETWORK_ERROR ||
+                                outcome.errorCode == SourceCheckErrorCode.NETWORK_TIMEOUT)
+                        ) {
+                            pending.add { skip ->
+                                try {
+                                    commit(skip)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    if (!settled) settleAndEmit(false, true, currentCoroutineContext().isActive)
+                                }
+                            }
+                        } else commit(false)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -258,12 +286,17 @@ class SourceCheckRepository internal constructor(
             }
         }
 
+        val skipped = if (pending.isNotEmpty() &&
+            (offline() || (pending.size >= 3 && pending.size * 2 >= attempted.get()))
+        ) pending.size else 0
+        pending.forEach { it(skipped > 0) }
         return synchronized(progressLock) {
             SourceBatchCheckProgress(
                 completed = completed,
                 total = total,
                 abnormalCount = abnormal,
                 internalErrorCount = internalErrors,
+                networkSkipped = skipped,
             )
         }
     }
@@ -279,7 +312,14 @@ class SourceCheckRepository internal constructor(
         )
 
     private fun isAbnormalStatus(status: String): Boolean =
-        status == SourceCheckStatus.PARTIAL.name ||
+        status == SourceCheckStatus.TEMPORARY.name || status == SourceCheckStatus.RESTRICTED.name ||
+            status == SourceCheckStatus.PARTIAL.name ||
             status == SourceCheckStatus.SUSPECT.name ||
             status == SourceCheckStatus.INVALID.name
+}
+
+internal fun checkBudget(base: Long, prior: SourceCheckResultEntity?): Long {
+    val slow = prior?.errorCode == SourceCheckErrorCode.NETWORK_TIMEOUT.name ||
+        (prior?.totalLatencyMs ?: 0) >= base * 4 / 5
+    return if (slow) base + base / 2 else base
 }

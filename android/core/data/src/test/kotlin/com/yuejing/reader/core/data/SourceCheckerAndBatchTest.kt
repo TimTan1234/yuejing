@@ -171,6 +171,7 @@ class SourceCheckerAndBatchTest {
     fun `check uses fallback keyword only on empty search, skips volume chapters, and passes next chapter url`() = runBlocking {
         val clock = FakeClock()
         val searchedKeywords = mutableListOf<String>()
+        var badFirst = false
         var capturedChapter: TocChapter? = null
         var capturedNextUrl: String? = null
 
@@ -179,6 +180,7 @@ class SourceCheckerAndBatchTest {
                 override fun search(source: BookSource, keyword: String): List<SearchResult> {
                     searchedKeywords.add(keyword)
                     clock.advanceMs(120)
+                    if (badFirst) return listOf(sampleResult("https://example.com/bad"), sampleResult())
                     return if (keyword == DEFAULT_CHECK_FALLBACK_KEYWORD) listOf(sampleResult()) else emptyList()
                 }
 
@@ -189,6 +191,7 @@ class SourceCheckerAndBatchTest {
 
                 override fun toc(source: BookSource, detail: BookDetail): List<TocChapter> {
                     clock.advanceMs(100)
+                    if (detail.bookUrl.endsWith("/bad")) return emptyList()
                     return listOf(
                         TocChapter("第一卷", "https://example.com/vol1", isVolume = true),
                         TocChapter("第一章", "https://example.com/ch1", isVolume = false),
@@ -216,6 +219,10 @@ class SourceCheckerAndBatchTest {
         assertTrue(outcome is SourceCheckOutcome.Passed)
         assertEquals(240L, outcome.searchLatencyMs)
         assertEquals(570L, outcome.totalLatencyMs)
+        badFirst = true
+        val retried = checker.check(sampleJson())
+        assertTrue(retried is SourceCheckOutcome.Passed)
+        assertEquals(630L, retried.totalLatencyMs)
     }
 
     @Test
@@ -345,31 +352,35 @@ class SourceCheckerAndBatchTest {
             totalLatencyMs = 150L,
         )
 
-        // Round 1 definitive -> SUSPECT (count=1)
-        val r1 = SourceCheckEvaluator.evaluate("s1", hash, definitive404, null, 1L)
-        assertEquals(SourceCheckStatus.SUSPECT.name, r1.status)
-        assertEquals(1, r1.failureCount)
-
-        // Round 2 temporary timeout -> SUSPECT (count reset to 0)
-        val r2 = SourceCheckEvaluator.evaluate("s1", hash, temporaryTimeout, r1, 2L)
-        assertEquals(SourceCheckStatus.SUSPECT.name, r2.status)
-        assertEquals(0, r2.failureCount)
-
-        // Round 3 definitive -> SUSPECT (count=1, NOT invalid yet)
-        val r3 = SourceCheckEvaluator.evaluate("s1", hash, definitive404, r2, 3L)
+        val hour = 3_600_000L
+        val r1 = SourceCheckEvaluator.evaluate("s1", hash, definitive404, null, 0L)
+        assertEquals(SourceCheckStatus.TEMPORARY.name, r1.status)
+        val rapid = SourceCheckEvaluator.evaluate("s1", hash, definitive404, r1, hour)
+        assertEquals(1, rapid.failureCount)
+        val r3 = SourceCheckEvaluator.evaluate("s1", hash, definitive404, rapid, 12 * hour)
         assertEquals(SourceCheckStatus.SUSPECT.name, r3.status)
-        assertEquals(1, r3.failureCount)
-
-        // Round 4 definitive -> INVALID (count=2)
-        val r4 = SourceCheckEvaluator.evaluate("s1", hash, definitive404, r3, 4L)
+        val r4 = SourceCheckEvaluator.evaluate("s1", hash, definitive404, r3, 24 * hour)
         assertEquals(SourceCheckStatus.INVALID.name, r4.status)
-        assertEquals(2, r4.failureCount)
+        assertEquals(3, r4.failureCount)
+        assertEquals(null, r4.recoverStep(SourceCheckStep.CONTENT, 25 * hour))
+        val restored = requireNotNull(r4.recoverStep(SourceCheckStep.SEARCH, 25 * hour))
+        assertEquals("OK", restored.status)
+        assertEquals(0, restored.failureCount)
+        assertEquals(null, restored.countedAt)
+        val timeout = SourceCheckEvaluator.evaluate("s1", hash, temporaryTimeout, r4, 25 * hour)
+        assertEquals(SourceCheckStatus.TEMPORARY.name, timeout.status)
+        assertEquals(1, timeout.failureCount)
+        assertEquals(45_000L, checkBudget(30_000L, timeout))
+        assertEquals(30_000L, checkBudget(30_000L, restored))
+        assertEquals("INVALID,OK", restored.recentStatuses?.split(',')?.takeLast(2)?.joinToString(","))
+        val again = SourceCheckEvaluator.evaluate("s1", hash, temporaryTimeout, timeout, 28 * hour)
+        val third = SourceCheckEvaluator.evaluate("s1", hash, temporaryTimeout, again, 31 * hour)
+        assertEquals(SourceCheckStatus.SUSPECT.name, third.status)
 
-        // Repeated 403 / timeout never becomes INVALID
         var tempPrev: SourceCheckResultEntity? = null
         repeat(5) { idx ->
             tempPrev = SourceCheckEvaluator.evaluate("s2", hash, temporaryBlocked, tempPrev, idx.toLong())
-            assertEquals(SourceCheckStatus.SUSPECT.name, tempPrev!!.status)
+            assertEquals(SourceCheckStatus.RESTRICTED.name, tempPrev!!.status)
             assertEquals(0, tempPrev!!.failureCount)
         }
 
@@ -477,8 +488,17 @@ class SourceCheckerAndBatchTest {
         assertEquals(2, result.completed)
         assertEquals(1, result.abnormalCount)
         assertEquals(SourceCheckStatus.OK.name, storage.results["fast"]?.status)
-        assertEquals(SourceCheckStatus.SUSPECT.name, storage.results["slow"]?.status)
+        assertEquals(SourceCheckStatus.TEMPORARY.name, storage.results["slow"]?.status)
         assertEquals(SourceCheckErrorCode.NETWORK_TIMEOUT.name, storage.results["slow"]?.errorCode)
+
+        val outage = InMemoryCheckStorage((1..3).map { sampleEntity("s$it", "https://slow$it.example.com") })
+        val ids = (1..3).map { "s$it" }
+        val offlineRepo = SourceCheckRepository(outage, checker, offline = { true })
+        assertEquals(3, offlineRepo.checkSources(ids).networkSkipped)
+        val batch = SourceCheckRepository(outage, checker, singleSourceTimeoutMs = 150L).checkSources(ids)
+        assertEquals(3, batch.networkSkipped)
+        assertEquals(3, batch.completed)
+        assertTrue(outage.results.isEmpty())
 
         // Now test user cancellation preserves old result and does not record failure
         val cancelStorage = InMemoryCheckStorage(listOf(sampleEntity(id = "c1", url = "https://cancel.example.com")))
@@ -643,7 +663,7 @@ class SourceCheckerAndBatchTest {
                     previous = prev,
                     checkedAt = i.toLong(),
                 )
-                assertEquals(SourceCheckStatus.SUSPECT.name, prev!!.status)
+                assertEquals(SourceCheckStatus.TEMPORARY.name, prev!!.status)
                 assertEquals(0, prev!!.failureCount)
             }
         }
@@ -836,7 +856,7 @@ class SourceCheckerAndBatchTest {
         )
         fun countAfterTwoRounds(outcome: SourceCheckOutcome): SourceCheckResultEntity {
             val first = SourceCheckEvaluator.evaluate("s", "h", outcome, null, 1L)
-            return SourceCheckEvaluator.evaluate("s", "h", outcome, first, 2L)
+            return SourceCheckEvaluator.evaluate("s", "h", outcome, first, 3_600_001L)
         }
 
         // Real engine: missing searchUrl is raised structurally before any network call -> definitive.
@@ -859,7 +879,7 @@ class SourceCheckerAndBatchTest {
         assertTrue(js is SourceCheckOutcome.Failed)
         assertFalse(js.errorCode == SourceCheckErrorCode.MISSING_RULE || js.errorCode == SourceCheckErrorCode.SEARCH_ENTRY_NOT_FOUND)
         countAfterTwoRounds(js).let {
-            assertEquals(SourceCheckStatus.SUSPECT.name, it.status)
+            assertEquals(SourceCheckStatus.TEMPORARY.name, it.status)
             assertEquals(0, it.failureCount)
         }
 
@@ -875,7 +895,7 @@ class SourceCheckerAndBatchTest {
                 SourceCheckErrorCode.MISSING_RULE,
         )
 
-        // Text-derived INVALID_URL / INVALID_JSON during search, and 401/429/5xx/captcha, never accumulate.
+        // Text-derived INVALID_URL / INVALID_JSON during search, and access restrictions never become definitive.
         for (code in listOf(
             SourceCheckErrorCode.INVALID_URL,
             SourceCheckErrorCode.INVALID_JSON,
@@ -887,8 +907,9 @@ class SourceCheckerAndBatchTest {
             SourceCheckErrorCode.SEARCH_EMPTY,
         )) {
             val result = countAfterTwoRounds(SourceCheckOutcome.Failed(SourceCheckStep.SEARCH, code, "", null, 1L))
-            assertEquals(SourceCheckStatus.SUSPECT.name, result.status, code.name)
-            assertEquals(0, result.failureCount, code.name)
+            val restricted = code in setOf(SourceCheckErrorCode.HTTP_AUTH, SourceCheckErrorCode.HTTP_BLOCKED, SourceCheckErrorCode.CAPTCHA_OR_VERIFY)
+            assertEquals(if (restricted) "RESTRICTED" else "TEMPORARY", result.status, code.name)
+            assertEquals(if (code == SourceCheckErrorCode.HTTP_SERVER_ERROR) 1 else 0, result.failureCount, code.name)
         }
 
         // Undecodable JSON is a structural PREPARE failure and still counts.

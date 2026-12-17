@@ -342,6 +342,7 @@ private fun sourceSnackbarMessage(msg: SourceSnackbarMessage): String = when (ms
     SourceSnackbarMessage.ClipboardEmpty ->
         stringResource(R.string.library_source_clipboard_empty)
 
+    is SourceSnackbarMessage.NetworkSkipped -> stringResource(R.string.library_source_network_skipped, msg.count)
     is SourceSnackbarMessage.CheckFinished ->
         if (msg.internalErrorCount > 0) {
             stringResource(

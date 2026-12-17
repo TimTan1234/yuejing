@@ -5,6 +5,8 @@ enum class SourceCheckStatus {
     UNSUPPORTED,
     OK,
     PARTIAL,
+    TEMPORARY,
+    RESTRICTED,
     SUSPECT,
     INVALID,
 }
@@ -47,9 +49,11 @@ data class SourceCheckInfo(
     val totalLatencyMs: Long? = null,
     val failureCount: Int = 0,
     val checkedAt: Long? = null,
+    val recentStatuses: List<SourceCheckStatus> = emptyList(),
 ) {
     val isAbnormal: Boolean
-        get() = status == SourceCheckStatus.PARTIAL ||
+        get() = status == SourceCheckStatus.TEMPORARY || status == SourceCheckStatus.RESTRICTED ||
+            status == SourceCheckStatus.PARTIAL ||
             status == SourceCheckStatus.SUSPECT ||
             status == SourceCheckStatus.INVALID
 

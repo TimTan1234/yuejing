@@ -43,7 +43,7 @@ import javax.inject.Singleton
 import javax.net.ssl.SSLException
 
 internal const val DEFAULT_CHECK_PRIMARY_KEYWORD = "斗罗大陆"
-internal const val DEFAULT_CHECK_FALLBACK_KEYWORD = "凡人修仙传"
+internal const val DEFAULT_CHECK_FALLBACK_KEYWORD = "知否知否应是绿肥红瘦"
 internal const val DEFAULT_SINGLE_SOURCE_TIMEOUT_MS = 30_000L
 
 private const val TOC_PREVIEW_LIMIT = 20
@@ -302,41 +302,56 @@ class SourceChecker internal constructor(
                 )
                 searchLatencyMs = elapsedMs(startNanos)
 
-                currentStep = SourceCheckStep.DETAIL
-                val detail = runInterruptible(ioDispatcher) { activeRunner.bookDetail(source, first.bookUrl) }
+                suspend fun sample(book: SearchResult): SourceCheckOutcome {
+                    currentStep = SourceCheckStep.DETAIL
+                    val detail = runInterruptible(ioDispatcher) { activeRunner.bookDetail(source, book.bookUrl) }
 
-                currentStep = SourceCheckStep.TOC
-                val toc = runInterruptible(ioDispatcher) { activeRunner.toc(source, detail) }
-                val firstChapterIndex = toc.indexOfFirst { !it.isVolume }
-                if (firstChapterIndex < 0) {
-                    return@withTimeout SourceCheckOutcome.Failed(
-                        step = SourceCheckStep.TOC,
-                        errorCode = SourceCheckErrorCode.TOC_EMPTY,
-                        errorMessage = SourceCheckErrorClassifier.safePersistedMessage(SourceCheckErrorCode.TOC_EMPTY, null),
-                        searchLatencyMs = searchLatencyMs,
+                    currentStep = SourceCheckStep.TOC
+                    val toc = runInterruptible(ioDispatcher) { activeRunner.toc(source, detail) }
+                    val firstChapterIndex = toc.indexOfFirst { !it.isVolume }
+                    if (firstChapterIndex < 0) {
+                        return SourceCheckOutcome.Failed(
+                            step = SourceCheckStep.TOC,
+                            errorCode = SourceCheckErrorCode.TOC_EMPTY,
+                            errorMessage = SourceCheckErrorClassifier.safePersistedMessage(SourceCheckErrorCode.TOC_EMPTY, null),
+                            searchLatencyMs = searchLatencyMs,
+                            totalLatencyMs = elapsedMs(startNanos),
+                        )
+                    }
+
+                    currentStep = SourceCheckStep.CONTENT
+                    val chapter = toc[firstChapterIndex]
+                    val text = runInterruptible(ioDispatcher) {
+                        activeRunner.content(source, detail, chapter, toc.getOrNull(firstChapterIndex + 1)?.url)
+                    }
+                    if (text.isBlank()) {
+                        return SourceCheckOutcome.Failed(
+                            step = SourceCheckStep.CONTENT,
+                            errorCode = SourceCheckErrorCode.CONTENT_EMPTY,
+                            errorMessage = SourceCheckErrorClassifier.safePersistedMessage(SourceCheckErrorCode.CONTENT_EMPTY, null),
+                            searchLatencyMs = searchLatencyMs,
+                            totalLatencyMs = elapsedMs(startNanos),
+                        )
+                    }
+
+                    return SourceCheckOutcome.Passed(
+                        searchLatencyMs = searchLatencyMs!!,
                         totalLatencyMs = elapsedMs(startNanos),
                     )
                 }
 
-                currentStep = SourceCheckStep.CONTENT
-                val chapter = toc[firstChapterIndex]
-                val text = runInterruptible(ioDispatcher) {
-                    activeRunner.content(source, detail, chapter, toc.getOrNull(firstChapterIndex + 1)?.url)
+                val initial = try {
+                    sample(first)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (SourceCheckErrorClassifier.classify(e, currentStep).code != SourceCheckErrorCode.HTTP_NOT_FOUND) throw e
+                    val alternative = results.firstOrNull { it.bookUrl != first.bookUrl } ?: throw e
+                    return@withTimeout sample(alternative)
                 }
-                if (text.isBlank()) {
-                    return@withTimeout SourceCheckOutcome.Failed(
-                        step = SourceCheckStep.CONTENT,
-                        errorCode = SourceCheckErrorCode.CONTENT_EMPTY,
-                        errorMessage = SourceCheckErrorClassifier.safePersistedMessage(SourceCheckErrorCode.CONTENT_EMPTY, null),
-                        searchLatencyMs = searchLatencyMs,
-                        totalLatencyMs = elapsedMs(startNanos),
-                    )
-                }
-
-                SourceCheckOutcome.Passed(
-                    searchLatencyMs = searchLatencyMs!!,
-                    totalLatencyMs = elapsedMs(startNanos),
-                )
+                // Only empty TOC/content reaches here as a failure. Never retry a rate limit or timeout.
+                val alternate = results.firstOrNull { it.bookUrl != first.bookUrl }
+                if (initial is SourceCheckOutcome.Failed && alternate != null) sample(alternate) else initial
             }
         } catch (_: TimeoutCancellationException) {
             runner?.cancel()
@@ -540,19 +555,35 @@ internal object SourceCheckEvaluator {
                 outcome.step == SourceCheckStep.TOC ||
                 outcome.step == SourceCheckStep.CONTENT
 
-            val (status, failureCount) = if (isPostSearchFailure) {
-                SourceCheckStatus.PARTIAL to 0
-            } else if (isDefinitive(outcome)) {
-                val previousCount = if (previous != null && previous.sourceHash == sourceHash) {
-                    previous.failureCount
-                } else {
-                    0
-                }
-                val nextCount = previousCount + 1
-                val nextStatus = if (nextCount >= 2) SourceCheckStatus.INVALID else SourceCheckStatus.SUSPECT
-                nextStatus to nextCount
-            } else {
-                SourceCheckStatus.SUSPECT to 0
+            val code = outcome.errorCode
+            val restricted = code == SourceCheckErrorCode.HTTP_BLOCKED ||
+                code == SourceCheckErrorCode.HTTP_AUTH || code == SourceCheckErrorCode.CAPTCHA_OR_VERIFY
+            val entry = code == SourceCheckErrorCode.SEARCH_ENTRY_NOT_FOUND
+            val definitive = isDefinitive(outcome)
+            val hour = 3_600_000L
+            val interval = when {
+                isPostSearchFailure -> null
+                definitive && !entry -> hour
+                definitive || code == SourceCheckErrorCode.NETWORK_ERROR ||
+                    code == SourceCheckErrorCode.HTTP_SERVER_ERROR -> 12 * hour
+                code == SourceCheckErrorCode.NETWORK_TIMEOUT -> 3 * hour
+                else -> null
+            }
+            val prior = previous?.takeIf {
+                it.sourceHash == sourceHash && it.errorCode == code.name &&
+                    it.failedStep == outcome.step.name && it.countedAt != null
+            }
+            val last = prior?.countedAt
+            val advance = interval != null && (last == null || checkedAt - last >= interval)
+            val failureCount = if (interval == null) 0 else
+                ((prior?.failureCount ?: 0) + if (advance) 1 else 0).coerceAtMost(3)
+            val status = when {
+                restricted -> SourceCheckStatus.RESTRICTED
+                isPostSearchFailure -> SourceCheckStatus.PARTIAL
+                definitive && failureCount >= (if (entry) 3 else 2) -> SourceCheckStatus.INVALID
+                definitive && (!entry || failureCount >= 2) -> SourceCheckStatus.SUSPECT
+                failureCount >= 3 -> SourceCheckStatus.SUSPECT
+                else -> SourceCheckStatus.TEMPORARY
             }
 
             SourceCheckResultEntity(
@@ -565,10 +596,16 @@ internal object SourceCheckEvaluator {
                 searchLatencyMs = outcome.searchLatencyMs,
                 totalLatencyMs = outcome.totalLatencyMs,
                 failureCount = failureCount,
+                countedAt = if (advance) checkedAt else last,
                 checkedAt = checkedAt,
             )
         }
-    }
+    }.withHistory(previous)
+}
+
+private fun SourceCheckResultEntity.withHistory(previous: SourceCheckResultEntity?): SourceCheckResultEntity {
+    val recent = previous?.takeIf { it.sourceHash == sourceHash }?.recentStatuses.orEmpty()
+    return copy(recentStatuses = (recent.split(',').filter(String::isNotEmpty) + status).takeLast(5).joinToString(","))
 }
 
 internal fun SourceCheckResultEntity?.toCheckInfo(
@@ -590,6 +627,9 @@ internal fun SourceCheckResultEntity?.toCheckInfo(
     val parsedError = errorCode?.let { runCatching { SourceCheckErrorCode.valueOf(it) }.getOrNull() }
     return SourceCheckInfo(
         status = parsedStatus,
+        recentStatuses = recentStatuses.orEmpty().split(',').mapNotNull { name ->
+            SourceCheckStatus.entries.find { it.name == name }
+        },
         failedStep = parsedStep,
         errorCode = parsedError,
         errorMessage = errorMessage,
@@ -598,4 +638,16 @@ internal fun SourceCheckResultEntity?.toCheckInfo(
         failureCount = failureCount,
         checkedAt = checkedAt,
     )
+}
+
+internal fun SourceCheckResultEntity.recoverStep(step: SourceCheckStep, now: Long): SourceCheckResultEntity? {
+    // fetchToc always fetches detail first. Reading cached metadata proves nothing about search.
+    if (failedStep != step.name && !(step == SourceCheckStep.TOC && failedStep == SourceCheckStep.DETAIL.name)) {
+        return null
+    }
+    if (checkedAt > now) return null
+    return copy(
+        status = SourceCheckStatus.OK.name, failedStep = null, errorCode = null, errorMessage = null,
+        failureCount = 0, countedAt = null, checkedAt = now, searchLatencyMs = null, totalLatencyMs = null,
+    ).withHistory(this)
 }

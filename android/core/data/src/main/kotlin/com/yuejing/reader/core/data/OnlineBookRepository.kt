@@ -17,6 +17,7 @@ import com.yuejing.reader.core.model.OnlineSearchState
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.SourceType
 import com.yuejing.reader.core.model.UpdateSummary
+import com.yuejing.reader.core.model.SourceCheckStep
 import com.yuejing.reader.core.source.BookDetail
 import com.yuejing.reader.core.source.BookSource
 import com.yuejing.reader.core.source.BookSourceJson
@@ -370,6 +371,9 @@ class OnlineBookRepository internal constructor(
                         }
                     }
                     val elapsed = (System.nanoTime() - start) / 1_000_000L
+                    if (found?.any { it.name.isNotBlank() && it.bookUrl.isNotBlank() } == true) {
+                        recover(entity.id, entity.rawLegadoJson, SourceCheckStep.SEARCH)
+                    }
                     lock.withLock {
                         val previous = arrived.size
                         done++
@@ -424,8 +428,9 @@ class OnlineBookRepository internal constructor(
         val key = onlineBookKey(name, author)
         bookDao.getByBookKey(key)?.takeIf { !it.isDeleted }?.let { return it.id }
 
-        val source = loadSource(hit.sourceId)
+        val (source, raw) = loadSource(hit.sourceId)
         val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
+        recover(hit.sourceId, raw, SourceCheckStep.TOC)
 
         var bookId = ""
         var discardCache = false
@@ -498,7 +503,7 @@ class OnlineBookRepository internal constructor(
                 )
             }
             val chapterUrl = chapter.sourceUrl ?: throw SourceException("章节地址缺失")
-            val source = loadSource(online.sourceId)
+            val (source, raw) = loadSource(online.sourceId)
             val detail = BookDetail(
                 book.title, book.author, online.bookUrl, online.tocUrl,
                 online.coverUrl, online.intro, online.kind, online.lastChapter, null,
@@ -508,7 +513,7 @@ class OnlineBookRepository internal constructor(
                 history.track(online.sourceId, chapter = true) {
                     blocking { engine.content(source, detail, TocChapter(chapter.title, chapterUrl, false), next) }
                         .also { if (it.isBlank()) throw SourceException("正文为空") }
-                }
+                }.also { recover(online.sourceId, raw, SourceCheckStep.CONTENT) }
             } catch (e: SourceException) {
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is IOException }) {
                     throw SourceException("网络连接失败", e)
@@ -582,8 +587,9 @@ class OnlineBookRepository internal constructor(
         // Same key derivation as addToShelf; hits from findSources are already normalized.
         if (onlineBookKey(hit.name, hit.author) != book.bookKey) throw SourceException("书名或作者不一致")
         cacheJobs[bookId]?.cancelAndJoin()
-        val source = loadSource(hit.sourceId)
+        val (source, raw) = loadSource(hit.sourceId)
         val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
+        recover(hit.sourceId, raw, SourceCheckStep.TOC)
         val now = System.currentTimeMillis()
         shelfLock.withLock {
             inTransaction {
@@ -703,8 +709,9 @@ class OnlineBookRepository internal constructor(
     }
 
     private suspend fun updateBook(row: OnlineBookEntity): Int {
-        val source = loadSource(row.sourceId)
+        val (source, raw) = loadSource(row.sourceId)
         val (detail, toc) = history.track(row.sourceId) { fetchToc(source, row.bookUrl) }
+        recover(row.sourceId, raw, SourceCheckStep.TOC)
         return shelfLock.withLock {
             var added = 0
             var obsolete: ((Int) -> Boolean)? = null
@@ -782,9 +789,27 @@ class OnlineBookRepository internal constructor(
             .filter { it.name.endsWith(".txt") && it.hasContent() }
             .mapNotNullTo(HashSet()) { it.name.removeSuffix(".txt").toIntOrNull() }
 
-    private suspend fun loadSource(sourceId: String): BookSource {
+    private suspend fun recover(id: String, raw: String, step: SourceCheckStep) {
+        val dao = checks ?: return
+        try {
+            val observed = dao.getBySourceId(id) ?: return
+            if (observed.failedStep == null || observed.sourceHash != sha256Hex(raw)) return
+            val recovered = observed.recoverStep(step, System.currentTimeMillis()) ?: return
+            inTransaction {
+                if (dao.getBySourceId(id) == observed && sourceDao.getById(id)?.rawLegadoJson == raw) {
+                    dao.upsert(recovered)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Health metadata must never turn a successful read into an error.
+        }
+    }
+
+    private suspend fun loadSource(sourceId: String): Pair<BookSource, String> {
         val entity = sourceDao.getById(sourceId)?.takeIf { it.enabled } ?: throw SourceException("书源已被删除或停用")
-        return BookSourceJson.decode(entity.rawLegadoJson)
+        return BookSourceJson.decode(entity.rawLegadoJson) to entity.rawLegadoJson
     }
 
     private suspend fun <T> blocking(run: () -> T): T = runInterruptible(Dispatchers.IO, block = run)
