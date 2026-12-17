@@ -13,7 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.yuejing.reader.core.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -31,21 +30,30 @@ private val labels = mapOf(
     "min_pop" to "人气", "min_likes" to "点赞",
 )
 
-private fun words(n: Number) = if (n.toLong() % 10000 == 0L) "${n.toLong() / 10000}万" else n.toString()
+/** 848768 becomes 84.9万; smaller numbers stay as they are. */
+internal fun amount(n: Number): String {
+    val value = n.toDouble()
+    fun short(unit: Double) = String.format(java.util.Locale.US, "%.1f", value / unit).removeSuffix(".0")
+    return when {
+        value >= 1e8 -> "${short(1e8)}亿"
+        value >= 1e4 -> "${short(1e4)}万"
+        else -> n.toString().removeSuffix(".0")
+    }
+}
 
 /** Each active condition with the filters that remain once it is removed. */
 internal fun CatalogFilters.conditions(): List<Pair<String, CatalogFilters>> = listOfNotNull(
     status?.let { (labels[it] ?: it) to copy(status = null) },
     genre?.let { it to copy(genre = null, subgenre = null) },
     subgenre?.let { it to copy(subgenre = null) },
-    minWords?.let { "${words(it)}字以上" to copy(minWords = null) },
-    maxWords?.let { "${words(it)}字以下" to copy(maxWords = null) },
+    minWords?.let { "${amount(it)}字以上" to copy(minWords = null) },
+    maxWords?.let { "${amount(it)}字以下" to copy(maxWords = null) },
     updated?.let { (labels[it] ?: it) to copy(updated = null) },
     ("隐藏停更" to copy(hideDropped = false)).takeIf { hideDropped },
     audience?.let { (labels[it] ?: it) to copy(audience = null) },
     pov?.let { it to copy(pov = null) },
     access?.let { (labels[it] ?: it) to copy(access = null) },
-    minimum?.let { "${labels[it.param]} ≥ ${it.value.toString().removeSuffix(".0")}" to copy(minimum = null) },
+    minimum?.let { "${labels[it.param]} ≥ ${amount(it.value)}" to copy(minimum = null) },
     tagMatch?.let { "标签匹配${labels[it] ?: it}" to copy(tagMatch = null) },
 ) + tags.map { tag ->
     val left = tags - tag
@@ -62,7 +70,7 @@ private fun Strip(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, back: () -> Unit) {
+internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, back: () -> Unit) {
     BackHandler(onBack = back)
     val api = vm.insights
     val revision by api.sessionRevision.collectAsState()
@@ -165,7 +173,7 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onSources: (String) -> Unit, 
             }
         }
         key(state.results) {
-            CatalogResults(vm, state.results, query, o, { query = query.copy(sort = it) }, onSources)
+            CatalogResults(vm, state.results, query, o, { query = query.copy(sort = it) }, onOpen)
         }
     }
 }
@@ -174,10 +182,8 @@ internal fun InsightResponse.hasNext(page: Int) = page < last
 
 @Composable
 private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState, query: CatalogQuery, o: CatalogOptions,
-                           sort: (String) -> Unit, onSources: (String) -> Unit) {
+                           sort: (String) -> Unit, onOpen: (InsightBook) -> Unit) {
     val shelf by vm.catalogShelf.collectAsState(emptySet<String>() to emptySet<Pair<String, String>>())
-    var selected by remember { mutableStateOf<InsightBook?>(null) }
-    selected?.let { InsightPanel(vm.insights, it.title, initialInsight = it, onDismiss = { selected = null }, onSources = onSources) }
     val books = results.books
     val result = results.response
     var page by results::page
@@ -201,7 +207,7 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
         loading = false
     }
     Strip {
-        result?.total?.let { Text("约 $it 本") }
+        result?.total?.let { Text(if (result.capped) "$it+ 本" else "${amount(it)} 本") }
         o.sorts.forEach { id ->
             FilterChip((query.sort ?: o.defaultSort) == id, { sort(id) }, { Text(o.sortLabels[id] ?: labels[id] ?: id) })
         }
@@ -209,13 +215,12 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
     LazyColumn(state = results.list) {
         items(books, key = { it.id }) { b ->
             HorizontalDivider()
-            Row(Modifier.fillMaxWidth().clickable { selected = b }.padding(vertical = 10.dp),
+            Row(Modifier.fillMaxWidth().clickable { onOpen(b) }.padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (b.cover.startsWith("https://daosearch.io/img/cover/"))
-                    AsyncImage(b.cover, null, Modifier.size(56.dp, 80.dp))
+                DetailCover(b.title, b.cover.ifBlank { null }, Modifier.width(58.dp))
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
                     Text(b.title, style = MaterialTheme.typography.titleMedium)
-                    Text(listOfNotNull(b.author, b.genre, b.status, b.words?.let { "${words(it)}字" })
+                    Text(listOfNotNull(b.author, b.genre, b.status, b.words?.let { "${amount(it)}字" })
                         .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                     if (b.metric.isNotBlank()) Text(b.metric, style = MaterialTheme.typography.labelLarge)
                     if ("${b.source}:${b.id}" in shelf.first ||
@@ -280,17 +285,17 @@ private fun FilterDialog(o: CatalogOptions, original: CatalogFilters, close: () 
                     }
                     Choice("分类", o.genres.keys.toList(), f.genre) { f = f.copy(genre = it, subgenre = null) }
                     Choice("子类", o.genres[f.genre].orEmpty(), f.subgenre) { f = f.copy(subgenre = it) }
-                    Choice("最少字数", lengths.map(::words), f.minWords?.let(::words)) { n ->
-                        f = f.copy(minWords = lengths.find { words(it) == n })
+                    Choice("最少字数", lengths.map(::amount), f.minWords?.let(::amount)) { n ->
+                        f = f.copy(minWords = lengths.find { amount(it) == n })
                     }
-                    Choice("最多字数", lengths.map(::words), f.maxWords?.let(::words)) { n ->
-                        f = f.copy(maxWords = lengths.find { words(it) == n })
+                    Choice("最多字数", lengths.map(::amount), f.maxWords?.let(::amount)) { n ->
+                        f = f.copy(maxWords = lengths.find { amount(it) == n })
                     }
                     if (!valid) Text("最少字数不能大于最多字数", color = MaterialTheme.colorScheme.error)
                     o.minimums.forEach { (param, values) ->
-                        Choice("最低${labels[param]}", values.map { it.toString().removeSuffix(".0") },
-                            f.minimum?.takeIf { it.param == param }?.value?.toString()?.removeSuffix(".0")) { n ->
-                            f = f.copy(minimum = n?.let { Minimum(param, it.toDouble()) })
+                        Choice("最低${labels[param]}", values.map(::amount),
+                            f.minimum?.takeIf { it.param == param }?.value?.let(::amount)) { n ->
+                            f = f.copy(minimum = values.find { amount(it) == n }?.let { Minimum(param, it) })
                         }
                     }
                     OutlinedTextField(search, { search = it }, label = { Text("搜索标签") }, singleLine = true)

@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Dispatchers
@@ -294,6 +295,35 @@ class OnlineBookRepository internal constructor(
      */
     private fun searchByIdentity(title: String, author: String): Flow<OnlineSearchState> =
         searchSources(title) { name, rawAuthor -> exactAuthor(rawAuthor).takeIf { name == title && it == author } }
+
+    /**
+     * When the first pass over the sources finds nothing for [title], up to two [aliases] are tried the
+     * same way. The author must still match. Without a hit the original search resumes where it stood.
+     */
+    fun searchDetail(title: String, author: String, exact: Boolean, gate: DetailSearchGate,
+                     aliases: suspend () -> List<String>): Flow<OnlineSearchState> = flow {
+        var tried = author.isBlank()
+        emitAll(searchDetail(title, author, exact, gate).transformWhile { own ->
+            if (!tried && own.groups.isEmpty() && (own.finished || own.paused)) {
+                tried = true
+                for (name in aliases().map(String::trim).filter { it.isNotEmpty() && it != title.trim() }.distinct().take(2)) {
+                    var found = false
+                    val inner = DetailSearchGate()
+                    gate.inner = inner
+                    emitAll(searchDetail(name, author, exact, inner).transformWhile { state ->
+                        found = found || state.groups.isNotEmpty()
+                        val goOn = found || !(state.finished || state.paused)
+                        if (goOn) emit(state.copy(alias = name))
+                        goOn
+                    })
+                    if (found) return@transformWhile false
+                }
+                gate.inner = null
+            }
+            emit(own)
+            true
+        })
+    }
 
     /**
      * [resolveAuthor] gets the trimmed name and raw author of each hit and returns the author the hit

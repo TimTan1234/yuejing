@@ -267,6 +267,10 @@ internal fun DetailBookSourceRow(
                 }
             }
         }
+        uiState.matchedAlias?.takeIf { matchedGroup != null }?.let {
+            Text(stringResource(R.string.detail_found_by_alias, it),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
         if (uiState.searchPaused || (matchedGroup != null && !uiState.searchFinished)) {
             Text(
                 stringResource(R.string.detail_sources_checked, uiState.doneSources, uiState.totalSources),

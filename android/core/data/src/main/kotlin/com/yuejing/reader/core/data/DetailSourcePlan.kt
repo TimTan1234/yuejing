@@ -10,7 +10,9 @@ import kotlinx.serialization.json.Json
 /** One gate per detail search. Cancelling its collector also cancels the paused search. */
 class DetailSearchGate {
     private val resume = Channel<Unit>(Channel.CONFLATED)
-    fun continueAll() { resume.trySend(Unit) }
+    /** Set while another name is searched: the first search waits, so "continue" belongs to this one. */
+    @Volatile internal var inner: DetailSearchGate? = null
+    fun continueAll() { (inner ?: this).resume.trySend(Unit) }
     internal suspend fun awaitContinuation() = resume.receive()
 }
 

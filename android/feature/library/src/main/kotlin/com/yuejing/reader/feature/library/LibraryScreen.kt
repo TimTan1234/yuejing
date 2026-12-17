@@ -96,6 +96,9 @@ fun LibraryScreen(
     initialSearchKeyword: String? = null,
     manageSources: Boolean = false,
     importLocal: Boolean = false,
+    onOpenWork: (BookDetailRoute) -> Unit = {},
+    /** Set when the page was opened for a tag: leaving the results returns to the book. */
+    onCatalogBack: (() -> Unit)? = null,
 ) {
     val viewModel: LibraryViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -193,6 +196,8 @@ fun LibraryScreen(
                         onlineSearchKeyword = keyword
                     },
                     onOpenBookDetail = onOpenBookDetail,
+                    onOpenWork = { onOpenWork(workRoute(it)) },
+                    onCatalogBack = onCatalogBack,
                 )
 
                 else -> LibraryScreenContent(

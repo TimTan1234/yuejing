@@ -67,6 +67,8 @@ data class LibraryRoute(
     val searchKeyword: String? = null,
     val manageSources: Boolean = false,
     val importLocal: Boolean = false,
+    /** Conditions to open the find-books page with. */
+    val catalog: String? = null,
 )
 
 @Serializable
@@ -234,6 +236,8 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                             onOpenBookDetail = { bookId, rankedBookId ->
                                 navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
                             },
+                            onOpenWork = { navController.navigate(it) },
+                            onCatalogBack = route.catalog?.let { { navController.popBackStack() } },
                         )
                     }
                 }
@@ -263,6 +267,8 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 ) {
                     CoverPage(this) {
                         BookDetailScreen(
+                            onOpenWork = { navController.navigate(it) },
+                            onFindBooks = { navController.navigate(LibraryRoute(catalog = it)) },
                             onOpenRankedBook = { navController.navigate(BookDetailRoute(rankedBookId = it)) },
                             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                                 .then(contentWidth),

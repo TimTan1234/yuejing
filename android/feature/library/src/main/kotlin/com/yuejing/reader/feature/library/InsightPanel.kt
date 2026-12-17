@@ -21,16 +21,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.yuejing.reader.core.data.*
-import com.yuejing.reader.core.model.RankedBook
 import kotlinx.coroutines.CancellationException
-
-private data class Target(val source: String, val id: String)
 
 @Composable
 internal fun InsightPanel(
-    api: DiscoveryInsights, initialQuery: String, initialBook: RankedBook? = null, authorSearch: Boolean = false,
-    initialInsight: InsightBook? = null,
-    onDismiss: () -> Unit, onSources: (String) -> Unit,
+    api: DiscoveryInsights, initialQuery: String, authorSearch: Boolean = false,
+    onDismiss: () -> Unit, onSources: (String) -> Unit, onOpen: (InsightBook) -> Unit,
 ) {
     val revision by api.sessionRevision.collectAsState()
     val authorized = remember(revision) { api.connected }
@@ -38,29 +34,20 @@ internal fun InsightPanel(
     var author by rememberSaveable { mutableStateOf(authorSearch) }
     var submitted by rememberSaveable { mutableStateOf(if (authorSearch) query else "") }
     var submittedAuthor by rememberSaveable { mutableStateOf(authorSearch) }
-    val stack = remember { mutableStateListOf<Target>().apply {
-        initialInsight?.let { add(Target(it.source, it.id)) }
-        initialBook?.let { add(Target(it.platform.id, it.id)) }
-    } }
-    val current = stack.lastOrNull()
-    fun back() {
-        if (authorized && stack.size > (if (initialBook == null && initialInsight == null) 0 else 1)) stack.removeAt(stack.lastIndex) else onDismiss()
-    }
     fun submit() {
         submitted = query.trim()
         submittedAuthor = author
     }
     val searchSources = {
-        val keyword = initialBook?.title ?: initialInsight?.title ?: query
         onDismiss()
-        onSources(keyword.trim())
+        onSources(query.trim())
     }
-    Dialog(onDismissRequest = ::back, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back) { Text("返回") }
-                    Text(if (current == null) "全平台搜书" else "作品口碑与推荐",
+                    TextButton(onClick = onDismiss) { Text("返回") }
+                    Text("全平台搜书",
                         Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (authorized) TextButton(onClick = { api.disconnect() }) { Text("断开") }
                 }
@@ -74,7 +61,7 @@ internal fun InsightPanel(
                             Text("使用普通书源搜索")
                         }
                     }
-                } else if (current == null) {
+                } else {
                     Row {
                         FilterChip(!author, { author = false }, { Text("书名") })
                         Spacer(Modifier.width(8.dp))
@@ -88,42 +75,18 @@ internal fun InsightPanel(
                         TextButton(onClick = ::submit, enabled = query.isNotBlank()) { Text("搜索") }
                     }
                     if (submitted.isEmpty()) {
-                        Text("跨起点、晋江、番茄等 11 家平台检索。选书后可查看口碑和相似作品，或继续查找正文书源。",
+                        Text("跨起点、晋江、番茄等 11 家平台检索。选书后可查看资料、口碑和相似作品，并查找正文书源。",
                             Modifier.padding(vertical = 18.dp))
                     } else key(submitted, submittedAuthor) {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                             Text("结果 · $submitted", Modifier.padding(vertical = 12.dp))
                             LoadInsights(api, "search", mapOf("query" to submitted,
                                 "mode" to if (submittedAuthor) "author" else "q")) {
-                                BookChoices(it.books) { target -> stack.add(target) }
+                                BookChoices(it.books, onOpen)
                             }
                         }
                     }
                     TextButton(onClick = searchSources) { Text("使用普通书源搜索") }
-                } else key(current) {
-                    val args = mapOf("source" to current.source, "id" to current.id)
-                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LoadInsights(api, "book", args) { data ->
-                            val book = data.book
-                            if (book == null) {
-                                Text("该作品暂时没有可展示的资料")
-                            } else {
-                                Profile(book) { onDismiss(); onSources(book.title) }
-                                var reviews by remember { mutableStateOf(false) }
-                                var similar by remember { mutableStateOf(false) }
-                                HorizontalDivider()
-                                TextButton(onClick = { reviews = !reviews }) { Text(if (reviews) "收起口碑" else "分析读者口碑") }
-                                if (reviews) LoadInsights(api, "reviews", args) { Signals(it.reviews) }
-                                HorizontalDivider()
-                                TextButton(onClick = { similar = !similar }) { Text(if (similar) "收起推荐" else "查看相似小说") }
-                                if (similar) LoadInsights(api, "similar", args) {
-                                    Text(it.reason, style = MaterialTheme.typography.labelLarge)
-                                    BookChoices(it.books) { target -> stack.add(target) }
-                                }
-                                Spacer(Modifier.height(24.dp))
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -158,12 +121,13 @@ private fun LoadInsights(
 }
 
 @Composable
-private fun BookChoices(books: List<InsightBook>, select: (Target) -> Unit) {
+private fun BookChoices(books: List<InsightBook>, select: (InsightBook) -> Unit) {
     if (books.isEmpty()) Text("暂无匹配作品")
     books.forEach { b ->
         HorizontalDivider()
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clickable { select(Target(b.source, b.id)) }.padding(vertical = 14.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { select(b) }, verticalAlignment = Alignment.CenterVertically) {
+            DetailCover(b.title, b.cover.ifBlank { null }, Modifier.padding(vertical = 8.dp).width(44.dp))
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(b.title, style = MaterialTheme.typography.titleMedium)
                 Text(listOf(b.platform, b.author).filter(String::isNotBlank).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall)
@@ -181,49 +145,9 @@ internal fun Credit(b: InsightBook) {
         runCatching { handler.openUri(b.url) }.onFailure {
             Toast.makeText(context, R.string.discovery_open_url_failed, Toast.LENGTH_SHORT).show()
         }
-    }) { Text("DaoSearch ↗") }
-}
-
-@Composable
-private fun Profile(b: InsightBook, find: () -> Unit) {
-    Text(b.title, style = MaterialTheme.typography.headlineSmall)
-    Text(listOf(b.author, b.platform, b.genre, b.status).filter(String::isNotBlank).joinToString(" · "))
-    Text(buildList {
-        add(b.score?.let { "平台评分 $it / 10" } ?: "平台暂无评分")
-        b.ratings?.let { add("${it}人评分") }
-        b.words?.let { add("${it}字") }
-        b.chapters?.let { add("${it}章") }
-    }.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium)
-    if (b.tags.isNotEmpty()) Text(b.tags.joinToString("  ") { "#$it" }, color = MaterialTheme.colorScheme.primary)
-    if (b.chapter.isNotBlank()) Text("最近收录 · ${b.chapter}", style = MaterialTheme.typography.bodySmall)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = find) { Text("查找正文书源") }
-        Credit(b)
+    }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Text("DaoSearch ↗", style = MaterialTheme.typography.labelSmall)
     }
-    if (b.intro.isNotBlank()) {
-        var expanded by remember { mutableStateOf(false) }
-        Text(b.intro, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起简介" else "展开简介") }
-    }
-}
-
-@Composable
-private fun Signals(r: ReviewSignals?) {
-    if (r == null || r.sample == 0) {
-        Text("暂无可分析的中文评论")
-        return
-    }
-    Text("热门评论样本 · ${r.sample} 条", style = MaterialTheme.typography.titleMedium)
-    Text("含肯定词 ${r.positive}   含批评词 ${r.negative}   两者都有 ${r.mixed}   未识别 ${r.other}")
-    r.topics.forEach { (topic, n) ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(topic, Modifier.width(54.dp))
-            LinearProgressIndicator(progress = { n.toFloat() / r.sample }, modifier = Modifier.weight(1f))
-            Text("$n 条", Modifier.padding(start = 10.dp))
-        }
-    }
-    Text("按热评关键词统计，每条可涉及多个话题。可能误判反讽和否定，仅反映样本，不代表全体读者。",
-        style = MaterialTheme.typography.bodySmall)
 }
 
 internal data class InlineEdition(
@@ -233,16 +157,17 @@ internal data class InlineEdition(
     val failed: Boolean = false,
 )
 
+/** [seen] turns true once the section scrolls into view; reviews and similar books wait for it. */
 @Composable
-internal fun rememberEdition(api: DiscoveryInsights, book: RankedBook?, paused: Boolean): InlineEdition {
+internal fun rememberEdition(
+    api: DiscoveryInsights, source: String?, id: String?, prefetch: Boolean, paused: Boolean, seen: Boolean, attempt: Int,
+): InlineEdition {
     val revision by api.sessionRevision.collectAsState()
-    val id = book?.compositeId
-    var edition by remember(revision, id) { mutableStateOf(InlineEdition()) }
-    LaunchedEffect(revision, id, paused) {
-        if (paused || book == null || !api.connected) return@LaunchedEffect
-        kotlinx.coroutines.delay(500)
-        val args = mapOf("source" to book.platform.id, "id" to book.id, "prefetch" to "true")
-        suspend fun load(action: String): InsightResponse? = try {
+    var edition by remember(revision, source, id) { mutableStateOf(InlineEdition()) }
+    LaunchedEffect(revision, source, id, paused, seen, attempt) {
+        if (paused || source == null || id == null || !api.connected) return@LaunchedEffect
+        val args = mapOf("source" to source, "id" to id, "prefetch" to "true")
+        suspend fun load(action: String, args: Map<String, String>): InsightResponse? = try {
             api.load(action, args)
         } catch (e: CancellationException) {
             throw e
@@ -250,39 +175,65 @@ internal fun rememberEdition(api: DiscoveryInsights, book: RankedBook?, paused: 
             edition = edition.copy(failed = true)
             null
         }
-        val profile = load("book")?.book ?: return@LaunchedEffect
-        edition = InlineEdition(profile)
-        val signals = load("reviews") ?: return@LaunchedEffect
-        edition = edition.copy(signals = signals.reviews)
-        val similar = load("similar") ?: return@LaunchedEffect
-        edition = edition.copy(similar = similar)
+        edition = edition.copy(failed = false)
+        if (edition.profile == null) {
+            if (prefetch) kotlinx.coroutines.delay(500)
+            val profile = load("book", if (prefetch) args else args - "prefetch")?.book ?: return@LaunchedEffect
+            edition = edition.copy(profile = profile)
+        }
+        if (!seen) return@LaunchedEffect
+        if (edition.signals == null) {
+            val reviews = load("reviews", args) ?: return@LaunchedEffect
+            edition = edition.copy(signals = reviews.reviews)
+        }
+        if (edition.similar == null) {
+            val similar = load("similar", args) ?: return@LaunchedEffect
+            edition = edition.copy(similar = similar)
+        }
     }
     return edition
 }
 
 @Composable
-internal fun InlineReputation(edition: InlineEdition, ranked: Boolean, open: () -> Unit, select: (InsightBook) -> Unit) {
+internal fun InlineReputation(
+    edition: InlineEdition, known: Boolean, connected: Boolean,
+    search: () -> Unit, retry: () -> Unit, select: (InsightBook) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val signals = edition.signals
     val profile = edition.profile
+    val action: Pair<String, () -> Unit>? = when {
+        !known -> "查看评分与相似作品 ›" to search
+        !connected -> "连接后查看评分与相似作品 ›" to search
+        edition.failed -> "重新加载 ›" to retry
+        else -> null
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp),
+        Row(Modifier.fillMaxWidth().then(action?.let { Modifier.clickable(onClick = it.second) } ?: Modifier).heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(if (ranked) "作品口碑" else "全平台搜书", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Text(when {
-                edition.failed -> "重新加载 ›"
-                profile == null -> "查看评分与相似作品 ›"
-                else -> "更多 ›"
-            }, color = colors.primary, style = MaterialTheme.typography.bodySmall)
+            Text(if (known) "作品口碑" else "全平台搜书", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            action?.let { Text(it.first, color = colors.primary, style = MaterialTheme.typography.bodySmall) }
         }
         if (profile != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(buildList {
                     profile.score?.let { add("平台评分 $it / 10") }
-                    profile.ratings?.let { add("${it} 人评分") }
+                    profile.ratings?.let { add("${amount(it)} 人评分") }
                     if (isEmpty()) add("平台暂无评分")
                 }.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 Credit(profile)
+            }
+            listOf(
+                listOfNotNull(profile.pace.ifBlank { null }, profile.listCount?.takeIf { it > 0 }?.let { "收录于 $it 个书单" })
+                    .joinToString(" · "),
+                profile.boards.joinToString("\n"),
+                if (profile.aliases.isEmpty()) "" else "曾用名或别名：" + profile.aliases.joinToString("、"),
+            ).filter(String::isNotBlank).forEach {
+                Text(it, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            if (profile.editions.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("其他平台", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                profile.editions.forEach { other -> TextButton({ select(other) }) { Text(other.platform) } }
             }
         }
         if (signals != null && signals.sample > 0) {
@@ -303,13 +254,10 @@ internal fun InlineReputation(edition: InlineEdition, ranked: Boolean, open: () 
         edition.similar?.takeIf { it.books.isNotEmpty() }?.let { result ->
             Text(result.reason.ifBlank { "相似作品" }, Modifier.padding(vertical = 12.dp),
                 style = MaterialTheme.typography.titleMedium)
-            BookChoices(result.books.take(4)) { target ->
-                select(result.books.first { it.source == target.source && it.id == target.id })
-            }
+            BookChoices(result.books, select)
         }
     }
 }
-
 
 @Composable
 internal fun AccessForm(api: DiscoveryInsights) {
