@@ -8,7 +8,7 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog_service.discovery_api import (
-    Discovery, Handler, Limited, ThreadingHTTPServer, card, profile, reputation,
+    Discovery, Handler, capabilities, Limited, ThreadingHTTPServer, card, profile, reputation,
 )
 
 
@@ -29,8 +29,90 @@ class DiscoveryApiTest(unittest.TestCase):
 
     def send(self, req):
         self.requests.append(req.url)
+        self.headers = req.headers
         data = self.responses.pop(0)
         return data if isinstance(data, httpx.Response) else httpx.Response(200, json={"data": data})
+
+    def options(self):
+        self.responses = [[dict(source="fanqie", catalogue=dict(
+            sorts=["reads", "score"], default_sort="reads", length_steps=[1000000],
+            facets=[dict(param="audience", values=["female"])]),
+            metrics=[dict(key="score", sort="score", zh="评分", min_param="min_score", min_steps=[9.5])])],
+            [dict(zh="历史", subgenres=[dict(zh="架空")])], [dict(zh=t) for t in ["种田", "系统", "后宫"]]]
+        return self.api.run("options", {"source": "fanqie"})["options"]
+
+    def test_whitelist_before_catalog_request(self):
+        self.options()
+        for filters in [dict(access="free"), dict(pov="女主"), dict(tags=["未知"]),
+                        dict(tags=["系统"] * 11), dict(tags=["系统"], excludeTags=["系统"]),
+                        dict(minWords=True), dict(subgenre="架空"), dict(minWords=3, maxWords=2),
+                        dict(minimum=dict(param="min_score", value=9)), dict(unknown=1)]:
+            with self.assertRaises(ValueError):
+                self.api.run("catalog", dict(source="fanqie", filters=filters))
+        self.assertEqual(len(self.requests), 3)
+
+    def test_catalog_pagination_and_credit(self):
+        self.options()
+        row = dict(book(source="fanqie"), mature=False, synopsis_excerpt="omit",
+                   metrics=[dict(key="score", value=8, few_raters=True)])
+        rows = [row, dict(row, mature=True), dict(row, title={"en": "omit"})]
+        self.responses = [dict(remaining=3000, listed_today=948, listed_free=1000)] + [
+            httpx.Response(200, json=dict(data=rows, page=dict(count=3, total=58, total_capped=False, last=2)))
+            for _ in range(2)]
+        args = dict(source="fanqie", filters=dict(tags=["种田", "系统"], excludeTags=["后宫"],
+                    status="completed", minWords=1000000, minimum=dict(param="min_score", value=9.5)))
+        result = self.api.run("catalog", args)
+        params = self.requests[-1].params
+        self.assertEqual(params.get_list("tag"), ["种田", "系统"])
+        for k, v in dict(view="full", tag_not="后宫", status="completed", min_words="1000000", min_score="9.5").items():
+            self.assertEqual(params[k], v)
+        self.assertEqual(len(result["books"]), 1)
+        self.assertEqual(result["books"][0]["metric"], "")
+        self.assertEqual(result["books"][0]["url"], row["url"])
+        self.assertNotIn("omit", str(result))
+        self.assertTrue(result["manual"])
+        self.assertEqual(result["last"], 2)
+        self.api.run("catalog", dict(args, page=2))
+        self.assertEqual(self.requests[-1].params["page"], "2")
+
+    def test_cached_page_needs_no_usage_check(self):
+        self.options()
+        self.responses = [dict(remaining=3000, listed_today=0, listed_free=1000), httpx.Response(200, json=dict(
+            data=[dict(book(source="fanqie"), metrics=[])], page=dict(count=1, total=1, total_capped=False, last=1)))]
+        first = self.api.run("catalog", {"source": "fanqie"})
+        self.now = 301
+        self.assertEqual(first, self.api.run("catalog", {"source": "fanqie"}))
+
+    def test_sort_without_chinese_name_gets_one(self):
+        row = dict(source="fanqie", catalogue=dict(sorts=["reads_all"], default_sort="reads_all", length_steps=[], facets=[]),
+                   metrics=[dict(key="reads_all_time", zh=None, sort="reads_all")])
+        self.assertEqual(capabilities([row])["fanqie"]["sortLabels"], {"reads_all": "总阅读"})
+
+    def test_etag_renewal(self):
+        self.responses = [httpx.Response(200, headers={"ETag": '"v1"'}, json={"data": book()}),
+                          httpx.Response(304)]
+        first = self.api.run("book", self.args)
+        self.now = 1801
+        self.assertEqual(first, self.api.run("book", self.args))
+        self.assertEqual(self.headers["If-None-Match"], '"v1"')
+        self.assertEqual(first, self.api.run("book", self.args))
+        self.assertEqual(len(self.requests), 2)
+
+    def test_tiers_and_uncached_usage(self):
+        self.responses = [dict(remaining=1300, listed_today=0, listed_free=0),
+                          dict(remaining=950, listed_today=0, listed_free=0), book(),
+                          dict(remaining=100, listed_today=0, listed_free=0)]
+        self.api.run("usage", {})
+        with self.assertRaisesRegex(Limited, "daily"):
+            self.api.cached("test", {}, dict, 60, tier=2)
+        self.api.run("usage", {})
+        with self.assertRaisesRegex(Limited, "daily"):
+            self.api.run("book", dict(self.args, prefetch="true"))
+        self.api.run("book", self.args)
+        self.api.run("usage", {})
+        with self.assertRaisesRegex(Limited, "daily"):
+            self.api.run("search", {"query": "测试"})
+        self.assertEqual(len(self.requests), 4)
 
     def test_hot_comments_counted_once_no_raw_text(self):
         rows = [{"content": {"zh": text}} for text in

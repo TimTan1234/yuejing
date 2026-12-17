@@ -4,6 +4,8 @@ import android.content.Context
 import com.yuejing.reader.core.database.BookDao
 import com.yuejing.reader.core.database.BookFileDao
 import com.yuejing.reader.core.database.OnlineBookDao
+import com.yuejing.reader.core.model.sourceKindLabels
+import com.yuejing.reader.core.model.sourceStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -17,7 +19,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Best-effort, process-lifetime cover backfill. Import and reading never wait for this worker. */
+/** Best-effort, process-lifetime cover and metadata backfill. Import and reading never wait for this worker. */
 class AutomaticCoverScheduler @Inject constructor(
     @ApplicationContext context: Context,
     private val books: BookDao,
@@ -31,18 +33,27 @@ class AutomaticCoverScheduler @Inject constructor(
     suspend fun run() = coroutineScope {
         val updates = Channel<List<Candidate>>(Channel.CONFLATED)
         launch {
-            combine(books.observeBookshelf(), files.observeAll(), online.observeAll()) { shelf, fileRows, onlineRows ->
+            combine(
+                books.observeBookshelf(), files.observeAll(), online.observeAll(), books.observeMetadataIds(),
+            ) { shelf, fileRows, onlineRows, metadataIds ->
                 val fileById = fileRows.associateBy { it.bookId }
                 val onlineById = onlineRows.associateBy { it.bookId }
-                shelf.mapNotNull { book ->
-                    val file = fileById[book.id]
-                    val remote = onlineById[book.id]
-                    if (file == null && remote == null) return@mapNotNull null
-                    if ((remote?.coverPath ?: file?.coverPath).hasCoverFile()) return@mapNotNull null
-                    Candidate(
-                        book.id,
-                        fingerprint(book.title, book.author, remote?.bookUrl.orEmpty(), remote?.coverUrl.orEmpty(), lookupEndpoint),
-                    )
+                val populated = metadataIds.toSet()
+                buildList {
+                    for (book in shelf) {
+                        val file = fileById[book.id]
+                        val remote = onlineById[book.id]
+                        if (file == null && remote == null) continue
+                        val url = remote?.bookUrl.orEmpty()
+                        if (!(remote?.coverPath ?: file?.coverPath).hasCoverFile()) {
+                            add(Candidate(book.id, fingerprint(book.title, book.author, url, remote?.coverUrl.orEmpty(), lookupEndpoint)))
+                        }
+                        if (book.id in populated) continue
+                        val labels = sourceKindLabels(remote?.kind)
+                        if (remote?.intro.isNullOrBlank() || labels.none(::sourceStatus) || labels.all(::sourceStatus)) {
+                            add(Candidate(book.id, fingerprint(book.title, book.author, url), metadata = true))
+                        }
+                    }
                 }
             }.distinctUntilChanged().collect { updates.send(it) }
         }
@@ -55,7 +66,8 @@ class AutomaticCoverScheduler @Inject constructor(
             if (due != null) {
                 val previous = state(due)
                 val result = try {
-                    covers.scrape(due.id, automatic = true)
+                    if (due.metadata) covers.fetchMetadata(due.id)
+                    else covers.scrape(due.id, automatic = true)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -63,9 +75,9 @@ class AutomaticCoverScheduler @Inject constructor(
                 }
                 when (result) {
                     ShelfCoverResult.SAVED, ShelfCoverResult.SKIPPED_EXISTING -> {
-                        preferences.edit().remove(due.id).apply()
+                        preferences.edit().remove(due.key).apply()
                         // Wait for a fresh shelf snapshot before reconsidering this book.
-                        candidates = candidates.filterNot { it.id == due.id }
+                        candidates = candidates.filterNot { it == due }
                     }
                     ShelfCoverResult.NOT_FOUND, ShelfCoverResult.INVALID_LINK ->
                         saveState(due, 0, System.currentTimeMillis() + MISS_RECHECK_MS)
@@ -86,13 +98,13 @@ class AutomaticCoverScheduler @Inject constructor(
     }
 
     private fun state(candidate: Candidate): Attempt {
-        val parts = preferences.getString(candidate.id, null)?.split(':')
+        val parts = preferences.getString(candidate.key, null)?.split(':')
         if (parts?.size != 3 || parts[0] != candidate.fingerprint) return Attempt(0, 0)
         return Attempt(parts[1].toIntOrNull() ?: 0, parts[2].toLongOrNull() ?: 0)
     }
 
     private fun saveState(candidate: Candidate, attempt: Int, next: Long) {
-        preferences.edit().putString(candidate.id, "${candidate.fingerprint}:$attempt:$next").apply()
+        preferences.edit().putString(candidate.key, "${candidate.fingerprint}:$attempt:$next").apply()
     }
 
     private fun fingerprint(vararg values: String): String {
@@ -112,7 +124,9 @@ class AutomaticCoverScheduler @Inject constructor(
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private data class Candidate(val id: String, val fingerprint: String)
+    private data class Candidate(val id: String, val fingerprint: String, val metadata: Boolean = false) {
+        val key = if (metadata) "metadata:$id" else id
+    }
     private data class Attempt(val attempt: Int, val nextAttempt: Long)
 }
 

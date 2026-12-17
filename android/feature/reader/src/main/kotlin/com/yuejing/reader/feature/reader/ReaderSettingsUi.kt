@@ -14,11 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -49,17 +45,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -87,25 +79,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -113,7 +101,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yuejing.reader.core.data.ReaderFont
@@ -127,7 +114,6 @@ import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.model.TapAction
 import com.yuejing.reader.core.model.TapZoneMode
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val FONT_IMPORT_MIME_TYPES = arrayOf(
@@ -138,8 +124,6 @@ private val FONT_IMPORT_MIME_TYPES = arrayOf(
     "application/octet-stream",
 )
 
-private val MARGIN_STOPS_DP: List<Float?> = listOf(14f, 18f, null, 26f, 32f)
-private val LINE_HEIGHT_STOPS: List<Float> = listOf(1.15f, 1.25f, 1.40f, 1.60f, 1.80f)
 
 @Immutable
 internal data class ReaderPanelColors(
@@ -273,29 +257,7 @@ private object ReaderMenuIcons {
         }.build()
     }
 
-    val PageTurn: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "PageTurn",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(19f, 3f); horizontalLineTo(5f)
-                curveToRelative(-1.1f, 0f, -2f, 0.9f, -2f, 2f)
-                verticalLineTo(19f)
-                curveToRelative(0f, 1.1f, 0.9f, 2f, 2f, 2f)
-                horizontalLineTo(14f)
-                lineTo(21f, 14f)
-                verticalLineTo(5f)
-                curveToRelative(0f, -1.1f, -0.9f, -2f, -2f, -2f)
-                close()
-                moveTo(5f, 19f); verticalLineTo(5f); horizontalLineTo(19f)
-                verticalLineTo(13f); horizontalLineTo(13f); verticalLineTo(19f); close()
-            }
-        }.build()
-    }
+
 }
 
 @Composable
@@ -305,6 +267,7 @@ internal fun ReaderTopMenuBar(
     colors: ReaderPanelColors,
     onBack: () -> Unit,
     onSearch: () -> Unit,
+    onDetails: () -> Unit,
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
     isOnlineBook: Boolean = false,
@@ -361,20 +324,27 @@ internal fun ReaderTopMenuBar(
                         tint = if (isBookmarked) colors.accent else colors.text,
                     )
                 }
-                if (isOnlineBook) {
-                    Box {
-                        IconButton(onClick = { overflowExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.reader_menu_more),
-                                tint = colors.text,
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = overflowExpanded,
-                            onDismissRequest = { overflowExpanded = false },
-                            containerColor = colors.surfaceElevated,
-                        ) {
+                Box {
+                    IconButton(onClick = { overflowExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.reader_menu_more),
+                            tint = colors.text,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                        containerColor = colors.surfaceElevated,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("书籍详情", color = colors.text) },
+                            onClick = {
+                                overflowExpanded = false
+                                onDetails()
+                            },
+                        )
+                        if (isOnlineBook) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -630,7 +600,6 @@ internal fun ReaderBottomMenuBar(
     onJumpToChapter: (Int) -> Unit,
     onOpenToc: () -> Unit,
     onToggleDayNight: () -> Unit,
-    onOpenPageTurn: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -755,12 +724,6 @@ internal fun ReaderBottomMenuBar(
                         onClick = onToggleDayNight,
                     )
                     BottomMenuIconButton(
-                        icon = ReaderMenuIcons.PageTurn,
-                        label = stringResource(R.string.reader_menu_page_turn),
-                        colors = colors,
-                        onClick = onOpenPageTurn,
-                    )
-                    BottomMenuIconButton(
                         icon = Icons.Default.Settings,
                         label = stringResource(R.string.reader_menu_settings),
                         colors = colors,
@@ -813,8 +776,9 @@ internal fun ReaderSettingsBottomSheet(
     windowBrightness: Float,
     onWindowBrightnessChange: (Float) -> Unit,
     onDismiss: () -> Unit,
-    onSelectMarginStop: (Float?) -> Unit,
+    onSelectMargin: (Float) -> Unit,
     onSelectLineHeightStop: (Float) -> Unit,
+    onSelectPageTurnMode: (PageTurnMode) -> Unit,
     onSelectSpacing: (ReadingSpacing) -> Unit,
     onFinishTypographyChange: () -> Unit,
     onSelectFont: (String) -> Unit,
@@ -838,25 +802,12 @@ internal fun ReaderSettingsBottomSheet(
         }
     }
 
-    val defaultMarginDp = viewportWidthDp * 0.056f
-    val marginStopIndex = remember(settings.horizontalMarginDp, defaultMarginDp) {
-        val current = settings.horizontalMarginDp
-        if (current == null) {
-            2
-        } else {
-            MARGIN_STOPS_DP.indices.minByOrNull { idx ->
-                val stopValue = MARGIN_STOPS_DP[idx] ?: defaultMarginDp
-                abs(stopValue - current)
-            } ?: 2
-        }
-    }
-    val lineHeightStopIndex = remember(settings.lineHeightMultiplier) {
-        LINE_HEIGHT_STOPS.indices.minByOrNull { idx ->
-            abs(LINE_HEIGHT_STOPS[idx] - settings.lineHeightMultiplier)
-        } ?: 2
-    }
-
+    val marginDp = settings.horizontalMarginDp ?: (viewportWidthDp * 0.056f)
     ModalBottomSheet(
+        dragHandle = {
+            Box(Modifier.padding(vertical = 6.dp).size(32.dp, 4.dp)
+                .background(colors.secondaryText.copy(alpha = 0.4f), RoundedCornerShape(2.dp)))
+        },
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = colors.background,
@@ -989,28 +940,46 @@ internal fun ReaderSettingsBottomSheet(
                             }
                         }
                     }
-                    ReadingSpacingRow(settings, colors, onSelectSpacing)
-                } else {
-                    CapsuleStepSlider(
-                        title = stringResource(R.string.reader_settings_line_height),
-                        leftLabel = stringResource(R.string.reader_settings_line_height_small),
-                        rightLabel = stringResource(R.string.reader_settings_line_height_large),
-                        stepCount = LINE_HEIGHT_STOPS.size,
-                        selectedIndex = lineHeightStopIndex,
-                        colors = colors,
-                        onSelectIndex = { idx -> onSelectLineHeightStop(LINE_HEIGHT_STOPS[idx]) },
-                        onSelectionFinished = onFinishTypographyChange,
-                    )
+                    ReadingSpacingRow(settings, colors, onSelectSpacing) { showAdvanced = true }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PageTurnOptionChip(
+                            label = stringResource(R.string.reader_settings_page_turn_cover),
+                            selected = settings.pageTurnMode == PageTurnMode.COVER,
+                            colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.COVER) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        PageTurnOptionChip(
+                            label = stringResource(R.string.reader_settings_page_turn_scroll),
+                            selected = settings.pageTurnMode == PageTurnMode.SCROLL,
+                            colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.SCROLL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        PageTurnOptionChip(
+                            label = stringResource(R.string.reader_settings_page_turn_curl),
+                            selected = settings.pageTurnMode == PageTurnMode.CURL,
+                            colors = colors,
+                            onClick = { onSelectPageTurnMode(PageTurnMode.CURL) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
-                    CapsuleStepSlider(
-                        title = stringResource(R.string.reader_settings_margin),
-                        leftLabel = stringResource(R.string.reader_settings_margin_narrow),
-                        rightLabel = stringResource(R.string.reader_settings_margin_wide),
-                        stepCount = MARGIN_STOPS_DP.size,
-                        selectedIndex = marginStopIndex,
-                        colors = colors,
-                        onSelectIndex = { idx -> onSelectMarginStop(MARGIN_STOPS_DP[idx]) },
-                        onSelectionFinished = onFinishTypographyChange,
+                } else {
+                    SettingSliderRow(
+                        stringResource(R.string.reader_settings_line_height),
+                        String.format(Locale.US, "%.2fx", settings.lineHeightMultiplier),
+                        settings.lineHeightMultiplier, 1.15f..2f, 16, colors,
+                        { onSelectLineHeightStop((it * 20).roundToInt() / 20f) }, onFinishTypographyChange,
+                    )
+                    SettingSliderRow(
+                        stringResource(R.string.reader_settings_margin),
+                        "${marginDp.roundToInt()}dp",
+                        marginDp.coerceIn(12f, 36f), 12f..36f, 11, colors,
+                        { onSelectMargin((it / 2f).roundToInt() * 2f) }, onFinishTypographyChange,
                     )
 
                     // 2. 字体两列圆角卡片网格（末尾为「＋ 导入字体」）
@@ -1184,69 +1153,12 @@ internal fun ReaderSettingsBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun ReaderPageTurnBottomSheet(
-    mode: PageTurnMode,
-    colors: ReaderPanelColors,
-    onDismiss: () -> Unit,
-    onSelectPageTurnMode: (PageTurnMode) -> Unit,
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.background,
-        scrimColor = Color.Transparent,
-    ) {
-        ModalBottomSheetSystemBarsEffect(colors.background)
-        YueJingBottomSheetScaffold(
-            title = stringResource(R.string.reader_settings_page_turn), onDismiss = onDismiss,
-            containerColor = colors.background, contentColor = colors.text,
-            secondaryContentColor = colors.secondaryText, dividerColor = colors.divider,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PageTurnOptionChip(
-                            label = stringResource(R.string.reader_settings_page_turn_cover),
-                            selected = mode == PageTurnMode.COVER,
-                            colors = colors,
-                            onClick = { onSelectPageTurnMode(PageTurnMode.COVER) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        PageTurnOptionChip(
-                            label = stringResource(R.string.reader_settings_page_turn_scroll),
-                            selected = mode == PageTurnMode.SCROLL,
-                            colors = colors,
-                            onClick = { onSelectPageTurnMode(PageTurnMode.SCROLL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        PageTurnOptionChip(
-                            label = stringResource(R.string.reader_settings_page_turn_curl),
-                            selected = mode == PageTurnMode.CURL,
-                            colors = colors,
-                            onClick = { onSelectPageTurnMode(PageTurnMode.CURL) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-            }
-        }
-    }
-}
-
 @Composable
 private fun ReadingSpacingRow(
     settings: ReaderSettings,
     colors: ReaderPanelColors,
     onSelect: (ReadingSpacing) -> Unit,
+    onCustom: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -1260,17 +1172,17 @@ private fun ReadingSpacingRow(
                 .clip(RoundedCornerShape(24.dp)).background(colors.surfaceElevated),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ReadingSpacing.entries.forEach { preset ->
-                val selected = preset.matches(settings)
-                val label = stringResource(when (preset) {
+            (ReadingSpacing.entries + null).forEach { preset ->
+                val selected = preset?.matches(settings) ?: ReadingSpacing.entries.none { it.matches(settings) }
+                val label = if (preset == null) "自定义" else stringResource(when (preset) {
                     ReadingSpacing.COMPACT -> R.string.reader_spacing_compact
                     ReadingSpacing.STANDARD -> R.string.reader_spacing_standard
                     ReadingSpacing.RELAXED -> R.string.reader_spacing_relaxed
                 })
-                val description = stringResource(R.string.reader_spacing_details, preset.line, preset.paragraph)
+                val description = stringResource(R.string.reader_spacing_details, preset?.line ?: settings.lineHeightMultiplier, preset?.paragraph ?: settings.paragraphSpacingEm)
                 Box(
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        .selectable(selected, role = Role.RadioButton) { onSelect(preset) }
+                        .selectable(selected, role = Role.RadioButton) { if (preset == null) onCustom() else onSelect(preset) }
                         .semantics { stateDescription = description }
                         .padding(4.dp),
                     contentAlignment = Alignment.Center,
@@ -1343,154 +1255,6 @@ private sealed interface FontGridCell {
     data object ImportAction : FontGridCell
 }
 
-/**
- * 5 档圆角胶囊轨道 + 圆形滑块（两端标「窄／宽」或「小／大」）。
- */
-@Composable
-private fun CapsuleStepSlider(
-    title: String,
-    leftLabel: String,
-    rightLabel: String,
-    stepCount: Int,
-    selectedIndex: Int,
-    colors: ReaderPanelColors,
-    onSelectIndex: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    onSelectionFinished: () -> Unit = {},
-) {
-    val currentOnSelect by rememberUpdatedState(onSelectIndex)
-    val currentOnFinish by rememberUpdatedState(onSelectionFinished)
-    val density = LocalDensity.current
-    val maxStep = (stepCount - 1).coerceAtLeast(1)
-    val clampedIndex = selectedIndex.coerceIn(0, maxStep)
-
-    val stepStateDescription = stringResource(
-        R.string.reader_slider_step_desc,
-        clampedIndex + 1,
-        stepCount,
-    )
-    Column(
-        modifier = modifier.semantics(mergeDescendants = true) {
-            contentDescription = title
-            stateDescription = stepStateDescription
-            progressBarRangeInfo = ProgressBarRangeInfo(
-                current = clampedIndex.toFloat(),
-                range = 0f..maxStep.toFloat(),
-                steps = (maxStep - 1).coerceAtLeast(0),
-            )
-            setProgress { target ->
-                val newIndex = target.roundToInt().coerceIn(0, maxStep)
-                if (newIndex != clampedIndex) {
-                    currentOnSelect(newIndex)
-                    currentOnFinish()
-                    true
-                } else {
-                    false
-                }
-            }
-        },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.secondaryText,
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = YueJingSpacing.MinTouchTarget),
-            contentAlignment = Alignment.Center,
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(colors.surfaceElevated)
-                    .border(0.5.dp, colors.divider, RoundedCornerShape(17.dp)),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-            val trackWidthPx = with(density) { maxWidth.toPx() }
-            val thumbSizeDp = 26.dp
-            val thumbSizePx = with(density) { thumbSizeDp.toPx() }
-            val horizontalPadPx = with(density) { 4.dp.toPx() }
-            val usableWidthPx = (trackWidthPx - thumbSizePx - horizontalPadPx * 2f).coerceAtLeast(1f)
-
-            fun indexForX(x: Float): Int {
-                val ratio = ((x - horizontalPadPx - thumbSizePx / 2f) / usableWidthPx).coerceIn(0f, 1f)
-                return (ratio * maxStep).roundToInt().coerceIn(0, maxStep)
-            }
-
-            // 交互层：支持点击与水平拖动
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(stepCount, trackWidthPx) {
-                        detectTapGestures { offset ->
-                            currentOnSelect(indexForX(offset.x))
-                            currentOnFinish()
-                        }
-                    }
-                    .pointerInput(stepCount, trackWidthPx) {
-                        var lastDispatched = -1
-                        detectHorizontalDragGestures(
-                            onDragEnd = { currentOnFinish() },
-                            onDragCancel = { currentOnFinish() },
-                            onDragStart = { offset ->
-                                val idx = indexForX(offset.x)
-                                lastDispatched = idx
-                                currentOnSelect(idx)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                val idx = indexForX(change.position.x)
-                                if (idx != lastDispatched) {
-                                    lastDispatched = idx
-                                    currentOnSelect(idx)
-                                }
-                            },
-                        )
-                    },
-            ) {
-                // 两端文案与中间档位圆点
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = leftLabel,
-                        fontSize = 11.sp,
-                        color = colors.secondaryText,
-                    )
-                    Text(
-                        text = rightLabel,
-                        fontSize = 11.sp,
-                        color = colors.secondaryText,
-                    )
-                }
-
-                // 圆形滑块
-                val thumbOffsetX = horizontalPadPx + usableWidthPx * (clampedIndex.toFloat() / maxStep)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset { IntOffset(thumbOffsetX.roundToInt(), 0) }
-                        .size(thumbSizeDp)
-                        .shadow(2.dp, CircleShape)
-                        .clip(CircleShape)
-                        // Solid light thumb like the reference app: ~#D0D0D0 on dark themes, near white on light ones.
-                        .background(lerp(colors.background, Color.White, 0.8f)),
-                )
-            }
-            }
-        }
-    }
-}
-
 @Composable
 private fun StepButton(
     label: String,
@@ -1551,7 +1315,6 @@ private fun PageTurnOptionChip(
 internal fun ReaderMoreSettingsBottomSheet(
     settings: ReaderSettings,
     isCurrentFontVariable: Boolean,
-    viewportWidthDp: Float,
     colors: ReaderPanelColors,
     onBack: () -> Unit,
     onUpdateThrottled: ((ReaderSettings) -> ReaderSettings) -> Unit,
@@ -1559,26 +1322,21 @@ internal fun ReaderMoreSettingsBottomSheet(
     onOpenTapZones: () -> Unit,
     onResetTypography: () -> Unit,
 ) {
-    val defaultMarginDp = (viewportWidthDp * 0.056f).coerceIn(12f, 36f)
-    val effectiveMarginDp = settings.horizontalMarginDp ?: defaultMarginDp
-
-    var lineHeightSlider by remember(settings.lineHeightMultiplier) {
-        mutableFloatStateOf(settings.lineHeightMultiplier)
-    }
     var paragraphSlider by remember(settings.paragraphSpacingEm) {
         mutableFloatStateOf(settings.paragraphSpacingEm)
     }
     var letterSlider by remember(settings.letterSpacingEm) {
         mutableFloatStateOf(settings.letterSpacingEm)
     }
-    var marginSlider by remember(settings.horizontalMarginDp, defaultMarginDp) {
-        mutableFloatStateOf(effectiveMarginDp)
-    }
     var weightSlider by remember(settings.fontWeight) {
         mutableFloatStateOf(settings.fontWeight.toFloat())
     }
 
     ModalBottomSheet(
+        dragHandle = {
+            Box(Modifier.padding(vertical = 6.dp).size(32.dp, 4.dp)
+                .background(colors.secondaryText.copy(alpha = 0.4f), RoundedCornerShape(2.dp)))
+        },
         onDismissRequest = onBack,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.background,
@@ -1598,25 +1356,18 @@ internal fun ReaderMoreSettingsBottomSheet(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // 行距 1.15–2.00x，步进 0.05
-            SettingSliderRow(
-                label = stringResource(R.string.reader_more_line_height),
-                valueText = String.format(Locale.US, "%.2fx", lineHeightSlider),
-                value = lineHeightSlider,
-                valueRange = 1.15f..2.00f,
-                steps = 16,
+            SettingSwitchRow(
+                label = if (settings.keepScreenOn) "屏幕常亮" else "屏幕常亮 · 跟随系统",
+                checked = settings.keepScreenOn,
                 colors = colors,
-                onValueChange = { raw ->
-                    val snapped = ((raw / 0.05f).roundToInt() * 0.05f).coerceIn(1.15f, 2.00f)
-                    lineHeightSlider = snapped
-                    onUpdateThrottled { it.copy(lineHeightMultiplier = snapped) }
-                },
-                onValueChangeFinished = {
-                    val snapped = ((lineHeightSlider / 0.05f).roundToInt() * 0.05f).coerceIn(1.15f, 2.00f)
-                    onUpdateImmediate { it.copy(lineHeightMultiplier = snapped) }
-                },
+                onCheckedChange = { checked -> onUpdateImmediate { it.copy(keepScreenOn = checked) } },
             )
-
+            SettingSwitchRow(
+                label = "翻页模式下拉切换书签",
+                checked = settings.pullBookmark,
+                colors = colors,
+                onCheckedChange = { checked -> onUpdateImmediate { it.copy(pullBookmark = checked) } },
+            )
             // 段距 0.0–1.5em，步进 0.1
             SettingSliderRow(
                 label = stringResource(R.string.reader_more_paragraph_spacing),
@@ -1652,25 +1403,6 @@ internal fun ReaderMoreSettingsBottomSheet(
                 onValueChangeFinished = {
                     val snapped = ((letterSlider / 0.01f).roundToInt() * 0.01f).coerceIn(-0.05f, 0.20f)
                     onUpdateImmediate { it.copy(letterSpacingEm = snapped) }
-                },
-            )
-
-            // 左右边距 12–36dp，步进 2dp（默认 null 显示换算 dp，拖动后才写入具体值）
-            SettingSliderRow(
-                label = stringResource(R.string.reader_more_horizontal_margin),
-                valueText = "${marginSlider.roundToInt()}dp",
-                value = marginSlider,
-                valueRange = 12f..36f,
-                steps = 11,
-                colors = colors,
-                onValueChange = { raw ->
-                    val snapped = (((raw - 12f) / 2f).roundToInt() * 2f + 12f).coerceIn(12f, 36f)
-                    marginSlider = snapped
-                    onUpdateThrottled { it.copy(horizontalMarginDp = snapped) }
-                },
-                onValueChangeFinished = {
-                    val snapped = (((marginSlider - 12f) / 2f).roundToInt() * 2f + 12f).coerceIn(12f, 36f)
-                    onUpdateImmediate { it.copy(horizontalMarginDp = snapped) }
                 },
             )
 

@@ -58,12 +58,13 @@ import com.yuejing.reader.core.model.PageTurnMode
 @Composable
 fun ReaderScreen(
     onBack: () -> Unit,
+    onDetails: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val viewModel: ReaderViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     CompositionLocalProvider(LocalReaderBrightness provides uiState.windowBrightness) {
-        ReaderContent(viewModel, uiState, onBack, modifier)
+        ReaderContent(viewModel, uiState, onBack, onDetails, modifier)
     }
 }
 
@@ -72,6 +73,7 @@ private fun ReaderContent(
     viewModel: ReaderViewModel,
     uiState: ReaderUiState,
     onBack: () -> Unit,
+    onDetails: (String) -> Unit,
     modifier: Modifier,
 ) {
     val brandName = stringResource(R.string.reader_brand_name)
@@ -79,6 +81,7 @@ private fun ReaderContent(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     ReaderWindowBrightnessEffect(activity?.window)
+    ReaderKeepScreenOnEffect(uiState.settings.keepScreenOn)
 
     val panelColors = remember(uiState.settings.colorPreset) {
         ReaderPanelColors.from(uiState.settings.colorPreset)
@@ -270,6 +273,8 @@ private fun ReaderContent(
                 update = { view ->
                     canvasViewRef = view
                     view.onViewportChanged = viewModel::onViewportChanged
+                    view.onPullBookmark = if (uiState.settings.pullBookmark && !uiState.isAnyOverlayOpen &&
+                        uiState.pageTriple?.curr != null) viewModel::toggleCurrentBookmark else null
                     view.onTurnNext = viewModel::turnNext
                     view.onTurnPrev = viewModel::turnPrev
                     view.onToggleMenu = viewModel::toggleMenu
@@ -364,6 +369,13 @@ private fun ReaderContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (uiState.isOnlineBook) {
+                        Text(
+                            text = stringResource(R.string.reader_source_load_failed),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(uiState.settings.colorPreset.bodyArgb),
+                        )
+                    }
                     Text(
                         text = errorMessage.ifBlank { stringResource(R.string.reader_load_failed) },
                         style = MaterialTheme.typography.bodyMedium,
@@ -371,6 +383,11 @@ private fun ReaderContent(
                     )
                     Button(onClick = viewModel::retry) {
                         Text(text = stringResource(R.string.reader_retry))
+                    }
+                    if (uiState.isOnlineBook) {
+                        androidx.compose.material3.TextButton(onClick = viewModel::openChangeSource) {
+                            Text(stringResource(R.string.reader_menu_change_source), color = panelColors.accent)
+                        }
                     }
                 }
             }
@@ -389,6 +406,10 @@ private fun ReaderContent(
                 colors = panelColors,
                 onBack = onBack,
                 onSearch = { viewModel.openSearch() },
+                onDetails = {
+                    viewModel.hideMenu()
+                    onDetails(viewModel.bookId)
+                },
                 onToggleBookmark = viewModel::toggleCurrentBookmark,
                 isOnlineBook = uiState.isOnlineBook,
                 cacheProgress = uiState.cacheProgress,
@@ -417,7 +438,6 @@ private fun ReaderContent(
                 onJumpToChapter = viewModel::jumpToChapter,
                 onOpenToc = { openPanel(ReaderPanel.TOC) },
                 onToggleDayNight = viewModel::toggleDayNight,
-                onOpenPageTurn = { openPanel(ReaderPanel.PAGE_TURN) },
                 onOpenSettings = { openPanel(ReaderPanel.SETTINGS) },
             )
         }
@@ -472,7 +492,6 @@ private fun ReaderContent(
         ReaderMoreSettingsBottomSheet(
             settings = uiState.settings,
             isCurrentFontVariable = uiState.isCurrentFontVariable,
-            viewportWidthDp = uiState.viewportWidthDp,
             colors = panelColors,
             onBack = { viewModel.navigateBackPanel() },
             onUpdateThrottled = viewModel::updateSettingsThrottled,
@@ -481,15 +500,6 @@ private fun ReaderContent(
             onResetTypography = viewModel::resetTypography,
         )
     }
-    if (uiState.activePanel == ReaderPanel.PAGE_TURN) {
-        ReaderPageTurnBottomSheet(
-            mode = uiState.settings.pageTurnMode,
-            colors = panelColors,
-            onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
-            onSelectPageTurnMode = viewModel::selectPageTurnMode,
-        )
-    }
-
     // 半屏面板：「文字设置」
     if (uiState.activePanel == ReaderPanel.SETTINGS) {
         ReaderSettingsBottomSheet(
@@ -502,9 +512,10 @@ private fun ReaderContent(
             windowBrightness = uiState.windowBrightness,
             onWindowBrightnessChange = viewModel::setWindowBrightness,
             onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
-            onSelectMarginStop = { marginDp ->
+            onSelectMargin = { marginDp ->
                 viewModel.updateSettingsThrottled { it.copy(horizontalMarginDp = marginDp) }
             },
+            onSelectPageTurnMode = viewModel::selectPageTurnMode,
             onSelectSpacing = { viewModel.updateSettingsImmediate(it::applyTo) },
             onSelectLineHeightStop = { lineHeight ->
                 viewModel.updateSettingsThrottled { it.copy(lineHeightMultiplier = lineHeight) }
@@ -522,9 +533,21 @@ private fun ReaderContent(
 
     // 半屏面板：「目录 | 书签 | 笔记」
     if (uiState.activePanel == ReaderPanel.TOC) {
+        val cached by androidx.compose.runtime.produceState<Set<Int>>(
+            emptySet(), uiState.cacheProgress?.running, uiState.isOnlineBook,
+        ) {
+            if (uiState.isOnlineBook) value = viewModel.cachedChapters()
+        }
+        val progress = if (uiState.settings.pageTurnMode == PageTurnMode.SCROLL)
+            uiState.scrollProgress else uiState.pageTriple?.curr?.progressPercent
         ReaderCatalogBottomSheet(
+            currentPercent = com.yuejing.reader.core.model.chapterPercent(
+                progress, uiState.currentChapterIndex, uiState.chapters.size,
+            ),
             bookTitle = uiState.bookTitle,
-            chapters = uiState.chapters,
+            chapters = remember(uiState.chapters, cached) {
+                uiState.chapters.map { it.copy(isCached = it.index in cached) }
+            },
             currentChapterIndex = uiState.currentChapterIndex,
             bookmarks = uiState.bookmarks,
             highlights = uiState.highlights,

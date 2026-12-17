@@ -6,6 +6,11 @@ import com.yuejing.reader.core.data.BookDetailRepository
 import com.yuejing.reader.core.data.BookshelfCoverRepository
 import com.yuejing.reader.core.data.BookshelfRepository
 import com.yuejing.reader.core.data.OnlineBookRepository
+import com.yuejing.reader.core.data.DiscoveryRepository
+import com.yuejing.reader.core.data.serialUnreadCount
+import com.yuejing.reader.core.model.DiscoveryPlatform
+import com.yuejing.reader.core.model.SourceType
+import kotlinx.coroutines.flow.onStart
 import com.yuejing.reader.core.data.searchShelf
 import com.yuejing.reader.core.data.sortShelf
 import com.yuejing.reader.core.datastore.BookshelfPreferencesDataSource
@@ -64,6 +69,7 @@ private data class InteractionState(
 
 @HiltViewModel
 class BookshelfViewModel @Inject constructor(
+    discovery: DiscoveryRepository,
     private val bookshelfRepository: BookshelfRepository,
     private val coverRepository: BookshelfCoverRepository,
     private val onlineBookRepository: OnlineBookRepository,
@@ -85,8 +91,33 @@ class BookshelfViewModel @Inject constructor(
         ::ShelfPrefs,
     )
 
+    private val serialStatuses = combine(
+        DiscoveryPlatform.entries.map { discovery.observeBoards(it) },
+    ) { platforms ->
+        platforms.flatMap { boards -> boards.flatMap { it.books } }
+            .filter { it.author.isNotBlank() && it.status.isNotBlank() }
+            .associate { (it.title.trim() to it.author.trim()) to it.status }
+    }.onStart { emit(emptyMap()) }
+
+    private val shelfItems = bookshelfRepository.observeShelfItems().combine(serialStatuses) { items, statuses ->
+        fun withUnread(item: ShelfItem.BookItem): ShelfItem.BookItem {
+            val book = item.book
+            if (book.sourceType != SourceType.BOOK_SOURCE) return item
+            val status = statuses[book.title.trim() to book.author.trim()] ?: item.sourceKind
+            return item.copy(unreadChapters = serialUnreadCount(
+                status, book.totalChapters, item.progressChapterIndex, book.readStatus == ReadStatus.FINISHED,
+            ))
+        }
+        items.map { item ->
+            when (item) {
+                is ShelfItem.BookItem -> withUnread(item)
+                is ShelfItem.GroupItem -> item.copy(books = item.books.map(::withUnread))
+            }
+        }
+    }
+
     val uiState: StateFlow<BookshelfUiState> = combine(
-        bookshelfRepository.observeShelfItems(),
+        shelfItems,
         shelfPrefs,
         interaction,
         _isRefreshing,

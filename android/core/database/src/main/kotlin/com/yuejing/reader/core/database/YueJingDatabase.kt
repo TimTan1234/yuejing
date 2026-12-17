@@ -8,6 +8,7 @@ import androidx.room.TypeConverters
 @Database(
     entities = [
         BookEntity::class,
+        BookMetadataEntity::class,
         BookFileEntity::class,
         ShelfGroupEntity::class,
         ChapterEntity::class,
@@ -21,7 +22,7 @@ import androidx.room.TypeConverters
         OnlineBookEntity::class,
         SourceCheckResultEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
@@ -31,6 +32,7 @@ import androidx.room.TypeConverters
         AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7),
         AutoMigration(from = 7, to = 8, spec = ResetLegacyFailures::class),
+        AutoMigration(from = 8, to = 9),
     ],
 )
 @TypeConverters(DatabaseConverters::class)

@@ -32,9 +32,8 @@ internal fun InsightPanel(
     initialInsight: InsightBook? = null,
     onDismiss: () -> Unit, onSources: (String) -> Unit,
 ) {
-    var authorized by remember { mutableStateOf(api.session.isNotEmpty()) }
-    var rejected by remember { mutableStateOf(false) }
-    var password by remember { mutableStateOf("") }
+    val revision by api.sessionRevision.collectAsState()
+    val authorized = remember(revision) { api.connected }
     var query by rememberSaveable { mutableStateOf(initialQuery.take(100)) }
     var author by rememberSaveable { mutableStateOf(authorSearch) }
     var submitted by rememberSaveable { mutableStateOf(if (authorSearch) query else "") }
@@ -51,13 +50,6 @@ internal fun InsightPanel(
         submitted = query.trim()
         submittedAuthor = author
     }
-    fun disconnect(invalid: Boolean) {
-        api.session = ""
-        authorized = false
-        password = ""
-        rejected = invalid
-    }
-    val unauthorized = { disconnect(true) }
     val searchSources = {
         val keyword = initialBook?.title ?: initialInsight?.title ?: query
         onDismiss()
@@ -70,29 +62,14 @@ internal fun InsightPanel(
                     TextButton(onClick = ::back) { Text("返回") }
                     Text(if (current == null) "全平台搜书" else "作品口碑与推荐",
                         Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    if (authorized) TextButton(onClick = { disconnect(false) }) { Text("断开") }
+                    if (authorized) TextButton(onClick = { api.disconnect() }) { Text("断开") }
                 }
                 if (api.serverHost == null || !authorized) {
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        if (api.serverHost == null) {
-                            Text("当前版本未连接全平台搜索服务。你可以使用已启用的书源搜索书名或作者。")
-                        } else {
-                            Text("访问码由阅境服务管理员提供。普通书源搜索无需访问码。")
-                            Text("服务地址  ${api.serverHost}\n访问码仅在本次应用进程内保留，请勿输入 DaoSearch API 密钥。",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            OutlinedTextField(password, { password = it.trim(); rejected = false },
-                                label = { Text("阅境访问码") }, isError = rejected,
-                                visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                                modifier = Modifier.fillMaxWidth())
-                            if (rejected) Text(InsightProblem.ACCESS.message, color = MaterialTheme.colorScheme.error)
-                            Button(onClick = { api.session = password; password = ""; authorized = true },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = password.length >= 24 && !password.startsWith("ds_") &&
-                                    password.all { it.code in 33..126 }) { Text("继续") }
-                        }
+                        AccessForm(api)
                         OutlinedButton(onClick = searchSources, modifier = Modifier.fillMaxWidth()) {
                             Text("使用普通书源搜索")
                         }
@@ -117,7 +94,7 @@ internal fun InsightPanel(
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                             Text("结果 · $submitted", Modifier.padding(vertical = 12.dp))
                             LoadInsights(api, "search", mapOf("query" to submitted,
-                                "mode" to if (submittedAuthor) "author" else "q"), unauthorized) {
+                                "mode" to if (submittedAuthor) "author" else "q")) {
                                 BookChoices(it.books) { target -> stack.add(target) }
                             }
                         }
@@ -126,7 +103,7 @@ internal fun InsightPanel(
                 } else key(current) {
                     val args = mapOf("source" to current.source, "id" to current.id)
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LoadInsights(api, "book", args, unauthorized) { data ->
+                        LoadInsights(api, "book", args) { data ->
                             val book = data.book
                             if (book == null) {
                                 Text("该作品暂时没有可展示的资料")
@@ -136,10 +113,10 @@ internal fun InsightPanel(
                                 var similar by remember { mutableStateOf(false) }
                                 HorizontalDivider()
                                 TextButton(onClick = { reviews = !reviews }) { Text(if (reviews) "收起口碑" else "分析读者口碑") }
-                                if (reviews) LoadInsights(api, "reviews", args, unauthorized) { Signals(it.reviews) }
+                                if (reviews) LoadInsights(api, "reviews", args) { Signals(it.reviews) }
                                 HorizontalDivider()
                                 TextButton(onClick = { similar = !similar }) { Text(if (similar) "收起推荐" else "查看相似小说") }
-                                if (similar) LoadInsights(api, "similar", args, unauthorized) {
+                                if (similar) LoadInsights(api, "similar", args) {
                                     Text(it.reason, style = MaterialTheme.typography.labelLarge)
                                     BookChoices(it.books) { target -> stack.add(target) }
                                 }
@@ -155,7 +132,7 @@ internal fun InsightPanel(
 
 @Composable
 private fun LoadInsights(
-    api: DiscoveryInsights, action: String, args: Map<String, String>, unauthorized: () -> Unit,
+    api: DiscoveryInsights, action: String, args: Map<String, String>,
     content: @Composable (InsightResponse) -> Unit,
 ) {
     var response by remember { mutableStateOf<InsightResponse?>(null) }
@@ -169,7 +146,7 @@ private fun LoadInsights(
             throw e
         } catch (e: Exception) {
             val problem = insightProblem(e)
-            if (problem == InsightProblem.ACCESS) unauthorized() else error = problem.message
+            error = problem.message
         }
     }
     val result = response
@@ -197,7 +174,7 @@ private fun BookChoices(books: List<InsightBook>, select: (Target) -> Unit) {
 }
 
 @Composable
-private fun Credit(b: InsightBook) {
+internal fun Credit(b: InsightBook) {
     val handler = LocalUriHandler.current
     val context = LocalContext.current
     TextButton(onClick = {
@@ -262,15 +239,14 @@ internal fun rememberEdition(api: DiscoveryInsights, book: RankedBook?, paused: 
     val id = book?.compositeId
     var edition by remember(revision, id) { mutableStateOf(InlineEdition()) }
     LaunchedEffect(revision, id, paused) {
-        if (paused || book == null || api.session.isBlank()) return@LaunchedEffect
+        if (paused || book == null || !api.connected) return@LaunchedEffect
         kotlinx.coroutines.delay(500)
-        val args = mapOf("source" to book.platform.id, "id" to book.id)
+        val args = mapOf("source" to book.platform.id, "id" to book.id, "prefetch" to "true")
         suspend fun load(action: String): InsightResponse? = try {
             api.load(action, args)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is InsightFailure && e.status == 401 && revision == api.sessionRevision.value) api.session = ""
             edition = edition.copy(failed = true)
             null
         }
@@ -331,5 +307,29 @@ internal fun InlineReputation(edition: InlineEdition, ranked: Boolean, open: () 
                 select(result.books.first { it.source == target.source && it.id == target.id })
             }
         }
+    }
+}
+
+
+@Composable
+internal fun AccessForm(api: DiscoveryInsights) {
+    val revision by api.sessionRevision.collectAsState()
+    var rejected by remember(revision) { mutableStateOf(api.rejected) }
+    var password by remember { mutableStateOf("") }
+    if (api.serverHost == null) {
+        Text("当前版本未连接全平台搜索服务。你可以使用已启用的书源搜索书名或作者。")
+    } else {
+        Text("访问码由阅境服务管理员提供。普通书源搜索无需访问码。")
+        Text("服务地址  ${api.serverHost}\n访问码加密保存在本机，请勿输入 DaoSearch API 密钥。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(password, { password = it.trim(); rejected = false },
+            label = { Text("阅境访问码") }, isError = rejected,
+            visualTransformation = PasswordVisualTransformation(), singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        if (rejected) Text(InsightProblem.ACCESS.message, color = MaterialTheme.colorScheme.error)
+        Button(onClick = { if (api.connect(password)) password = "" else rejected = true },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = password.length >= 24 && !password.startsWith("ds_") &&
+                password.all { it.code in 33..126 }) { Text("继续") }
     }
 }

@@ -9,6 +9,25 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BookDao {
+    @Upsert
+    suspend fun saveMetadata(metadata: BookMetadataEntity)
+
+    @Query("SELECT * FROM book_metadata WHERE bookId = :id")
+    fun observeMetadata(id: String): Flow<BookMetadataEntity?>
+
+    @Query("SELECT bookId FROM book_metadata")
+    fun observeMetadataIds(): Flow<List<String>>
+
+    @Query("SELECT platform || ':' || platformBookId FROM book_metadata JOIN books ON books.id = bookId WHERE isDeleted = 0")
+    fun observePlatformIds(): Flow<List<String>>
+
+    @Query("DELETE FROM book_metadata WHERE bookId = :id")
+    suspend fun clearMetadata(id: String)
+
+    suspend fun invalidateIfRenamed(previous: BookEntity, title: String, author: String) {
+        if (previous.title != title || previous.author != author) clearMetadata(previous.id)
+    }
+
     @Insert
     suspend fun insert(entity: BookEntity)
 

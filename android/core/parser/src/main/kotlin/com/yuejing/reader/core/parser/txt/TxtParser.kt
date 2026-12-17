@@ -22,7 +22,7 @@ object TxtParser {
     )
     private val volumePattern = Regex("${HEADING_PREFIX}(?:第${NUMERAL}卷|卷${NUMERAL}|(?:正文卷|序卷|番外卷|终卷)$)")
     private val titleInBrackets = Regex("《([^》]+)》")
-    private val authorInName = Regex("作者\\s*[:：]\\s*([^《]+)")
+    private val authorInName = Regex("(?:作者\\s*[:：]|(?<=[\\s》])作者\\s)\\s*([^《]+)")
 
     fun parse(file: File, fileName: String, tocRegex: String? = null): ParsedBook = readTxt(file) { input ->
         val pattern = try {
@@ -48,9 +48,12 @@ object TxtParser {
         }
 
         val baseName = fileName.substringBeforeLast('.')
+        val author = authorInName.find(baseName)
         ParsedBook(
-            title = titleInBrackets.find(baseName)?.groupValues?.get(1) ?: baseName,
-            author = authorInName.find(baseName)?.groupValues?.get(1)?.trim().orEmpty(),
+            title = titleInBrackets.find(baseName)?.groupValues?.get(1)
+                ?: author?.let { baseName.removeRange(it.range).trim() }?.takeIf { it.isNotEmpty() }
+                ?: baseName,
+            author = author?.groupValues?.get(1)?.trim().orEmpty(),
             sourceType = SourceType.LOCAL_TXT,
             charset = encoding.charset.name(),
             chapters = chapters.finish(size),

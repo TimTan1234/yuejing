@@ -44,16 +44,19 @@ internal class JinjiangCoverSource @Inject constructor(client: OkHttpClient) {
         return matches.toList()
     }
 
+    suspend fun metadata(id: String): MetadataPage =
+        jinjiangMetadata(page("https://www.jjwxc.net/onebook.php?novelid=$id", "GB18030"))
+
     suspend fun coverUrl(id: String): HttpUrl? =
         jinjiangCoverUrl(page("https://www.jjwxc.net/onebook.php?novelid=$id"))
 
-    private suspend fun page(url: String): Document = runInterruptible {
+    private suspend fun page(url: String, charset: String? = null): Document = runInterruptible {
         val request = Request.Builder().url(url).header("Accept", "text/html").build()
         pageClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Jinjiang HTTP ${response.code}")
             val source = response.body?.source() ?: throw IOException("Missing Jinjiang page")
             if (source.request(MAX_PAGE_BYTES + 1)) throw IOException("Jinjiang page is too large")
-            source.inputStream().use { Jsoup.parse(it, null, url) }
+            source.inputStream().use { Jsoup.parse(it, charset, url) }
         }
     }
 }

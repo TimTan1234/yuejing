@@ -5,7 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import re
-from threading import Lock
+from threading import Condition
+from contextlib import contextmanager
 import time
 
 import httpx
@@ -66,7 +67,7 @@ def profile(book):
     item = card(book)
     if not item or (book.get("availability") or {}).get("state") != "available":
         return {}
-    metrics = {m["key"]: m.get("value") for m in book.get("metrics") or []}
+    metrics = {m["key"]: m.get("value") for m in book.get("metrics") or [] if not m.get("few_raters")}
     score = metrics.get("score")
     if type(score) not in (int, float) or not 0 < score <= 10 or (item["source"] == "fanqie" and score == 5.8):
         score = None
@@ -77,6 +78,10 @@ def profile(book):
         intro=(book.get("synopsis_zh") or "")[:600], chapter=(book.get("latest_chapter") or "")[:160],
         words=book.get("word_count"), chapters=book.get("chapter_count"),
         status={"completed": "完结", "ongoing": "连载"}.get(book.get("status"), ""))
+
+
+class OptionsExpired(ValueError):
+    pass
 
 
 class Limited(Exception):
@@ -90,78 +95,238 @@ def cache_seconds(action, result):
     return 1800 if action in ("book", "search") else 86400
 
 
+MINIMUMS = {"min_recs", "min_fans", "min_reads", "min_score", "min_favs", "min_flowers",
+            "min_ratings", "min_pop", "min_likes"}
+COMMON = {"status": ["ongoing", "completed"], "updated": ["1m", "3m", "6m", "1y", "2y", "4y"],
+          "tagMatch": ["all", "any"]}
+FACETS = {"audience", "pov", "access"}
+# Upstream records no Chinese name for some figures it sorts by.
+SORT_NAMES = {"reads_all": "总阅读"}
+
+
+def capabilities(data):
+    result = {}
+    for row in data:
+        if row["source"] not in SOURCES:
+            continue
+        cat = row["catalogue"]
+        metrics = [dict(m, zh=m.get("zh") or SORT_NAMES.get(m.get("sort"))) for m in row["metrics"]]
+        result[row["source"]] = dict(
+            sorts=cat["sorts"], defaultSort=cat["default_sort"], lengths=cat["length_steps"],
+            choices={**COMMON, **{f["param"]: f["values"] for f in cat["facets"] if f["param"] in FACETS}},
+            minimums={m["min_param"]: m["min_steps"] for m in metrics
+                      if m.get("min_param") in MINIMUMS and m.get("min_steps")},
+            labels={m["key"]: m["zh"] for m in metrics if m.get("zh")},
+            sortLabels={m["sort"]: m["zh"] for m in metrics if m.get("sort") and m.get("zh")})
+    return result
+
+
+def catalog_params(args, options):
+    page = args.get("page", 1)
+    sort = args.get("sort", options["defaultSort"])
+    filters = args.get("filters", {})
+    if (args.keys() - {"source", "page", "sort", "filters"} or not isinstance(filters, dict)
+            or type(page) is not int or not 1 <= page <= 50 or sort not in options["sorts"]):
+        raise ValueError()
+    params = dict(page=page, sort=sort, view="full")
+    genres = options["genres"]
+    choices = dict(options["choices"], genre=list(genres),
+                   subgenre=genres.get(filters.get("genre"), []))
+    for name, value in filters.items():
+        if name in choices and value in choices[name]:
+            params["tag_match" if name == "tagMatch" else name] = value
+        elif name in ("minWords", "maxWords") and type(value) is int and 0 < value <= 2147483647:
+            params["min_words" if name == "minWords" else "max_words"] = value
+        elif name == "hideDropped" and type(value) is bool:
+            if value:
+                params["dropped"] = "hide"
+        elif name in ("tags", "excludeTags") and isinstance(value, list) and len(value) <= 10:
+            if any(tag not in options["tags"] for tag in value) or len(set(value)) != len(value):
+                raise ValueError()
+            if value:
+                params["tag" if name == "tags" else "tag_not"] = sorted(value)
+        elif name == "minimum" and isinstance(value, dict) and value.keys() == {"param", "value"}:
+            key, number = value["param"], value["value"]
+            if type(number) not in (int, float) or number not in options["minimums"].get(key, []):
+                raise ValueError()
+            params[key] = str(number).removesuffix(".0")
+        else:
+            raise ValueError()
+    if (params.get("min_words", 0) > params.get("max_words", 2147483647)
+            or set(params.get("tag", [])) & set(params.get("tag_not", []))):
+        raise ValueError()
+    return params
+
+
+def catalog_page(payload, source, options):
+    rows = []
+    for book in payload["data"]:
+        item = card(book)
+        if not item or item["source"] != source:
+            continue
+        cover = book.get("cover_url") or ""
+        metric = next((f'{options["labels"][m["key"]]} {m["value"]}' for m in book["metrics"]
+                       if m["key"] in options["labels"] and not m.get("few_raters")
+                       and type(m.get("value")) in (int, float)), "")
+        rows.append(dict(item, genre=zh(book.get("genre")), words=book.get("word_count"),
+                         updatedAt=book.get("updated_at"), metric=metric,
+                         cover=cover if cover.startswith("https://daosearch.io/img/cover/") else "",
+                         status={"ongoing": "连载", "completed": "完结"}.get(book.get("status"), "")))
+    page = payload["page"]
+    return dict(books=rows, last=page["last"], total=page["total"], capped=page["total_capped"])
+
+
 class Discovery:
     def __init__(self, client, clock=time.monotonic):
         self.client, self.clock = client, clock
-        self.lock = Lock()
+        self.queue = Condition()
+        self.waiting = [0, 0, 0]
+        self.busy = False
         self.cache = OrderedDict()
+        self.validations = {}
         self.calls = deque()
-        self.pause_until = 0
+        self.pause_until = self.reset = self.list_checked = 0
+        self.remaining = self.listed = self.free = 0
+        self.thresholds = [int(os.getenv("DISCOVERY_" + name, default)) for name, default in
+                           zip(("INTERACTIVE", "PREFETCH", "BACKGROUND"), (725, 1200, 1800))]
 
-    def fetch(self, path, **params):
+    @contextmanager
+    def slot(self, tier):
+        with self.queue:
+            self.waiting[tier] += 1
+            try:
+                if not self.queue.wait_for(lambda: not self.busy and not any(self.waiting[:tier]), 2):
+                    raise Limited()
+                self.busy = True
+            finally:
+                self.waiting[tier] -= 1
+        try:
+            yield
+        finally:
+            with self.queue:
+                self.busy = False
+                self.queue.notify_all()
+
+    def upstream(self, path, params, tier, etag=None):
         now = self.clock()
         while self.calls and self.calls[0] <= now - 60:
             self.calls.popleft()
-        if len(self.calls) >= 20 or now < self.pause_until:
+        if path != "limits/me" and now < self.reset and self.remaining < self.thresholds[tier]:
+            raise Limited("daily")
+        if len(self.calls) >= 40 or now < self.pause_until:
             raise Limited()
         self.calls.append(now)
-        response = self.client.get(path, params=params)
+        response = self.client.get(path, params=params, headers={"If-None-Match": etag} if etag else {})
         remaining = response.headers.get("RateLimit-Remaining", "")
-        if remaining.isdigit() and int(remaining) <= 725:
-            self.pause_until = now + 3600
+        if remaining.isdigit():
+            self.remaining = int(remaining)
+            self.reset = now + int(response.headers.get("RateLimit-Reset", "3600"))
         if response.status_code == 429:
+            if remaining == "0":
+                raise Limited("daily")
             retry = response.headers.get("Retry-After", "")
             self.pause_until = now + (int(retry) if retry.isdigit() else 60)
             raise Limited()
-        response.raise_for_status()
-        return response.json()["data"]
+        if response.status_code == 400:
+            raise ValueError()
+        if response.status_code != 304:
+            response.raise_for_status()
+        return response
 
-    def run(self, action, args):
-        if action == "search":
-            mode = args.get("mode", "q")
-            term = args.get("query")
-            if mode not in ("q", "author") or not isinstance(term, str) or not 1 <= len(term.strip()) <= 100:
-                raise ValueError()
-            key = (action, mode, term.strip())
-        else:
-            source, raw = args.get("source"), args.get("id")
-            if (action not in ("book", "reviews", "similar") or not isinstance(source, str)
-                    or source not in SOURCES or not isinstance(raw, str) or not re.fullmatch("[0-9]{1,24}", raw)):
-                raise ValueError()
-            key = (action, source, raw)
-        if not self.lock.acquire(timeout=2):
-            raise Limited()
-        try:
+    def usage(self):
+        data = self.upstream("limits/me", {}, 0).json()["data"]
+        self.listed, self.free = data["listed_today"], data["listed_free"]
+        self.list_checked = self.clock() + 300
+        self.remaining = data["remaining"]
+        if self.reset <= self.clock():
+            self.reset = self.clock() + 300
+        return dict(remaining=self.remaining, listed=self.listed, free=self.free)
+
+    def cached(self, path, params, transform, ttl, tier=0):
+        key = path, json.dumps(params, sort_keys=True)
+        with self.slot(tier):
             now = self.clock()
-            if key in self.cache and now < self.cache[key][0]:
-                return self.cache[key][1]
-            result = self.compute(*key)
-            self.cache[key] = (now + cache_seconds(action, result), result)
+            until, result, etag = self.cache.get(key, (0, None, None))
+            if now < until:
+                return result
+            if path.endswith("/books") and now >= self.list_checked:
+                self.usage()
+            response = self.upstream(path, params, tier, etag)
+            if response.status_code != 304:
+                payload = response.json()
+                result = transform(payload)
+                etag = response.headers.get("ETag")
+                if "page" in payload:
+                    self.listed += payload["page"]["count"]
+            elif result is None:
+                raise RuntimeError()
+            seconds = ttl if isinstance(ttl, int) else cache_seconds(ttl, result)
+            self.cache[key] = (now + seconds, result, etag)
             self.cache.move_to_end(key)
             if len(self.cache) > 256:
                 self.cache.popitem(last=False)
             return result
-        finally:
-            self.lock.release()
 
-    def compute(self, action, source, raw):
+    def options(self, source):
+        sources = self.cached("sources", {}, lambda p: capabilities(p["data"]), 86400)
+        if source not in sources:
+            raise ValueError()
+        genres = self.cached(source + "/genres", {}, lambda p: {
+            g["zh"]: [s["zh"] for s in g["subgenres"]] for g in p["data"]}, 86400)
+        tags = self.cached(source + "/tags", {}, lambda p: [t["zh"] for t in p["data"]], 86400)
+        result = dict(sources[source], platforms={s: SOURCES[s] for s in sources}, genres=genres, tags=tags)
+        with self.slot(0):
+            paths = ("sources", source + "/genres", source + "/tags")
+            until = min(self.cache[(path, "{}")][0] for path in paths)
+            self.validations[source] = until, result
+        return result
+
+    def run(self, action, args):
+        source, raw = args.get("source"), args.get("id")
+        if action == "usage" and not args:
+            with self.slot(0):
+                return self.usage()
         if action == "search":
-            return {"books": cards(self.fetch("search", **{source: raw}, limit=10))}
-        def edition(suffix=""):
-            result = self.fetch(f"books/{source}/{raw}{suffix}")
-            if (result.get("source"), str(result.get("source_book_id"))) != (source, raw):
-                raise RuntimeError("edition mismatch")
-            return result
+            mode, term = args.get("mode", "q"), args.get("query")
+            if mode not in ("q", "author") or not isinstance(term, str) or not 1 <= len(term.strip()) <= 100:
+                raise ValueError()
+            return self.cached("search", {mode: term.strip(), "limit": 10},
+                               lambda p: {"books": cards(p["data"])}, action)
+        if not isinstance(source, str) or source not in SOURCES:
+            raise ValueError()
+        if action == "options" and len(args) == 1:
+            return {"options": self.options(source)}
+        if action == "catalog":
+            # A cold server must not spend units validating untrusted filters.
+            until, options = self.validations.get(source, (0, None))
+            if self.clock() >= until:
+                raise OptionsExpired()
+            params = catalog_params(args, options)
+            result = self.cached(source + "/books", params, lambda p: catalog_page(p, source, options), 3600)
+            return dict(result, manual=self.free > 0 and self.listed + 50 >= self.free)
+        if action not in ("book", "reviews", "similar") or not isinstance(raw, str) or not re.fullmatch("[0-9]{1,24}", raw):
+            raise ValueError()
+        tier = 1 if args.get("prefetch") == "true" else 0
+
+        def edition(suffix, transform):
+            def checked(payload):
+                data = payload["data"]
+                if (data.get("source"), str(data.get("source_book_id"))) != (source, raw):
+                    raise RuntimeError("edition mismatch")
+                return transform(data)
+            return self.cached(f"books/{source}/{raw}{suffix}", {}, checked, action, tier)
+
         if action == "book":
-            return {"book": profile(edition()) or None}
+            return edition("", lambda b: {"book": profile(b) or None})
         if action == "reviews":
-            return {"reviews": reputation(edition("/comments")["comments"])}
-        matches = []
+            return edition("/comments", lambda b: {"reviews": reputation(b["comments"])})
+        def matches(b):
+            return {"books": cards(b["books"], (source, raw))[:8]}
         if source not in ("jjwxc", "ciweimao", "changpei", "shuqi"):
-            matches = cards(edition("/similar")["books"], (source, raw))
-        if matches:
-            return {"books": matches[:8], "reason": "平台相似推荐"}
-        return {"books": cards(edition("/novels-like")["books"], (source, raw))[:8], "reason": "读者共同收藏"}
+            result = edition("/similar", matches)
+            if result["books"]:
+                return dict(result, reason="平台相似推荐")
+        return dict(edition("/novels-like", matches), reason="读者共同收藏")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -183,14 +348,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= size <= 1024:
+            if not 1 <= size <= 8192:
                 return self.reply(400)
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict) or not self.path.startswith("/discovery/v1/"):
                 return self.reply(400)
             result = self.server.api.run(self.path.removeprefix("/discovery/v1/"), data)
-        except Limited:
-            return self.reply(429)
+        except Limited as error:
+            return self.reply(429, {"reason": str(error) or "retry"})
+        except OptionsExpired:
+            return self.reply(400, {"reason": "options"})
         except (ValueError, TypeError):
             return self.reply(400)
         except (httpx.HTTPError, RuntimeError, KeyError, AttributeError):

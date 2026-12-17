@@ -71,7 +71,6 @@ internal enum class ReaderPanel {
     NONE,
     TOC,
     SETTINGS,
-    PAGE_TURN,
     MORE_SETTINGS,
     TAP_ZONES,
     SEARCH,
@@ -86,6 +85,7 @@ internal data class ReaderUiState(
     val settings: ReaderSettings = ReaderSettings(),
     val windowBrightness: Float = -1f,
     val pageTriple: ReaderPageTriple? = null,
+    val scrollProgress: Float? = null,
     val scrollSnapshot: ReaderScrollSnapshot? = null,
     val isMenuVisible: Boolean = false,
     val activePanel: ReaderPanel = ReaderPanel.NONE,
@@ -146,7 +146,7 @@ internal class ReaderViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val route: ReaderRoute = savedStateHandle.toRoute<ReaderRoute>()
-    private val bookId: String = route.bookId
+    val bookId: String = route.bookId
     private val initialChapterIndex: Int? = route.chapterIndex
     private val initialCharOffset: Int? = route.charOffset
     val fontManager = ReaderFontManager(appContext)
@@ -203,6 +203,7 @@ internal class ReaderViewModel @Inject constructor(
             finished = snapshot.finished,
         )
     }
+    private var loadedTocVersion: Long? = null
     private var findSourcesJob: Job? = null
     private var throttledSettingsJob: Job? = null
     private var pendingSettingsTransform: ((ReaderSettings) -> ReaderSettings)? = null
@@ -289,22 +290,14 @@ internal class ReaderViewModel @Inject constructor(
                 progressSaver.reset()
                 findSourcesJob?.cancel()
                 findSourcesJob = null
-                layoutJob?.cancel()
-                chapterLayouts.clear()
-                chapterBlocks.clear()
-                loadingChapters.cancelAll()
-                readerBook = null
                 _uiState.update {
                     it.copy(
                         changeSourceSheetOpen = false,
                         isChangingSource = false,
                         changeSourceError = null,
-                        pageTriple = null,
-                        scrollSnapshot = null,
-                        isLoading = true,
                     )
                 }
-                openBook()
+                reloadFromSavedProgress()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -315,6 +308,28 @@ internal class ReaderViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    private fun reloadFromSavedProgress() {
+        layoutJob?.cancel()
+        chapterLayouts.clear()
+        chapterBlocks.clear()
+        loadingChapters.cancelAll()
+        readerBook = null
+        _uiState.update { it.copy(pageTriple = null, scrollSnapshot = null, isLoading = true) }
+        openBook(useRoutePosition = false)
+    }
+
+    /** The detail page can change the source or extend the chapter list while this reader is in the back stack. */
+    private fun reloadIfTocChanged() {
+        if (readerBook == null || _uiState.value.isChangingSource) return
+        viewModelScope.launch {
+            progressSaver.flush()?.join()
+            val version = runCatching { onlineBookRepository.tocVersion(bookId) }.getOrNull() ?: return@launch
+            if (version == loadedTocVersion || readerBook == null || _uiState.value.isChangingSource) return@launch
+            progressSaver.reset()
+            reloadFromSavedProgress()
         }
     }
 
@@ -437,14 +452,16 @@ internal class ReaderViewModel @Inject constructor(
         }
     }
 
-    private fun openBook() {
+    private fun openBook(useRoutePosition: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
+                val tocVersion = onlineBookRepository.tocVersion(bookId)
                 val loaded = readerRepository.openBook(bookId)
+                loadedTocVersion = tocVersion
                 readerBook = loaded
-                val targetCh = initialChapterIndex
-                val targetOffset = initialCharOffset
+                val targetCh = initialChapterIndex.takeIf { useRoutePosition }
+                val targetOffset = initialCharOffset.takeIf { useRoutePosition }
                 val progress = loaded.progress
                 if (targetCh != null && targetOffset != null && loaded.chapters.isNotEmpty()) {
                     currentChapterIndex = targetCh.coerceIn(0, loaded.chapters.lastIndex)
@@ -502,6 +519,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun onReaderResumed() {
+        reloadIfTocChanged()
         val now = SystemClock.elapsedRealtime()
         isResumed = true
         lastInteractionElapsedMs = now
@@ -584,6 +602,10 @@ internal class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(isMenuVisible = false, activePanel = ReaderPanel.NONE) }
     }
 
+    suspend fun cachedChapters(): Set<Int> = withContext(Dispatchers.IO) {
+        onlineBookRepository.cachedChapterIndices(bookId)
+    }
+
     fun openPanel(panel: ReaderPanel) {
         commitPendingSettings()
         _uiState.update {
@@ -625,7 +647,7 @@ internal class ReaderViewModel @Inject constructor(
                 }
                 true
             }
-            ReaderPanel.SETTINGS, ReaderPanel.PAGE_TURN, ReaderPanel.TOC -> {
+            ReaderPanel.SETTINGS, ReaderPanel.TOC -> {
                 _uiState.update { it.copy(activePanel = ReaderPanel.NONE, isMenuVisible = false) }
                 true
             }
@@ -794,6 +816,7 @@ internal class ReaderViewModel @Inject constructor(
         currentChapterIndex = chapterIndex
         anchorRawOffset = settled.rawOffset
         scrollViewportEndOffset = viewportEndOffset
+        _uiState.update { it.copy(scrollProgress = progressPercent) }
         onUserInteraction()
         updateBookmarkFlag()
         if (chapterChanged) {
@@ -1090,13 +1113,14 @@ internal class ReaderViewModel @Inject constructor(
         if (currentChapterIndex !in book.chapters.indices) return
         val (pageStart, pageEnd) = currentPageOffsetRange()
         val charOffset = anchorRawOffset ?: pageStart
+        val chapter = currentChapterIndex
         viewModelScope.launch {
             val excerpt = runCatching {
-                readerRepository.chapterText(bookId, currentChapterIndex, charOffset, charOffset + 40)
+                readerRepository.chapterText(bookId, chapter, charOffset, charOffset + 40)
             }.getOrDefault("")
             annotationRepository.toggleBookmark(
                 bookId = bookId,
-                chapterIndex = currentChapterIndex,
+                chapterIndex = chapter,
                 charOffset = charOffset,
                 pageEndOffset = pageEnd,
                 excerpt = excerpt,

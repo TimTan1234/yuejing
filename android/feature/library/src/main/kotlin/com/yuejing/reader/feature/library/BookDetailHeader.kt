@@ -287,7 +287,6 @@ internal fun resolveDetailCoverModel(
         if (localPath != null) return File(localPath)
         val remoteUrl = shelfDetail.coverUrl?.takeIf { it.isNotBlank() }
         if (remoteUrl != null) return remoteUrl
-        return null
     }
     if (rankedDetail != null) {
         return coverModel(context, rankedDetail.book).takeIf { it.isNotBlank() }

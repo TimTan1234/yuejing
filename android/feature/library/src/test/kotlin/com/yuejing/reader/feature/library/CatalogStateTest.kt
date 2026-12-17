@@ -1,0 +1,59 @@
+package com.yuejing.reader.feature.library
+
+import androidx.lifecycle.SavedStateHandle
+import com.yuejing.reader.core.data.CatalogFilters
+import com.yuejing.reader.core.data.CatalogQuery
+import com.yuejing.reader.core.data.InsightBook
+import com.yuejing.reader.core.data.InsightResponse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CatalogStateTest {
+    private val query = CatalogQuery("qimao", CatalogFilters(tags = listOf("种田", "系统"), tagMatch = "any", status = "completed"))
+    private fun book(id: String) = InsightBook("qimao", "七猫", id, "https://daosearch.io/qimao/book/$id", "书$id")
+
+    @Test
+    fun conditionsAndResultsOutliveThePage() {
+        val handle = SavedStateHandle()
+        val state = CatalogState(handle)
+        state.open = true
+        state.query = query
+        val results = state.results
+        results.add(1, InsightResponse(books = listOf(book("1"), book("2")), last = 2))
+        results.page = 2
+        results.add(2, InsightResponse(books = listOf(book("2"), book("3")), last = 2))
+
+        state.query = query.copy()
+        assertSame(results, state.results)
+        assertEquals(listOf("1", "2", "3"), results.books.map { it.id })
+        assertEquals(2, results.loadedPage)
+
+        val restored = CatalogState(handle)
+        assertTrue(restored.open)
+        assertEquals(query, restored.query)
+
+        state.query = query.copy(sort = "words")
+        assertNotSame(results, state.results)
+    }
+
+    @Test
+    fun newAccessCodeDropsFetchedResults() {
+        val state = CatalogState(SavedStateHandle())
+        state.useSession(1)
+        val results = state.results
+        state.useSession(1)
+        assertSame(results, state.results)
+        state.useSession(2)
+        assertNotSame(results, state.results)
+    }
+
+    @Test
+    fun removingOneConditionKeepsTheOthers() {
+        val conditions = query.filters.conditions().toMap()
+        assertEquals(CatalogFilters(tags = listOf("系统"), status = "completed"), conditions["种田"])
+        assertEquals(query.filters.copy(status = null), conditions["完结"])
+    }
+}

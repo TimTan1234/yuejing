@@ -379,7 +379,7 @@ internal fun RecentReadingSection(
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val chapterTitle = bookItem.lastChapterTitle?.trim()?.takeIf { it.isNotEmpty() }
-    val statusText = bookReadStatusText(bookItem.book.readStatus, bookItem.progressPercent)
+    val statusText = bookCardStatusText(bookItem).first
     val fontScale = LocalDensity.current.fontScale
     val cardShape = RoundedCornerShape(12.dp)
 

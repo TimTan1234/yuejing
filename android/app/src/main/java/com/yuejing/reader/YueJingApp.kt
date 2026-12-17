@@ -90,6 +90,11 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
 
+    // Keep at most one reader on the stack. A buried reader would hold a stale position and could save it later.
+    fun openReader(route: ReaderRoute) = navController.navigate(route) {
+        popUpTo<ReaderRoute> { inclusive = true }
+    }
+
     val isFullScreen = destination?.hasRoute(ReaderRoute::class) == true ||
         destination?.hasRoute(BookDetailRoute::class) == true
 
@@ -213,7 +218,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                     BookshelfScreen(
                         onImportLocal = { navController.navigate(LibraryRoute(importLocal = true)) },
                         onDiscover = { navController.navigate(LibraryRoute()) },
-                        onOpenBook = { navController.navigate(ReaderRoute(it)) },
+                        onOpenBook = { openReader(ReaderRoute(it)) },
                         onOpenDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
                     )
                 }
@@ -225,7 +230,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                             manageSources = route.manageSources,
                             importLocal = route.importLocal,
                             modifier = contentWidth,
-                            onReadBook = { navController.navigate(ReaderRoute(it)) },
+                            onReadBook = { openReader(ReaderRoute(it)) },
                             onOpenBookDetail = { bookId, rankedBookId ->
                                 navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
                             },
@@ -234,19 +239,24 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 }
                 composable<MineRoute> {
                     MineScreen(
-                        onReadBook = { navController.navigate(ReaderRoute(it)) },
+                        onReadBook = { openReader(ReaderRoute(it)) },
                         modifier = contentWidth,
                         appearance = appearance,
                         onAppearance = onAppearance,
                         onOpenNote = { bookId, chapterIndex, charOffset ->
-                            navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
+                            openReader(ReaderRoute(bookId, chapterIndex, charOffset))
                         },
                     )
                 }
                 composable<ReaderRoute>(
                     enterTransition = { slideInHorizontally(tween(180)) { it / 12 } },
                     popExitTransition = { slideOutHorizontally(tween(180)) { it / 12 } },
-                ) { ReaderScreen(onBack = { navController.popBackStack() }) }
+                ) {
+                    ReaderScreen(
+                        onBack = { navController.popBackStack() },
+                        onDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
+                    )
+                }
                 composable<BookDetailRoute>(
                     enterTransition = { androidx.compose.animation.fadeIn(tween(260)) },
                     popExitTransition = { androidx.compose.animation.fadeOut(tween(220)) },
@@ -257,16 +267,14 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                             modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                                 .then(contentWidth),
                             onBack = { navController.popBackStack() },
-                            onReadBook = { navController.navigate(ReaderRoute(it)) },
+                            onReadBook = { openReader(ReaderRoute(it)) },
                             onManualSearch = { navController.navigate(LibraryRoute(searchKeyword = it)) },
                             onManageSources = { navController.navigate(LibraryRoute(manageSources = true)) },
                             onReadAnnotation = { bookId, chapterIndex, charOffset ->
-                                navController.navigate(ReaderRoute(bookId, chapterIndex, charOffset))
+                                openReader(ReaderRoute(bookId, chapterIndex, charOffset))
                             },
                             onReadChapter = { bookId, chapterIndex ->
-                                navController.navigate(
-                                    ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0),
-                                )
+                                openReader(ReaderRoute(bookId = bookId, chapterIndex = chapterIndex, charOffset = 0))
                             },
                         )
                     }

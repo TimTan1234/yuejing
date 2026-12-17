@@ -57,6 +57,9 @@ internal class ReaderCanvasView(
 ) : View(context) {
 
     var onViewportChanged: ((widthPx: Int, heightPx: Int, cutoutTopPx: Int) -> Unit)? = null
+    var onPullBookmark: (() -> Unit)? = null
+    private var verticalSwipe = false
+    private var canBookmark = false
     var onTurnNext: (() -> Unit)? = null
     var onTurnPrev: (() -> Unit)? = null
     var onToggleMenu: (() -> Unit)? = null
@@ -332,6 +335,10 @@ internal class ReaderCanvasView(
                 pageAnimator = null
                 dragDirection = DragDirection.NONE
                 dragOffsetX = 0f
+                verticalSwipe = false
+                canBookmark = onPullBookmark != null && pageTriple?.selection == null &&
+                    event.x in 32f * density..width - 32f * density &&
+                    event.y in 48f * density..height - 48f * density
                 downX = event.x
                 downY = event.y
                 curlCorner = dragCorner(event.y, height)
@@ -355,6 +362,11 @@ internal class ReaderCanvasView(
                 return true
             }
 
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                canBookmark = false
+                removeCallbacks(longPressRunnable)
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
                 if (draggingHandle != SelectionHandle.NONE) {
                     updateSelectionFromDrag(event.x, event.y)
@@ -374,6 +386,14 @@ internal class ReaderCanvasView(
                     return true
                 }
 
+                if (!isDragging && !verticalSwipe && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
+                    verticalSwipe = true
+                    canBookmark = canBookmark && dy > 1.5f * abs(dx)
+                }
+                if (verticalSwipe) {
+                    if (abs(dx) > 48f * density || dy < 0) canBookmark = false
+                    return true
+                }
                 velocityTracker?.addMovement(event)
                 if (!isDragging) {
                     if (abs(dx) > touchSlop && abs(dx) >= abs(dy)) {
@@ -462,7 +482,11 @@ internal class ReaderCanvasView(
                 velocityTracker?.recycle()
                 velocityTracker = null
 
-                if (isDragging) {
+                if (verticalSwipe) {
+                    if (canBookmark && event.y - downY >= 88f * density && abs(event.x - downX) <= 48f * density) {
+                        onPullBookmark?.invoke()
+                    }
+                } else if (isDragging) {
                     finishDrag(vx)
                 } else {
                     handleTap(event.x, event.y)

@@ -35,6 +35,52 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class OnlineBookUpdateTest {
+    @Volatile private var detailTitle = "斗罗"
+
+    @Test
+    fun foreignDetailDoesNotOverrideSearch() = withRepo { repo, _ ->
+        detailTitle = "海贼之银狐大将"
+        val id = repo.addToShelf(hit().copy(intro = "搜索", coverUrl = "正确", kind = "校园"))
+        val row = online.getByBookId(id)!!
+        assertEquals("搜索", row.intro)
+        assertEquals("正确", row.coverUrl)
+        assertEquals("校园", row.kind)
+    }
+    @Test
+    fun refreshRepairsLegacyMetadataAndSwitchRejectsForeignDetail() = withRepo { repo, _ ->
+        detailTitle = "《斗 罗》：番外"
+        val id = shelve(repo)
+        val metadata = com.yuejing.reader.core.database.BookMetadataEntity(id, "jjwxc", "12345", "补充", null, null, 1)
+        books.saveMetadata(metadata)
+        val row = online.getByBookId(id)!!
+        assertEquals("详情", row.intro)
+        online.upsert(row.copy(coverPath = "manual"))
+        detailTitle = "异书"
+        repo.checkUpdates(force = true)
+        assertEquals(metadata, books.metadata[id])
+        val fixed = online.getByBookId(id)!!
+        assertEquals(null, fixed.intro)
+        assertEquals(null, fixed.coverUrl)
+        assertEquals("manual", fixed.coverPath)
+        repo.changeSource(id, hit("s2").copy(intro = "新源"))
+        assertEquals(metadata, books.metadata[id])
+        assertEquals("新源", online.getByBookId(id)!!.intro)
+        assertEquals("manual", online.getByBookId(id)!!.coverPath)
+    }
+    @Test
+    fun changeSourceKeepsMetadataTheNewSourceLacks() = withRepo { repo, _ ->
+        val id = shelve(repo)
+        online.upsert(online.getByBookId(id)!!.copy(intro = "原简介", coverUrl = "原封面", kind = "原分类", tocUpdatedAt = 1))
+        detailTitle = "异书"
+        repo.changeSource(id, hit("s2").copy(intro = null, coverUrl = "", kind = null))
+        val row = online.getByBookId(id)!!
+        assertEquals("s2", row.sourceId)
+        assertEquals("原简介", row.intro)
+        assertEquals("原封面", row.coverUrl)
+        assertEquals("原分类", row.kind)
+        assertTrue(repo.tocVersion(id)!! > 1)
+    }
+
     private val books = FakeBookDao()
     private val chapters = FakeChapterDao()
     private val online = FakeOnlineBookDao()
@@ -49,7 +95,7 @@ class OnlineBookUpdateTest {
     private fun source(id: String, root: String) = BookSourceEntity(
         id = id, name = id, url = root, group = null, enabled = true,
         rawLegadoJson = """{"bookSourceUrl":"$root","bookSourceName":"$id",
-            "ruleBookInfo":{"init":"@css:article","name":"tag.h1@text","author":"class.au@text","tocUrl":"tag.a@href"},
+            "ruleBookInfo":{"init":"@css:article","name":"tag.h1@text","author":"class.au@text","intro":"tag.p@text","kind":"tag.b@text","coverUrl":"tag.img@src","tocUrl":"tag.a@href"},
             "ruleToc":{"chapterList":"class.c","chapterName":"tag.a@text","chapterUrl":"tag.a@href"},
             "ruleContent":{"content":"@css:div.body@html"}}""",
         weight = 0, subscriptionId = null, updatedAt = 0, isDeleted = false, supported = true, hasJs = false,
@@ -65,7 +111,7 @@ class OnlineBookUpdateTest {
                     hits.getOrPut(path) { AtomicInteger() }.incrementAndGet()
                     if (path.startsWith("/c")) gate?.await(10, TimeUnit.SECONDS)
                     return when {
-                        path == "/book" -> MockResponse().setBody("""<article><h1>斗罗</h1><span class="au">三少</span><a href="/toc">目录</a></article>""")
+                        path == "/book" -> MockResponse().setBody("""<article><h1>$detailTitle</h1><p>详情</p><b>分类</b><img src="/wrong"><span class="au">三少</span><a href="/toc">目录</a></article>""")
                         path == "/toc" -> MockResponse().setBody(
                             toc.mapIndexed { i, t -> """<div class="c"><a href="/c$i">$t</a></div>""" }.joinToString(""),
                         )

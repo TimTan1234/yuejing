@@ -10,6 +10,12 @@ import org.junit.Test
 
 class BookDetailProgressStateTest {
 
+    @Test
+    fun chapterProgressRemovesCompletedChaptersAndRequiresPosition() {
+        assertEquals(43, com.yuejing.reader.core.model.chapterPercent(34.3f, 3, 10))
+        assertEquals(null, com.yuejing.reader.core.model.chapterPercent(34.3f, null, 10))
+    }
+
     private fun detail(
         readStatus: ReadStatus = ReadStatus.UNREAD,
         lastReadAt: Long? = null,

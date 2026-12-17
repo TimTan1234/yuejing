@@ -39,6 +39,18 @@ import kotlin.test.assertTrue
 private fun hit(source: String, name: String, author: String = "作", cover: String? = null, bookUrl: String = "u") =
     OnlineSearchHit(source, source, bookUrl, name, author, cover, null, null, null)
 
+class SerialUnreadTest {
+    @Test
+    fun onlyOngoingBooksShowUnopenedChapters() {
+        assertEquals(69, serialUnreadCount("连载中", 100, 30, false))
+        assertEquals(100, serialUnreadCount("连载", 100, null, false))
+        assertNull(serialUnreadCount("完结", 100, 30, false))
+        assertNull(serialUnreadCount(null, 100, 30, false))
+        assertNull(serialUnreadCount("连载", 100, 99, false))
+        assertNull(serialUnreadCount("连载", 100, 30, true))
+    }
+}
+
 class OnlineGroupingTest {
     @Test
     fun bookKeyIgnoresSurroundingWhitespace() {
@@ -271,6 +283,14 @@ class OnlineBookRepositoryTest {
 }
 
 internal class FakeBookDao : BookDao {
+    val metadata = mutableMapOf<String, com.yuejing.reader.core.database.BookMetadataEntity>()
+    override suspend fun saveMetadata(metadata: com.yuejing.reader.core.database.BookMetadataEntity) {
+        this.metadata[metadata.bookId] = metadata
+    }
+    override fun observeMetadata(id: String) = kotlinx.coroutines.flow.flowOf(metadata[id])
+    override fun observeMetadataIds() = kotlinx.coroutines.flow.flowOf(metadata.keys.toList())
+    override fun observePlatformIds() = kotlinx.coroutines.flow.flowOf(metadata.values.map { "${it.platform}:${it.platformBookId}" })
+    override suspend fun clearMetadata(id: String) { metadata.remove(id) }
     val rows = mutableListOf<BookEntity>()
     override suspend fun insert(entity: BookEntity) { rows += entity }
     override suspend fun update(entity: BookEntity) { rows[rows.indexOfFirst { it.id == entity.id }] = entity }

@@ -51,3 +51,25 @@ internal fun ReaderWindowBrightnessEffect(window: Window?) {
         }
     }
 }
+
+@Composable
+internal fun ReaderKeepScreenOnEffect(enabled: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(view, lifecycle, enabled) {
+        if (!enabled) return@DisposableEffect onDispose {}
+        val previous = view.keepScreenOn
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> view.keepScreenOn = true
+                Lifecycle.Event.ON_PAUSE -> view.keepScreenOn = previous
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            view.keepScreenOn = previous
+        }
+    }
+}

@@ -8,6 +8,15 @@ import kotlin.test.assertTrue
 
 class ChapterTypesetterTest {
     @Test
+    fun punctuationTailBorrowsWithoutChangingUtf16Offsets() {
+        val text = "😀" + "字".repeat(14) + "……”"
+        val lines = paragraph(text)
+        assertEquals(text, lines.joinToString("") { it.slice })
+        assertEquals("字……”", lines.last().slice)
+        assertEquals(text.length - 4, lines.last().rawStart)
+    }
+
+    @Test
     fun balancedTitleKeepsOffsetsAndDoesNotSplitWordsOrClosingMarks() {
         val title = "第十二章 雨后的渡口"
         val lines = ChapterTypesetter(spec.copy(contentWidth = 130f), fixedMeasurer(), fixedMeasurer(14f))

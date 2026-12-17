@@ -30,6 +30,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +48,9 @@ internal data class RankedBookDetail(
     val related: List<RankedBook> = emptyList(),
     val sameAuthor: List<RankedBook> = emptyList(),
 )
+
+internal fun RankedBook.matchesShelfWork(title: String, writer: String): Boolean =
+    author.isNotBlank() && author.trim() == writer.trim() && this.title.trim() == title.trim()
 
 internal fun relatedBoardBooks(book: RankedBook, books: List<RankedBook>): List<RankedBook> =
     books.filter { it.platform == book.platform && it.id != book.id }
@@ -68,7 +73,6 @@ internal data class BookDetailUiState(
     val comments: ReaderCommentsState = ReaderCommentsState.Collapsed,
     val isLoading: Boolean = true,
     val shelfDetail: ShelfBookDetail? = null,
-    val chapterPreview: List<Chapter> = emptyList(),
     val bookmarks: List<Bookmark> = emptyList(),
     val highlightNotes: List<HighlightNote> = emptyList(),
     val rankedDetail: RankedBookDetail? = null,
@@ -202,12 +206,20 @@ internal class BookDetailViewModel @Inject constructor(
 
     init {
         loadDetail()
+        viewModelScope.launch {
+            uiState.map { it.shelfDetail?.book?.id }.distinctUntilChanged().collectLatest { id ->
+                if (id == null) return@collectLatest
+                bookDetailRepository.observeDetail(id).collect { detail ->
+                    if (detail == null) return@collect
+                    _uiState.update { if (it.shelfDetail?.book?.id == id) it.copy(shelfDetail = detail) else it }
+                }
+            }
+        }
     }
 
     private var commentsJob: Job? = null
     private var bookmarkJob: Job? = null
     private var highlightJob: Job? = null
-    private var previewJob: Job? = null
 
     fun setCommentsExpanded(expanded: Boolean) {
         val book = _uiState.value.rankedDetail?.book ?: return
@@ -236,21 +248,28 @@ internal class BookDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val bookId = route.bookId
-            if (!bookId.isNullOrBlank()) {
-                val detail = bookDetailRepository.load(bookId)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        shelfDetail = detail,
-                    )
-                }
-                if (detail != null) loadShelfExtras(bookId, detail)
-                return@launch
+            val shelf = bookId?.takeIf(String::isNotBlank)?.let { bookDetailRepository.load(it) }
+            if (shelf != null) {
+                _uiState.update { it.copy(isLoading = false, shelfDetail = shelf) }
+                loadShelfExtras(shelf.book.id)
             }
-
             val rankedId = route.rankedBookId
-            if (!rankedId.isNullOrBlank()) {
-                val hitPair = discoveryRepository.findRankedBook(rankedId)
+            if (shelf != null || !rankedId.isNullOrBlank()) {
+                val hitPair = if (shelf == null) discoveryRepository.findRankedBook(rankedId!!) else {
+                    DiscoveryPlatform.entries.firstNotNullOfOrNull { platform ->
+                        discoveryRepository.observeBoards(platform).first().firstNotNullOfOrNull { board ->
+                            board.books.firstOrNull { it.matchesShelfWork(shelf.book.title, shelf.book.author) }
+                                ?.let { board to it }
+                        }
+                    }
+                }
+                if (shelf == null && hitPair != null) {
+                    val book = hitPair.second
+                    bookDetailRepository.findOnShelf(book.title, book.author)?.let { loaded ->
+                        _uiState.update { it.copy(shelfDetail = loaded) }
+                        loadShelfExtras(loaded.book.id)
+                    }
+                }
                 val found = hitPair?.let { (board, book) ->
                     val pool = discoveryRepository.observeBoards(book.platform).first().flatMap { it.books }
                         .distinctBy { it.compositeId }.filterNot { it.compositeId == book.compositeId }
@@ -290,23 +309,11 @@ internal class BookDetailViewModel @Inject constructor(
             _uiState.update { current ->
                 current.copy(shelfDetail = refreshed ?: current.shelfDetail)
             }
-            refreshed?.let { loadShelfExtras(bookId, it) }
+            refreshed?.let { loadShelfExtras(bookId) }
         }
     }
 
-    private fun loadShelfExtras(bookId: String, detail: ShelfBookDetail) {
-        previewJob?.cancel()
-        _uiState.update { it.copy(chapterPreview = emptyList()) }
-        previewJob = viewModelScope.launch {
-            val preview = try {
-                bookDetailRepository.loadChapterPreview(bookId, detail.progressChapterIndex ?: 0)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
-            }
-            _uiState.update { it.copy(chapterPreview = preview) }
-        }
+    private fun loadShelfExtras(bookId: String) {
         bookmarkJob?.cancel()
         bookmarkJob = viewModelScope.launch {
             annotationRepository.observeBookmarks(bookId).collect { list ->
@@ -358,7 +365,7 @@ internal class BookDetailViewModel @Inject constructor(
                         }
                         if (loaded != null && generation == searchGeneration) {
                             _uiState.update { it.copy(shelfDetail = loaded, sourceSheetOpen = false) }
-                            loadShelfExtras(shelfBookId, loaded)
+                            loadShelfExtras(shelfBookId)
                             finishSearch()
                         }
                     }
@@ -503,7 +510,7 @@ internal class BookDetailViewModel @Inject constructor(
                         tocChapters = emptyList(),
                     )
                 }
-                refreshed?.let { loadShelfExtras(bookId, it) }
+                refreshed?.let { loadShelfExtras(bookId) }
                 _toastEvents.trySend(SOURCE_CHANGED_SIGNAL)
             } catch (e: CancellationException) {
                 throw e
@@ -565,7 +572,7 @@ internal class BookDetailViewModel @Inject constructor(
                         matchedGroup = it.matchedGroup?.copy(shelfBookId = newBookId),
                     )
                 }
-                loaded?.let { loadShelfExtras(newBookId, it) }
+                loaded?.let { loadShelfExtras(newBookId) }
                 if (openReaderAfter) {
                     onOpenReader(newBookId)
                 } else {
@@ -597,7 +604,6 @@ internal class BookDetailViewModel @Inject constructor(
         commentsJob?.cancel()
         bookmarkJob?.cancel()
         highlightJob?.cancel()
-        previewJob?.cancel()
         super.onCleared()
     }
 

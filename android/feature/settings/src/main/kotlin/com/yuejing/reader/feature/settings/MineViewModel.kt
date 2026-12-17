@@ -86,6 +86,7 @@ internal data class MineUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 internal class MineViewModel @Inject constructor(
+    val insights: com.yuejing.reader.core.data.DiscoveryInsights,
     bookshelfRepository: BookshelfRepository,
     private val readingStatsRepository: ReadingStatsRepository,
     private val notesRepository: NotesRepository,

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -180,8 +181,12 @@ internal fun DiscoveryScreen(
         vm.refreshIfStale()
     }
     val holder = rememberSaveableStateHolder()
+    if (vm.catalog.open) {
+        CatalogScreen(vm, onSearchSources) { vm.catalog.open = false }
+        return
+    }
     holder.SaveableStateProvider(uiState.selectedPlatform.id) {
-        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail)
+        DiscoveryPlatformContent(uiState, vm, onLibrary, onSearchSources, onOpenBookDetail) { vm.catalog.open = true }
     }
 }
 
@@ -193,6 +198,7 @@ private fun DiscoveryPlatformContent(
     onLibrary: () -> Unit,
     onSearchSources: (String) -> Unit,
     onOpenBookDetail: (String?, String?) -> Unit,
+    onCatalog: () -> Unit,
 ) {
     val selectedPlatform = uiState.selectedPlatform
     val availablePlatforms = uiState.availablePlatforms
@@ -460,8 +466,9 @@ private fun DiscoveryPlatformContent(
         if (!isCompactTopBar) BoxWithConstraints(
             Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         ) {
-            val split = maxWidth < 310.dp || LocalDensity.current.fontScale >= 1.25f
+            val split = maxWidth < 410.dp || LocalDensity.current.fontScale >= 1.25f
             val actions: @Composable () -> Unit = {
+                TextButton(onClick = { keyboardController?.hide(); onCatalog() }) { Text("找书") }
                 TextButton(onClick = { keyboardController?.hide(); showInsights = true }) { Text(stringResource(R.string.discovery_all_platforms)) }
                 if (uiState.recentSearches.isNotEmpty() && (searchFocused || recentSearchMenuOpen)) {
                     Box {
@@ -676,7 +683,7 @@ private fun DiscoveryPlatformContent(
                                 query = ""
                                 expanded = ""
                                 compactHeader = false
-                            }.padding(horizontal = 3.dp),
+                            }.wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 3.dp),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                             color = if (selected) colors.onSurface else colors.onSurfaceVariant,
                             maxLines = 1,
