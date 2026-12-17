@@ -128,7 +128,8 @@ fun BookDetailScreen(
     val session by vm.insights.sessionRevision.collectAsStateWithLifecycle()
     val connected = remember(session) { vm.insights.connected }
     val ranked = uiState.rankedDetail?.book
-    val known = ranked != null || uiState.work != null
+    val platformKey = uiState.work?.let { "${it.source}:${it.id}" } ?: ranked?.compositeId ?: uiState.shelfDetail?.platformKey
+    val known = platformKey != null
     // For a known book the panel only asks for the access code.
     val searchOpen = showInsights && !(known && connected)
     if (searchOpen) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title ?: ranked?.title ?: uiState.work?.title.orEmpty(),
@@ -140,8 +141,8 @@ fun BookDetailScreen(
         insightsSeen = true
     }
     var insightsAttempt by remember { mutableIntStateOf(0) }
-    val edition = rememberEdition(vm.insights, ranked?.platform?.id ?: uiState.work?.source, ranked?.id ?: uiState.work?.id,
-        prefetch = ranked != null, paused = searchOpen || authorQuery.isNotEmpty(), seen = insightsSeen, attempt = insightsAttempt)
+    val edition = rememberEdition(vm, platformKey?.substringBefore(':'), platformKey?.substringAfter(':'),
+        prefetch = uiState.work == null, paused = searchOpen || authorQuery.isNotEmpty(), seen = insightsSeen, attempt = insightsAttempt)
     val work = uiState.work?.let { row -> edition.profile?.let { it.copy(cover = it.cover.ifBlank { row.cover }) } ?: row }
     fun findByTag(tag: String) {
         val source = edition.profile?.source ?: return
@@ -431,6 +432,18 @@ fun BookDetailScreen(
                         }
 
                         item(key = "insights") {
+                            platformKey?.let { key ->
+                                Row(Modifier.padding(horizontal = 8.dp)) {
+                                    TextButton({ onFindBooks(com.yuejing.reader.core.data.relatedQuery(key, title)) }) {
+                                        Text("找类似的书")
+                                    }
+                                    edition.profile?.listCount?.takeIf { it > 0 && key.substringBefore(':') !in setOf("shuqi", "zongheng") }?.let {
+                                        TextButton({ onFindBooks(com.yuejing.reader.core.data.relatedQuery(key, title, "lists")) }) {
+                                            Text("收录于 ${amount(it)} 个书单")
+                                        }
+                                    }
+                                }
+                            }
                             InlineReputation(edition, known, connected, { showInsights = true }, { insightsAttempt++ }, openWork)
                         }
                         if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {

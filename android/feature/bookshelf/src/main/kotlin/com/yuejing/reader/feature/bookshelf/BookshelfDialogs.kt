@@ -207,6 +207,7 @@ internal fun BookActionMenuSheet(
     onRemoveFromGroup: () -> Unit,
     onSetReadStatus: (ReadStatus) -> Unit,
     onOpenDetails: () -> Unit,
+    onSimilar: (() -> Unit)? = null,
     onScrapeCover: () -> Unit,
     onCacheAll: () -> Unit,
     onCancelCaching: () -> Unit,
@@ -326,6 +327,7 @@ internal fun BookActionMenuSheet(
                 }
             }
 
+            onSimilar?.let { TextButton({ onDismiss(); it() }) { Text("找类似的书") } }
             // 4 列操作宫格
             val isOnline = book.sourceType == SourceType.BOOK_SOURCE
             val caching = bookItem.cacheProgress

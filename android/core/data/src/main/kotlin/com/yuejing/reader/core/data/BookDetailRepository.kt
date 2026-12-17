@@ -59,6 +59,8 @@ class BookDetailRepository @Inject constructor(
             kind = fields.category,
             status = fields.status,
             metadataPlatform = fields.platform,
+            platformKey = metadata?.let { "${it.platform}:${it.platformBookId}" }
+                ?: online?.bookUrl?.let(::bookReference)?.let { "${it.platform.id}:${it.id}" },
             sourceName = online?.let { sourceDao.getById(it.sourceId)?.name },
             chapterCount = chapterCount,
             lastChapterTitle = online?.lastChapter?.takeIf { it.isNotBlank() } ?: chapterDao.getLastByBookId(bookId)?.title,

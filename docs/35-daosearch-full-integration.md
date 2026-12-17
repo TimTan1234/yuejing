@@ -82,10 +82,10 @@ Android  ──访问码──▶  discovery-api（自建）──密钥──�
 |---|---|---|---|
 | options | source | /sources、/{s}/genres、/{s}/tags | 24 小时 |
 | catalog | source、filters、sort、page | /{s}/books | 1 小时 |
-| like | source、id、filters、page | /{s}/books?like= | 6 小时 |
+| like | source、id、filters、sort、page | /{s}/books?like={s}:{id} | 6 小时 |
 | boards | source | /{s}/rankings | 6 小时 |
 | board | source、board、channel、page | /{s}/rankings/{b} | 1 小时 |
-| lists | source、id | /{s}/booklists?contains= | 6 小时 |
+| lists | source、id、可选 page | /{s}/booklists?contains={s}:{id} | 6 小时 |
 | list | source、listId、page | /{s}/booklists/{id} | 6 小时 |
 | match | title、author | /search，再取 /books/{s}/{id} 核对 | 命中 24 小时，未命中 6 小时 |
 | track | 最多 50 个平台编号 | /books?ids= | 12 小时 |
@@ -126,7 +126,7 @@ Android  ──访问码──▶  discovery-api（自建）──密钥──�
 
 ### 5.2 找书页（核心）
 
-独立页面，不再用弹窗。从精选页顶部进入。
+独立页面，不再用弹窗。从精选页快捷入口进入。
 
 ```text
 ‹ 找书                         保存条件
@@ -276,3 +276,10 @@ docker compose --env-file /etc/yuejing/catalog.env --profile insights up -d --bu
 - **数字**：一万以上显示为“84.9万”，封顶总数显示为“2500+ 本”。
 - **精选页头部**：搜索框右侧只留书库图标。找书移到横幅下方的快捷入口。全平台搜书只在搜索时出现在搜索框下方。
 - Python 53 项、Android 单测和 Debug 构建通过。真机已用番茄数据走通找书、详情、标签找书、返回、相似作品和查找书源，精选页头部在约 363 dp 宽度下为一行。未点“立即阅读”，以免改动正在使用的书架。服务器更新后，更新速度、榜单、书单数、曾用名和“万”显示正常。曾用名搜源尚未遇到原书名无结果的书，只有自动测试。再次部署后，使用者确认番茄和七猫封面已显示。
+
+## 12. 批次 C 实施记录 · 2026-12-17
+
+- 依据[官方 OpenAPI](https://daosearch.io/api/v1/openapi.json)，like 与 contains 均传平台和编号。like 最多 120 页，无相似列表时上游返回 404。榜单目录 1 点，榜单名次深度按 depth 换算，单页 50 本。like、榜单和书单目录前两页各 5 点，之后按行计费。书单成员每页 5 点。榜单和书单 page 参数为 1–10000，实际以 page.last 为准。书单目录增加可选 page，避免遗漏第 51 个以后的书单。成员可跨平台，推荐语只读 note_zh，晋江书单作者评分取 curator_score。纵横和书旗不提供书单，其他平台的 not_supported 也单独处理。
+- 详情和书架长按可找类似作品。无结果时提示并回退 similar。详情只在收录数为正时开放书单。精选快捷入口下方可看全平台榜单和本机收藏，静态榜单继续使用原数据。沿用正式详情、筛选列表和来源链接，按平台与编号区分成员，目录和成员分别保留列表位置。
+- 猜你喜欢从最近读过且能确定平台编号的 10 本中，按已有阅读权重选最多 3 本。每个 UTC 日最多尝试一轮，预取第 1 页，按出现次数排序并排除在架作品。日期存本机，推荐仅存内存，重启当日仍可用原推荐。仅向服务发送编号和查询参数。
+- 指定测试通过，Python 56 项，Android Debug 单测 311 项、解析器 20 项，Debug 构建成功。MockTransport 验证白名单、404、分页、额度和跨平台裁剪。JVM 验证返回状态、去重排序、未连接、每日上限、401、429 和离线。未带密钥联调，未真机验收逐级返回、滚动、弱网、大字体或主题。

@@ -55,4 +55,23 @@ class DiscoverySessionTest {
         assertFailsWith<CancellationException> { old.await() }
         assertTrue(api.connected)
     }
+
+    @Test fun recommendationsOnlySendThreeIdsOnceAndKeepTitlesLocal() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val service = api(OkHttpClient.Builder().addInterceptor {
+            val buffer = okio.Buffer()
+            it.request().body!!.writeTo(buffer)
+            bodies += buffer.readUtf8()
+            it.reply(200)
+        }.build())
+        val ids = (1..5).map { "fanqie:$it" }
+        assertTrue(service.recommendations(ids).isEmpty())
+        assertTrue(bodies.isEmpty())
+        assertTrue(service.connect(UUID.randomUUID().toString()))
+        repeat(2) { service.recommendations(ids) }
+        assertEquals(3, bodies.size)
+        assertTrue(bodies.all { "prefetch" in it })
+        service.catalog(CatalogQuery("fanqie", action = "like", id = "1", title = "仅本机"))
+        assertFalse("title" in bodies.last())
+    }
 }

@@ -37,11 +37,23 @@ class BookshelfRepository @Inject constructor(
     private val readingProgressDao: ReadingProgressDao,
     private val onlineBookRepository: OnlineBookRepository,
 ) {
-    fun catalogShelf() = combine(bookDao.observeBookshelf(), bookDao.observePlatformIds(), onlineBookDao.observeAll()) { books, ids, online ->
-        val active = books.map { it.id }.toSet()
-        val links = online.filter { it.bookId in active }.mapNotNull { bookReference(it.bookUrl) }
-        (ids + links.map { "${it.platform.id}:${it.id}" }).toSet() to books.map { it.title.trim() to it.author.trim() }.toSet()
+    fun platformKeys(discovery: DiscoveryRepository): Flow<Map<String, String>> {
+        val ranked = combine(com.yuejing.reader.core.model.DiscoveryPlatform.entries.map { discovery.observeBoards(it) }) { all ->
+            all.flatMap { boards -> boards.flatMap { it.books } }.filter { it.author.isNotBlank() }
+                .associate { (it.title.trim() to it.author.trim()) to it.compositeId }
+        }
+        return combine(bookDao.observeBookshelf(), bookDao.observePlatformIds(), onlineBookDao.observeAll(), ranked) {
+            books, ids, online, matches ->
+            val metadata = ids.associate { it.bookId to "${it.platform}:${it.platformBookId}" }
+            val links = online.associate { it.bookId to bookReference(it.bookUrl) }
+            books.mapNotNull { book ->
+                val key = metadata[book.id] ?: links[book.id]?.let { "${it.platform.id}:${it.id}" }
+                    ?: matches[book.title.trim() to book.author.trim()]
+                key?.let { book.id to it }
+            }.toMap()
+        }
     }
+
     fun observeBooks(): Flow<List<Book>> =
         bookDao.observeBookshelf().map { list -> list.map { it.asModel() } }
 

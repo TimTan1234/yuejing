@@ -34,6 +34,8 @@ data class InsightBook(
     val chapter: String = "", val chapters: Int? = null,
     /** Former names first, then other names the platform itself gives the book. */
     val aliases: List<String> = emptyList(), val editions: List<InsightBook> = emptyList(),
+    val position: Int? = null, val movement: String = "", val change: Int? = null,
+    val note: String = "", val stars: Int? = null,
     val pace: String = "", val boards: List<String> = emptyList(), val listCount: Int? = null,
 ) {
     internal fun trusted(): InsightBook? = takeIf { validLink() }?.copy(
@@ -55,6 +57,8 @@ data class ReviewSignals(
 @Serializable
 data class InsightResponse(
     val books: List<InsightBook> = emptyList(), val book: InsightBook? = null,
+    val boards: List<InsightBoard> = emptyList(), val platforms: Map<String, String> = emptyMap(),
+    val lists: List<BookListRef> = emptyList(),
     val options: CatalogOptions? = null, val remaining: Int? = null,
     val last: Int = 1, val total: Int? = null, val capped: Boolean = false, val manual: Boolean = true,
     val reviews: ReviewSignals? = null, val reason: String = "",
@@ -81,6 +85,34 @@ class DiscoveryInsights internal constructor(
     val serverHost: String? get() = endpoint?.host
     private val json = Json { ignoreUnknownKeys = true }
     private val credential = File(directory, "discovery-session")
+    private val favorites = File(directory, "discovery-lists")
+    private val daily = File(directory, "discovery-picks")
+    @Volatile private var picks = emptyList<InsightBook>()
+    private val pickLock = Mutex()
+
+    fun favorites() = runCatching { json.decodeFromString<List<BookListRef>>(favorites.readText()) }
+        .getOrDefault(emptyList())
+
+    fun saveFavorites(value: List<BookListRef>) = runCatching { favorites.writeText(json.encodeToString(value)) }.isSuccess
+
+    suspend fun recommendations(keys: List<String>): List<InsightBook> = withContext(Dispatchers.IO) {
+        pickLock.withLock {
+            if (!connected || keys.isEmpty()) return@withLock emptyList()
+            val day = (System.currentTimeMillis() / 86400000).toString()
+            if (daily.exists() && daily.readText() == day) return@withLock picks
+            daily.writeText(day)
+            val current = cache
+            val rows = keys.distinct().take(3).flatMap { key ->
+                catalog(CatalogQuery(key.substringBefore(':'), id = key.substringAfter(':'), action = "like",
+                    prefetch = "true")).books.distinctBy { it.source to it.id }
+            }
+            synchronized(this@DiscoveryInsights) {
+                if (cache === current) picks = rows
+                picks
+            }
+        }
+    }
+
     private val presets = File(directory, "discovery-filters")
 
     fun savedQueries(): List<CatalogQuery> = runCatching {
@@ -117,6 +149,7 @@ class DiscoveryInsights internal constructor(
 
     private fun changeSession(value: String, invalid: Boolean) {
         if (value.isEmpty()) credential.delete()
+        picks = emptyList()
         session = value
         rejected = invalid
         cache = InsightCache()
@@ -125,18 +158,20 @@ class DiscoveryInsights internal constructor(
 
     suspend fun catalog(query: CatalogQuery): InsightResponse {
         val args = mapOf("source" to query.source)
-        val payload = json.encodeToString(query)
+        require(query.action in setOf("catalog", "like", "board", "lists", "list"))
+        // Route titles and navigation state stay local.
+        val payload = json.encodeToString(query.copy(title = "", action = "catalog"))
         return try {
-            send("catalog", payload, args)
+            send(query.action, payload, args)
         } catch (error: InsightFailure) {
             if (!error.refreshOptions) throw error
-            load("options", args)
-            send("catalog", payload, args)
+            load("options", if (query.prefetch == null) args else args + ("prefetch" to query.prefetch))
+            send(query.action, payload, args)
         }
     }
 
     suspend fun load(action: String, args: Map<String, String>): InsightResponse {
-        require(action in setOf("search", "book", "reviews", "similar", "options", "usage"))
+        require(action in setOf("search", "book", "reviews", "similar", "options", "usage", "boards"))
         return send(action, json.encodeToString(args), args)
     }
 
@@ -156,7 +191,7 @@ class DiscoveryInsights internal constructor(
                     throw e
                 }
             }
-            val result = if (action in setOf("usage", "options", "catalog")) fetch()
+            val result = if (action !in setOf("book", "similar", "search", "reviews")) fetch()
                 else current.get(action, args - "prefetch") { fetch() }
             if (current !== cache) throw kotlinx.coroutines.CancellationException()
             result
@@ -189,7 +224,7 @@ class DiscoveryInsights internal constructor(
         if (body.source().request(512 * 1024L)) throw IOException()
         val data = json.decodeFromString<InsightResponse>(body.string())
         return data.copy(
-            books = data.books.mapNotNull { it.trusted() }.filter { action != "catalog" || it.source == args["source"] },
+            books = data.books.mapNotNull { it.trusted() }.filter { action !in setOf("catalog", "like", "board") || it.source == args["source"] },
             book = data.book?.trusted()?.takeIf { it.source == args["source"] && it.id == args["id"] },
         )
     }

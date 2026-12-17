@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.data.InsightBook
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -49,7 +50,11 @@ internal class DiscoveryViewModel @Inject constructor(
     shelf: BookshelfRepository,
     stats: com.yuejing.reader.core.data.ReadingStatsRepository,
 ) : ViewModel() {
-    val catalogShelf = shelf.catalogShelf()
+    private val platformKeys = shelf.platformKeys(discoveryRepository)
+    val catalogShelf = combine(platformKeys, shelf.observeBooks()) { keys, books ->
+        keys.values.toSet() to books.map { it.title.trim() to it.author.trim() }.toSet()
+    }
+    val browse = CatalogState(SavedStateHandle())
     val catalog = CatalogState(savedStateHandle)
     fun savePosition(context: String, itemKey: String, offset: Int, index: Int, groupKey: String = "") {
         savedStateHandle["discovery.position.$context"] =
@@ -97,6 +102,19 @@ internal class DiscoveryViewModel @Inject constructor(
         }
         items.map { it.first } to engagement
     }
+
+    val recommendations = combine(localPreferences, platformKeys, insights.sessionRevision) { (books, weights), ids, _ ->
+        if (!insights.connected) return@combine emptyList()
+        val keys = books.filter { it.lastReadAt != null && it.id in ids }
+            .sortedByDescending { it.lastReadAt }.take(10).sortedByDescending { weights[it.id] }.mapNotNull { ids[it.id] }
+        try {
+            mergePicks(insights.recommendations(keys), ids.values.toSet(), books.map { it.title.trim() to it.author.trim() }.toSet())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val baseUiState = combine(
         currentPlatformBoards,
@@ -250,3 +268,7 @@ internal fun personalPicks(pool: List<RankedBook>, shelf: List<Book>, engagement
         (author * 4 + affinity * 2 + genre) to PersonalPick(candidate, reason)
     }.sortedByDescending { it.first }.take(12).map { it.second }
 }
+
+internal fun mergePicks(rows: List<InsightBook>, keys: Set<String>, titles: Set<Pair<String, String>>) =
+    rows.filterNot { "${it.source}:${it.id}" in keys || it.author.isNotBlank() && (it.title to it.author) in titles }
+        .groupBy { it.source to it.id }.values.sortedByDescending { it.size }.map { it.first() }

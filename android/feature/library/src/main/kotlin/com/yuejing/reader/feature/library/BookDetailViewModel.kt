@@ -199,6 +199,17 @@ internal class BookDetailViewModel @Inject constructor(
     private val onlineBookRepository: OnlineBookRepository,
     private val commentsRepository: ReaderCommentsRepository,
 ) : ViewModel() {
+    private var editionKey: Triple<Long, String?, String?>? = null
+    private var editionState = androidx.compose.runtime.mutableStateOf(InlineEdition())
+
+    fun edition(revision: Long, source: String?, id: String?): androidx.compose.runtime.MutableState<InlineEdition> {
+        val key = Triple(revision, source, id)
+        if (editionKey != key) {
+            editionKey = key
+            editionState = androidx.compose.runtime.mutableStateOf(InlineEdition())
+        }
+        return editionState
+    }
     private val route: BookDetailRoute = savedStateHandle.toRoute<BookDetailRoute>()
     private val _uiState = MutableStateFlow(BookDetailUiState())
     val uiState: StateFlow<BookDetailUiState> = _uiState.asStateFlow()

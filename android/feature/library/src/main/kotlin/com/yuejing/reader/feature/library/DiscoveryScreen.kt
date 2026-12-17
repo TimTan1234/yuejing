@@ -185,6 +185,10 @@ internal fun DiscoveryScreen(
         vm.refreshIfStale()
     }
     val holder = rememberSaveableStateHolder()
+    if (vm.browse.open) {
+        CatalogScreen(vm, onOpenWork, vm.browse) { vm.browse.open = false }
+        return
+    }
     if (vm.catalog.open) {
         CatalogScreen(vm, onOpenWork) { onCatalogBack?.invoke() ?: run { vm.catalog.open = false } }
         return
@@ -926,6 +930,24 @@ private fun DiscoveryPlatformContent(
                             }
                         },
                     )
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        Row {
+                            fun browse(action: String) {
+                                if (vm.browse.query.action != action) {
+                                    vm.browse.boards = null
+                                    vm.browse.query = com.yuejing.reader.core.data.CatalogQuery("fanqie", action = action)
+                                }
+                                vm.browse.open = true
+                            }
+                            TextButton({ browse("board") }) { Text("全平台榜单") }
+                            TextButton({ browse("favorites") }) { Text("收藏的书单") }
+                        }
+                        val suggestions by vm.recommendations.collectAsStateWithLifecycle()
+                        if (suggestions.isNotEmpty()) {
+                            Text("猜你喜欢 · 相似作品", style = MaterialTheme.typography.titleMedium)
+                            BookChoices(suggestions.take(3), onOpenWork)
+                        }
+                    }
                 }
 
                 if (picks.isNotEmpty()) item(key = "personal_picks") {

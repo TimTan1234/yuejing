@@ -222,6 +222,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                         onDiscover = { navController.navigate(LibraryRoute()) },
                         onOpenBook = { openReader(ReaderRoute(it)) },
                         onOpenDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
+                        onFindBooks = { navController.navigate(LibraryRoute(catalog = it)) },
                     )
                 }
                 composable<LibraryRoute> {

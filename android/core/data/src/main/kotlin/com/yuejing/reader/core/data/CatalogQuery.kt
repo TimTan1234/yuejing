@@ -41,6 +41,18 @@ data class CatalogFilters(
 data class CatalogQuery(
     val source: String, val filters: CatalogFilters = CatalogFilters(),
     val sort: String? = null, val page: Int = 1,
+    val action: String = "catalog", val id: String? = null, val title: String = "",
+    val board: String? = null, val channel: String? = null, val listId: String? = null, val prefetch: String? = null,
 ) {
     fun supported(o: CatalogOptions) = copy(filters = filters.supported(o), sort = sort?.takeIf { it in o.sorts })
 }
+
+@Serializable
+data class BookListRef(val source: String, val id: String, val title: String)
+
+@Serializable
+data class InsightBoard(val code: String, val title: String, val default: String, val channels: Map<String, String>)
+
+fun relatedQuery(key: String, title: String, action: String = "like"): String =
+    kotlinx.serialization.json.Json.encodeToString(CatalogQuery.serializer(),
+        CatalogQuery(key.substringBefore(':'), action = action, id = key.substringAfter(':'), title = title))

@@ -110,11 +110,13 @@ fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenDetails: (String) -> Unit = {},
+    onFindBooks: (String) -> Unit = {},
     onImportLocal: () -> Unit = {},
     onDiscover: () -> Unit = {},
 ) {
     val viewModel: BookshelfViewModel = hiltViewModel()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val keys by viewModel.platformKeys.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     LaunchedEffect(viewModel) {
@@ -160,6 +162,7 @@ fun BookshelfScreen(
         onToggleGroupSelection = viewModel::toggleGroupSelection,
         onBookClick = { onOpenBook(it.id) },
         onOpenDetails = onOpenDetails,
+        platformKeys = keys, onFindBooks = onFindBooks,
         onOpenGroup = viewModel::openGroup,
         onCloseGroup = viewModel::closeGroup,
         onCreateGroupAndMove = viewModel::createGroupAndMove,
@@ -181,6 +184,7 @@ fun BookshelfScreen(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun BookshelfScreenContent(
+    platformKeys: Map<String, String> = emptyMap(),
     uiState: BookshelfUiState,
     onToggleViewMode: () -> Unit,
     onSelectSortOrder: (ShelfSortOrder) -> Unit,
@@ -194,6 +198,7 @@ internal fun BookshelfScreenContent(
     onToggleGroupSelection: (ShelfItem.GroupItem) -> Unit,
     onBookClick: (Book) -> Unit,
     onOpenDetails: (String) -> Unit = {},
+    onFindBooks: (String) -> Unit = {},
     onImportLocal: () -> Unit = {},
     onDiscover: () -> Unit = {},
     onOpenGroup: (String) -> Unit,
@@ -641,6 +646,9 @@ internal fun BookshelfScreenContent(
             onRemoveFromGroup = { onRemoveFromGroup(listOf(bookItem.book.id)) },
             onSetReadStatus = { status -> onSetReadStatus(listOf(bookItem.book.id), status) },
             onOpenDetails = { onOpenDetails(bookItem.book.id) },
+            onSimilar = platformKeys[bookItem.book.id]?.let { key ->
+                { onFindBooks(com.yuejing.reader.core.data.relatedQuery(key, bookItem.book.title)) }
+            },
             onScrapeCover = { coverBook = bookItem.book },
             onCacheAll = { onCacheAll(bookItem.book.id) },
             onCancelCaching = { onCancelCaching(bookItem.book.id) },

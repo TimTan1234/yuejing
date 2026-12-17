@@ -70,17 +70,21 @@ private fun Strip(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, back: () -> Unit) {
-    BackHandler(onBack = back)
+internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, state: CatalogState = vm.catalog, back: () -> Unit) {
+    fun leave() {
+        if (state.selected != null) state.selected = null else back()
+    }
+    BackHandler { leave() }
     val api = vm.insights
     val revision by api.sessionRevision.collectAsState()
-    val state = vm.catalog
     remember(revision) { state.useSession(revision) }
     var query by state::query
     var error by remember(revision, query.source) { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     fun notify(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    val selected = state.selected
+    var favorites by remember(selected) { mutableStateOf(api.favorites()) }
     var saved by remember { mutableStateOf(api.savedQueries()) }
     var history by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -90,9 +94,28 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding().padding(horizontal = 14.dp)) {
         Strip {
-            TextButton(back) { Text("返回") }
-            Text("找书", style = MaterialTheme.typography.titleLarge)
-            if (state.options != null) {
+            TextButton(::leave) { Text("返回") }
+            val title = selected?.title ?: when (query.action) {
+                "like" -> "与《${query.title}》类似"
+                "lists" -> "收录《${query.title}》的书单"
+                "board" -> "全平台榜单"
+                "favorites" -> "收藏的书单"
+                else -> "找书"
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (selected == null) query.id?.let { id ->
+                val seed = InsightBook(query.source, "", id, "https://daosearch.io/${query.source}/book/$id", query.title)
+                if (seed.validLink()) Credit(seed)
+            }
+            if (selected != null) {
+                val rest = favorites.filterNot { it.source == selected.source && it.id == selected.id }
+                val added = rest.size < favorites.size
+                TextButton({
+                    val next = if (added) rest else listOf(selected) + rest
+                    if (api.saveFavorites(next)) favorites = next else notify("保存失败")
+                }) { Text(if (added) "取消收藏" else "收藏") }
+            }
+            if (state.options != null && query.action == "catalog") {
                 TextButton({
                     save((listOf(query) + saved).distinct().take(20))
                     if (query in saved) notify("已保存")
@@ -100,9 +123,74 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
                 if (saved.isNotEmpty()) TextButton({ history = true }) { Text("已保存") }
             }
         }
+        if (selected == null && query.action == "favorites") {
+            LazyColumn(state = state.results.list) {
+                items(favorites) { ref -> TextButton({ state.openList(ref) }) { Text(ref.title) } }
+                if (favorites.isEmpty()) item { Text("暂无收藏") }
+            }
+            return@Column
+        }
         if (!api.connected) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AccessForm(api)
+            }
+            return@Column
+        }
+        if (selected != null) {
+            key(state.members) {
+                CatalogResults(vm, state.members, CatalogQuery(selected.source, action = "list", listId = selected.id),
+                    null, {}, onOpen)
+            }
+            return@Column
+        }
+        if (query.action == "lists") {
+            CatalogResults(vm, state.results, query, null, {}, onOpen, state::openList)
+            return@Column
+        }
+        if (query.action == "board") {
+            LaunchedEffect(revision, query.source, attempt) {
+                if (state.boards != null) return@LaunchedEffect
+                error = ""
+                try {
+                    val index = api.load("boards", mapOf("source" to query.source))
+                    state.platforms = index.platforms.ifEmpty { state.platforms }
+                    state.boards = index.boards
+                    index.boards.firstOrNull()?.let { query = query.copy(board = it.code, channel = it.default) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = insightProblem(e).message
+                }
+            }
+            Strip {
+                state.platforms.forEach { (id, name) ->
+                    FilterChip(query.source == id, {
+                        if (id != query.source) {
+                            state.boards = null
+                            query = CatalogQuery(id, action = "board")
+                        }
+                    }, { Text(name) })
+                }
+            }
+            val boards = state.boards
+            when {
+                error.isNotBlank() -> TextButton({ attempt++ }) { Text("$error 重试") }
+                boards == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                boards.isEmpty() -> Text("暂无榜单")
+                else -> {
+                    Strip {
+                        boards.forEach { b ->
+                            FilterChip(query.board == b.code, { query = query.copy(board = b.code, channel = b.default) },
+                                { Text(b.title) })
+                        }
+                    }
+                    Strip {
+                        boards.find { it.code == query.board }?.channels?.forEach { (code, label) ->
+                            FilterChip(query.channel == code, { query = query.copy(channel = code) }, { Text(label) })
+                        }
+                    }
+                    key(state.results) { CatalogResults(vm, state.results, query, null, {}, onOpen) }
+                }
             }
             return@Column
         }
@@ -123,7 +211,7 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
                 error = insightProblem(e).message
             }
         }
-        Strip {
+        if (query.action == "catalog") Strip {
             state.platforms.forEach { (id, name) ->
                 FilterChip(query.source == id, { query = query.copy(source = id) }, { Text(name) })
             }
@@ -181,8 +269,8 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
 internal fun InsightResponse.hasNext(page: Int) = page < last
 
 @Composable
-private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState, query: CatalogQuery, o: CatalogOptions,
-                           sort: (String) -> Unit, onOpen: (InsightBook) -> Unit) {
+private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState, query: CatalogQuery, o: CatalogOptions?,
+                           sort: (String) -> Unit, onOpen: (InsightBook) -> Unit, openList: (BookListRef) -> Unit = {}) {
     val shelf by vm.catalogShelf.collectAsState(emptySet<String>() to emptySet<Pair<String, String>>())
     val books = results.books
     val result = results.response
@@ -196,7 +284,11 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
         error = ""
         try {
             if (page == 1) delay(600)
-            val response = vm.insights.catalog(query.copy(page = page))
+            var response = vm.insights.catalog(query.copy(page = page))
+            if (query.action == "like" && page == 1 && response.books.isEmpty() && response.last <= 1) {
+                response = vm.insights.load("similar", mapOf("source" to query.source, "id" to requireNotNull(query.id)))
+                    .copy(reason = "暂无匹配，以下为相似推荐")
+            }
             ensureActive()
             results.add(page, response)
         } catch (e: CancellationException) {
@@ -206,22 +298,36 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
         }
         loading = false
     }
-    Strip {
+    if (o != null) Strip {
         result?.total?.let { Text(if (result.capped) "$it+ 本" else "${amount(it)} 本") }
         o.sorts.forEach { id ->
             FilterChip((query.sort ?: o.defaultSort) == id, { sort(id) }, { Text(o.sortLabels[id] ?: labels[id] ?: id) })
         }
     }
     LazyColumn(state = results.list) {
-        items(books, key = { it.id }) { b ->
+        if (result?.reason == "not_supported") item { Text("平台暂不支持") }
+        if (result?.reason?.startsWith("暂无匹配") == true && books.isNotEmpty()) item { Text(result.reason) }
+        items(results.lists) { ref -> TextButton({ openList(ref) }) { Text(ref.title) } }
+        items(books, key = { it.source + ":" + it.id }) { b ->
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().clickable { onOpen(b) }.padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 DetailCover(b.title, b.cover.ifBlank { null }, Modifier.width(58.dp))
                 Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                    b.position?.let { rank ->
+                        val delta = when (b.movement) {
+                            "new" -> "新上榜"
+                            "up" -> "↑${kotlin.math.abs(b.change ?: 0)}"
+                            "down" -> "↓${kotlin.math.abs(b.change ?: 0)}"
+                            else -> "持平"
+                        }
+                        Text("第${rank}名 · $delta", color = MaterialTheme.colorScheme.primary)
+                    }
                     Text(b.title, style = MaterialTheme.typography.titleMedium)
-                    Text(listOfNotNull(b.author, b.genre, b.status, b.words?.let { "${amount(it)}字" })
+                    Text(listOfNotNull(b.platform.takeIf { query.action == "list" }, b.author, b.genre, b.status, b.words?.let { "${amount(it)}字" })
                         .filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                    if (b.note.isNotBlank()) Text(b.note, style = MaterialTheme.typography.bodyMedium)
+                    b.stars?.let { Text("推荐 $it 星") }
                     if (b.metric.isNotBlank()) Text(b.metric, style = MaterialTheme.typography.labelLarge)
                     if ("${b.source}:${b.id}" in shelf.first ||
                         (b.author.isNotBlank() && (b.title to b.author) in shelf.second)) Text("在书架", color = MaterialTheme.colorScheme.primary)
@@ -234,11 +340,13 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
                 loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 error.isNotBlank() -> TextButton({ attempt++ }) { Text("$error 重试") }
                 result?.hasNext(page) == true -> {
-                    if (page == 1 && result?.manual == false) LaunchedEffect(Unit) { page = 2 }
+                    if (o != null && page == 1 && result?.manual == false) LaunchedEffect(Unit) { page = 2 }
                     else TextButton({ loading = true; page++ }, Modifier.fillMaxWidth()) {
-                        Text(if (result?.manual == true) "接近或超过按页额度 · 加载更多" else "加载更多")
+                        Text(if (o != null && result?.manual == true) "接近或超过按页额度 · 加载更多" else "加载更多")
                     }
                 }
+                result?.reason == "not_supported" -> Unit
+                query.action == "lists" -> Text(if (results.lists.isEmpty()) "暂无书单" else "已到末页")
                 books.isEmpty() -> Text("暂无匹配作品")
                 else -> Text("已到末页", Modifier.padding(12.dp))
             }

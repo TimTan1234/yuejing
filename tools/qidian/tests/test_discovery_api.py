@@ -223,3 +223,57 @@ class DiscoveryApiTest(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def page(self, data):
+        return httpx.Response(200, json=dict(data=data, page=dict(count=1, total=1, total_capped=False, last=1)))
+
+    def test_like_limits_filters_and_missing_list(self):
+        self.options()
+        args = dict(source="fanqie", id="12", filters=dict(status="completed"), page=120)
+        for bad in [dict(page=121), dict(id="x"), dict(filters=dict(pov="xx")), dict(extra="1")]:
+            with self.assertRaises(ValueError):
+                self.api.run("like", {**args, **bad})
+        self.responses = [dict(remaining=1100, listed_today=0, listed_free=0),
+                          self.page([book(source="fanqie"), dict(book(source="fanqie"), mature=True)]),
+                          httpx.Response(404, json={"error": {"code": "not_found"}})]
+        with self.assertRaises(Limited):
+            self.api.run("like", dict(args, prefetch="true"))
+        self.assertEqual(len(self.api.run("like", args)["books"]), 1)
+        self.assertEqual(self.requests[-1].params["like"], "fanqie:12")
+        self.assertEqual(self.requests[-1].params["status"], "completed")
+        self.now += 1
+        self.assertFalse(self.api.run("like", dict(args, page=1))["books"])
+
+    def test_dynamic_board(self):
+        self.responses = [[dict(board="week", zh="周榜", depth=100, default_channel="all",
+                                channels=[dict(channel="all", zh="全部")])],
+                          self.page(dict(source="qidian", board="week", entries=[
+                              dict(book=dict(book(), title=None)), dict(book=dict(book(), mature=True)),
+                              dict(book=book(), position=3, movement="up", change=2)]))]
+        args = dict(source="qidian", board="week", channel="all")
+        for bad in [dict(board="../"), dict(channel="bad"), dict(page=3), dict(board="new")]:
+            with self.assertRaises(ValueError):
+                self.api.run("board", {**args, **bad})
+        self.assertEqual(len(self.requests), 1)
+        rows = self.api.run("board", args)["books"]
+        self.assertEqual([(r["position"], r["movement"], r["change"]) for r in rows], [(3, "up", 2)])
+        self.assertEqual(self.requests[-1].params["view"], "full")
+
+    def test_cross_source_members_and_unsupported(self):
+        self.assertEqual(self.api.run("lists", dict(self.args, source="zongheng"))["reason"], "not_supported")
+        with self.assertRaises(ValueError):
+            self.api.run("list", dict(source="jjwxc", listId="a/b"))
+        self.assertFalse(self.requests)
+        self.responses = [self.page([dict(source="qidian", list_id="1", title={"zh": "推荐"}),
+                                     dict(source="qidian", list_id="2", title={"en": "omit"})]),
+                          self.page(dict(source="qidian", list_id="1", members=[
+                              dict(book=book(source="jjwxc"), note="omit", note_zh="推荐语", curator_score=4),
+                              dict(book=book(), note="omit"), dict(book=dict(book(), mature=True))])),
+                          httpx.Response(404, json={"error": {"code": "not_supported"}})]
+        lists = self.api.run("lists", self.args)["lists"]
+        self.assertEqual(self.requests[-1].params["contains"], "qidian:123")
+        self.assertEqual(len(lists), 1)
+        rows = self.api.run("list", dict(source="qidian", listId="1"))["books"]
+        self.assertEqual([(r["source"], r["note"], r["stars"]) for r in rows],
+                         [("jjwxc", "推荐语", 4), ("qidian", "", None)])
+        self.assertEqual(self.api.run("lists", dict(self.args, source="faloo"))["reason"], "not_supported")
