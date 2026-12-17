@@ -603,6 +603,9 @@ class OnlineBookRepository internal constructor(
 
     suspend fun currentSourceId(bookId: String): String? = onlineBookDao.getByBookId(bookId)?.sourceId
 
+    /** Changes whenever the stored chapter list is replaced or extended. Null for local books. */
+    suspend fun tocVersion(bookId: String): Long? = onlineBookDao.getByBookId(bookId)?.tocUpdatedAt
+
     /** Replaces the chapter list with the one from [hit]'s source and drops cached text. Throws [SourceException] with a Chinese message; on failure nothing changes. */
     suspend fun changeSource(bookId: String, hit: OnlineSearchHit) {
         val book = bookDao.getById(bookId) ?: throw SourceException("书籍不存在")
@@ -623,7 +626,10 @@ class OnlineBookRepository internal constructor(
                 chapterDao.insertAll(chapters)
                 onlineBookDao.upsert(
                     current.copy(
-                        coverUrl = detail.coverUrl, intro = detail.intro, kind = detail.kind,
+                        // A source without these fields must not erase what the shelf already has.
+                        coverUrl = detail.coverUrl?.takeIf(String::isNotBlank) ?: current.coverUrl,
+                        intro = detail.intro?.takeIf(String::isNotBlank) ?: current.intro,
+                        kind = detail.kind?.takeIf(String::isNotBlank) ?: current.kind,
                         sourceId = hit.sourceId,
                         sourceUrl = source.bookSourceUrl,
                         bookUrl = detail.bookUrl,

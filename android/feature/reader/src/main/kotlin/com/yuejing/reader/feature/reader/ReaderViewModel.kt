@@ -203,6 +203,7 @@ internal class ReaderViewModel @Inject constructor(
             finished = snapshot.finished,
         )
     }
+    private var loadedTocVersion: Long? = null
     private var findSourcesJob: Job? = null
     private var throttledSettingsJob: Job? = null
     private var pendingSettingsTransform: ((ReaderSettings) -> ReaderSettings)? = null
@@ -289,22 +290,14 @@ internal class ReaderViewModel @Inject constructor(
                 progressSaver.reset()
                 findSourcesJob?.cancel()
                 findSourcesJob = null
-                layoutJob?.cancel()
-                chapterLayouts.clear()
-                chapterBlocks.clear()
-                loadingChapters.cancelAll()
-                readerBook = null
                 _uiState.update {
                     it.copy(
                         changeSourceSheetOpen = false,
                         isChangingSource = false,
                         changeSourceError = null,
-                        pageTriple = null,
-                        scrollSnapshot = null,
-                        isLoading = true,
                     )
                 }
-                openBook()
+                reloadFromSavedProgress()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -315,6 +308,28 @@ internal class ReaderViewModel @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    private fun reloadFromSavedProgress() {
+        layoutJob?.cancel()
+        chapterLayouts.clear()
+        chapterBlocks.clear()
+        loadingChapters.cancelAll()
+        readerBook = null
+        _uiState.update { it.copy(pageTriple = null, scrollSnapshot = null, isLoading = true) }
+        openBook(useRoutePosition = false)
+    }
+
+    /** The detail page can change the source or extend the chapter list while this reader is in the back stack. */
+    private fun reloadIfTocChanged() {
+        if (readerBook == null || _uiState.value.isChangingSource) return
+        viewModelScope.launch {
+            progressSaver.flush()?.join()
+            val version = runCatching { onlineBookRepository.tocVersion(bookId) }.getOrNull() ?: return@launch
+            if (version == loadedTocVersion || readerBook == null || _uiState.value.isChangingSource) return@launch
+            progressSaver.reset()
+            reloadFromSavedProgress()
         }
     }
 
@@ -437,14 +452,16 @@ internal class ReaderViewModel @Inject constructor(
         }
     }
 
-    private fun openBook() {
+    private fun openBook(useRoutePosition: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
+                val tocVersion = onlineBookRepository.tocVersion(bookId)
                 val loaded = readerRepository.openBook(bookId)
+                loadedTocVersion = tocVersion
                 readerBook = loaded
-                val targetCh = initialChapterIndex
-                val targetOffset = initialCharOffset
+                val targetCh = initialChapterIndex.takeIf { useRoutePosition }
+                val targetOffset = initialCharOffset.takeIf { useRoutePosition }
                 val progress = loaded.progress
                 if (targetCh != null && targetOffset != null && loaded.chapters.isNotEmpty()) {
                     currentChapterIndex = targetCh.coerceIn(0, loaded.chapters.lastIndex)
@@ -502,6 +519,7 @@ internal class ReaderViewModel @Inject constructor(
     }
 
     fun onReaderResumed() {
+        reloadIfTocChanged()
         val now = SystemClock.elapsedRealtime()
         isResumed = true
         lastInteractionElapsedMs = now

@@ -63,6 +63,19 @@ class OnlineBookUpdateTest {
         assertEquals("新源", online.getByBookId(id)!!.intro)
         assertEquals("manual", online.getByBookId(id)!!.coverPath)
     }
+    @Test
+    fun changeSourceKeepsMetadataTheNewSourceLacks() = withRepo { repo, _ ->
+        val id = shelve(repo)
+        online.upsert(online.getByBookId(id)!!.copy(intro = "原简介", coverUrl = "原封面", kind = "原分类", tocUpdatedAt = 1))
+        detailTitle = "异书"
+        repo.changeSource(id, hit("s2").copy(intro = null, coverUrl = "", kind = null))
+        val row = online.getByBookId(id)!!
+        assertEquals("s2", row.sourceId)
+        assertEquals("原简介", row.intro)
+        assertEquals("原封面", row.coverUrl)
+        assertEquals("原分类", row.kind)
+        assertTrue(repo.tocVersion(id)!! > 1)
+    }
 
     private val books = FakeBookDao()
     private val chapters = FakeChapterDao()
