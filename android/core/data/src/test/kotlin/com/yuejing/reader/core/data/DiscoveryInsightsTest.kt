@@ -12,9 +12,9 @@ class DiscoveryInsightsTest {
         )
         val book = assertNotNull(response.book)
         assertTrue(book.validLink())
-        val cover = "https://img.daosearch.io/fanqie/1.jpg"
+        val cover = "https://p3-novel.byteimg.com/novel-pic/1~tplv-resize:480:0.jpeg"
         assertEquals(cover, book.copy(cover = cover).trusted()?.cover)
-        for (bad in listOf("http://daosearch.io/1.jpg", "https://daosearch.io.fake/1.jpg", "https://fake/daosearch.io"))
+        for (bad in listOf("http://daosearch.io/1.jpg", "file:///1.jpg"))
             assertEquals("", book.copy(cover = bad).trusted()?.cover)
         assertTrue(book.copy(editions = listOf(book.copy(url = "https://fake/1"))).trusted()!!.editions.isEmpty())
         assertEquals(9.9, book.score)

@@ -49,9 +49,9 @@ def amount(value):
 
 
 def cover(book):
-    """Covers are served by DaoSearch, at a different path for each source."""
+    """Some sources' covers stay on the platform's own image host, so only https is required."""
     url = book.get("cover_url") or ""
-    return url if re.match(r"https://(?:[a-z0-9-]+\.)*daosearch\.io/", url) else ""
+    return url if re.match(r"https://[a-z0-9.-]+/", url) else ""
 
 
 def card(book):
