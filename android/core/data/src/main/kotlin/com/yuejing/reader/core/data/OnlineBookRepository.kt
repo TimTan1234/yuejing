@@ -80,6 +80,28 @@ fun onlineBookKey(name: String, author: String): String {
     return "online:" + digest.joinToString("") { "%02x".format(it) }
 }
 
+private val subtitleSeparator = Regex("[:：（(【—]| - ")
+
+private fun BookDetail.matchesWork(title: String, writer: String): Boolean {
+    fun key(value: String) = value.filter(Char::isLetterOrDigit).lowercase()
+    fun main(value: String) = key(value.split(subtitleSeparator, limit = 2).first())
+    val expected = exactAuthor(writer)
+    val actual = exactAuthor(author)
+    if (actual.isNotBlank() && expected.isNotBlank() && actual != expected) return false
+    return name.isBlank() || key(name) == key(title) ||
+        (main(name).isNotEmpty() && (main(name) == key(title) || main(title) == key(name)))
+}
+
+private fun BookDetail.forSelection(hit: OnlineSearchHit): BookDetail {
+    val trusted = takeIf { matchesWork(hit.name, hit.author) }
+    return copy(
+        coverUrl = trusted?.coverUrl?.takeIf(String::isNotBlank) ?: hit.coverUrl,
+        intro = trusted?.intro?.takeIf(String::isNotBlank) ?: hit.intro,
+        kind = trusted?.kind?.takeIf(String::isNotBlank) ?: hit.kind,
+        lastChapter = trusted?.lastChapter ?: hit.lastChapter,
+    )
+}
+
 private val AUTHOR_LABEL = Regex("""^\s*作\s*者\s*[:：]?\s*""")
 private val HTML_TAG = Regex("""<[^>]*>""")
 private val TRAILING_ELLIPSIS = Regex("""(…|\.{3,})+$""")
@@ -429,7 +451,8 @@ class OnlineBookRepository internal constructor(
         bookDao.getByBookKey(key)?.takeIf { !it.isDeleted }?.let { return it.id }
 
         val (source, raw) = loadSource(hit.sourceId)
-        val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
+        val (response, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
+        val detail = response.forSelection(hit)
         recover(hit.sourceId, raw, SourceCheckStep.TOC)
 
         var bookId = ""
@@ -583,21 +606,24 @@ class OnlineBookRepository internal constructor(
     /** Replaces the chapter list with the one from [hit]'s source and drops cached text. Throws [SourceException] with a Chinese message; on failure nothing changes. */
     suspend fun changeSource(bookId: String, hit: OnlineSearchHit) {
         val book = bookDao.getById(bookId) ?: throw SourceException("书籍不存在")
-        val online = onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在")
+        onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在")
         // Same key derivation as addToShelf; hits from findSources are already normalized.
         if (onlineBookKey(hit.name, hit.author) != book.bookKey) throw SourceException("书名或作者不一致")
         cacheJobs[bookId]?.cancelAndJoin()
         val (source, raw) = loadSource(hit.sourceId)
-        val (detail, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
+        val (response, toc) = history.track(hit.sourceId, selected = true) { fetchToc(source, hit.bookUrl) }
+        val detail = response.forSelection(hit)
         recover(hit.sourceId, raw, SourceCheckStep.TOC)
         val now = System.currentTimeMillis()
         shelfLock.withLock {
             inTransaction {
+                val current = onlineBookDao.getByBookId(bookId) ?: throw SourceException("书籍不存在")
                 val chapters = buildOnlineChapters(bookId, toc) { false }
                 chapterDao.deleteByBookId(bookId)
                 chapterDao.insertAll(chapters)
                 onlineBookDao.upsert(
-                    online.copy(
+                    current.copy(
+                        coverUrl = detail.coverUrl, intro = detail.intro, kind = detail.kind,
                         sourceId = hit.sourceId,
                         sourceUrl = source.bookSourceUrl,
                         bookUrl = detail.bookUrl,
@@ -717,14 +743,27 @@ class OnlineBookRepository internal constructor(
             var obsolete: ((Int) -> Boolean)? = null
             inTransaction {
                 val book = bookDao.getById(row.bookId)?.takeIf { !it.isDeleted } ?: return@inTransaction
-                val current = onlineBookDao.getByBookId(row.bookId) ?: return@inTransaction
-                if (current.sourceId != row.sourceId) return@inTransaction // source was changed meanwhile
+                val stored = onlineBookDao.getByBookId(row.bookId) ?: return@inTransaction
+                if (stored.sourceId != row.sourceId || stored.bookUrl != row.bookUrl) return@inTransaction
+                val matches = detail.matchesWork(book.title, book.author)
+                // Legacy downloads and user covers share coverPath. Only repair remote fields.
+                val current = if (matches) stored.copy(
+                    intro = detail.intro ?: stored.intro, kind = detail.kind ?: stored.kind,
+                    coverUrl = detail.coverUrl ?: stored.coverUrl,
+                ) else stored.copy(
+                    intro = stored.intro?.takeUnless { it == detail.intro },
+                    kind = stored.kind?.takeUnless { it == detail.kind },
+                    coverUrl = stored.coverUrl?.takeUnless { it == detail.coverUrl },
+                )
                 val old = chapterDao.getByBookId(row.bookId)
                 val fresh = buildOnlineChapters(row.bookId, toc) { false }
                 val now = System.currentTimeMillis()
                 val prefixKept = fresh.size >= old.size && old.indices.all { old[it].title == fresh[it].title }
-                val lastChapter = detail.lastChapter ?: fresh.last().title
-                if (prefixKept && fresh.size == old.size) return@inTransaction
+                val lastChapter = detail.lastChapter?.takeIf { matches } ?: fresh.last().title
+                if (prefixKept && fresh.size == old.size) {
+                    if (stored != current) onlineBookDao.upsert(current.copy(lastChapter = lastChapter))
+                    return@inTransaction
+                }
                 if (prefixKept) {
                     added = fresh.size - old.size
                     chapterDao.insertAll(fresh.drop(old.size))
