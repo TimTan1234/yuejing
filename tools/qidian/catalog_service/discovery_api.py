@@ -8,6 +8,7 @@ import re
 from threading import Condition
 from contextlib import contextmanager
 import time
+import unicodedata
 
 import httpx
 
@@ -147,12 +148,12 @@ def capabilities(data):
     return result
 
 
-def catalog_params(args, options):
+def catalog_params(args, options, max_page=50):
     page = args.get("page", 1)
     sort = args.get("sort", options["defaultSort"])
     filters = args.get("filters", {})
     if (args.keys() - {"source", "page", "sort", "filters"} or not isinstance(filters, dict)
-            or type(page) is not int or not 1 <= page <= 50 or sort not in options["sorts"]):
+            or type(page) is not int or not 1 <= page <= max_page or sort not in options["sorts"]):
         raise ValueError()
     params = dict(page=page, sort=sort, view="full")
     genres = options["genres"]
@@ -190,7 +191,7 @@ def catalog_page(payload, source, options):
         item = card(book)
         if not item or item["source"] != source:
             continue
-        metric = next((f'{options["labels"][m["key"]]} {amount(m["value"])}' for m in book["metrics"]
+        metric = next((f'{options["labels"][m["key"]]} {amount(m["value"])}' for m in book.get("metrics") or []
                        if m["key"] in options["labels"] and not m.get("few_raters")
                        and type(m.get("value")) in (int, float)), "")
         rows.append(dict(item, genre=zh(book.get("genre")), words=book.get("word_count"),
@@ -199,6 +200,79 @@ def catalog_page(payload, source, options):
                          status={"ongoing": "连载", "completed": "完结"}.get(book.get("status"), "")))
     page = payload["page"]
     return dict(books=rows, last=page["last"], total=page["total"], capped=page["total_capped"])
+
+
+def safe_code(value):
+    return isinstance(value, str) and re.fullmatch("[a-zA-Z0-9_-]{1,100}", value)
+
+
+def directory(payload):
+    return dict(platforms=SOURCES, boards=[
+        dict(code=b["board"], title=b.get("zh") or b["label"], depth=b["depth"],
+             default=b["default_channel"], channels={c["channel"]: c.get("zh") or c["label"]
+                                                   for c in b["channels"]})
+        for b in payload["data"] if safe_code(b["board"]) and b["channels"]])
+
+
+def collection_page(payload, source, code, board):
+    data = payload["data"]
+    if data["source"] != source or data["board" if board else "list_id"] != code:
+        raise RuntimeError("collection mismatch")
+    rows = []
+    for entry in data["entries" if board else "members"]:
+        book = entry["book"]
+        item = card(book)
+        if not item or (board and item["source"] != source):
+            continue
+        row = dict(item, cover=cover(book), words=book.get("word_count"), genre=zh(book.get("genre")))
+        if board:
+            row.update(position=entry["position"], movement=entry["movement"], change=entry.get("change"))
+        else:
+            row.update(note=(entry.get("note_zh") or "")[:600], stars=entry.get("curator_score"))
+        rows.append(row)
+    return dict(books=rows, last=payload["page"]["last"])
+
+
+def normalized(value, author=False):
+    text = unicodedata.normalize("NFKC", value).strip()
+    if author:
+        text = text.removeprefix("作者:").strip().removesuffix("著").strip()
+        return "" if text in ("未知", "佚名", "未知作者") else text
+    if text.startswith("《") and text.endswith("》"):
+        text = text[1:-1]
+    return "".join(text.split())
+
+
+def progress_rows(payload, ids):
+    tracks = []
+    for entry in payload["data"]:
+        key, status = entry["id"], entry["status"]
+        if key not in ids or status not in ("found", "not_found", "moved"):
+            raise RuntimeError("unexpected tracking result")
+        if status == "not_found":
+            tracks.append(dict(id=key, status=status))
+            continue
+        book = entry["book"]
+        item = card(book)
+        canonical = entry["canonical_id"] if status == "moved" else key
+        if not item or canonical != f'{item["source"]}:{item["id"]}':
+            continue
+        state = (book.get("availability") or {}).get("state")
+        pace = book.get("pace") or {}
+        if state == "removed_at_source":
+            label = "平台已下架"
+        elif state != "available":
+            continue
+        elif book.get("status") == "completed":
+            label = "平台已完结"
+        elif pace.get("paused"):
+            label = "近期停更"
+        elif pace.get("chapters_per_week"):
+            label = f'约每周 {amount(pace["chapters_per_week"])} 章'
+        else:
+            label = ""
+        tracks.append(dict(id=key, status=status, canonical=canonical, url=item["url"], label=label))
+    return dict(tracks=tracks)
 
 
 class Discovery:
@@ -254,7 +328,7 @@ class Discovery:
             raise Limited()
         if response.status_code == 400:
             raise ValueError()
-        if response.status_code != 304:
+        if response.status_code not in (304, 404):
             response.raise_for_status()
         return response
 
@@ -267,8 +341,23 @@ class Discovery:
             self.reset = self.clock() + 300
         return dict(remaining=self.remaining, listed=self.listed, free=self.free)
 
-    def cached(self, path, params, transform, ttl, tier=0):
-        key = path, json.dumps(params, sort_keys=True)
+    def remember(self, key, until, result, etag=None):
+        self.cache[key] = (until, result, etag)
+        self.cache.move_to_end(key)
+        if len(self.cache) > 256:
+            self.cache.popitem(last=False)
+
+    def cached(self, path, params, transform, ttl, tier=0, variant=""):
+        key = path + variant, json.dumps(params, sort_keys=True)
+        if tier == 2 and self.clock() >= self.reset:
+            with self.slot(tier):
+                now = self.clock()
+                until, result, _ = self.cache.get(key, (0, None, None))
+                if now < until:
+                    return result
+                if now >= self.reset:
+                    self.usage()
+        # Give interactive requests a turn after the free quota check.
         with self.slot(tier):
             now = self.clock()
             until, result, etag = self.cache.get(key, (0, None, None))
@@ -277,7 +366,15 @@ class Discovery:
             if path.endswith("/books") and now >= self.list_checked:
                 self.usage()
             response = self.upstream(path, params, tier, etag)
-            if response.status_code != 304:
+            if response.status_code == 404 and variant == "#match":
+                result, etag = {}, None
+            elif response.status_code == 404 and ("like" in params or "/booklists" in path or
+                                                "/rankings" in path or path.endswith(("/similar", "/novels-like"))):
+                reason = response.json()["error"]["code"]
+                result = dict(books=[], reason="not_supported" if reason == "not_supported" else "not_found")
+                etag = None
+            elif response.status_code != 304:
+                response.raise_for_status()
                 payload = response.json()
                 result = transform(payload)
                 etag = response.headers.get("ETag")
@@ -286,27 +383,72 @@ class Discovery:
             elif result is None:
                 raise RuntimeError()
             seconds = ttl if isinstance(ttl, int) else cache_seconds(ttl, result)
-            self.cache[key] = (now + seconds, result, etag)
-            self.cache.move_to_end(key)
-            if len(self.cache) > 256:
-                self.cache.popitem(last=False)
+            self.remember(key, now + seconds, result, etag)
             return result
 
-    def options(self, source):
-        sources = self.cached("sources", {}, lambda p: capabilities(p["data"]), 86400)
+    def options(self, source, tier=0):
+        sources = self.cached("sources", {}, lambda p: capabilities(p["data"]), 86400, tier)
         if source not in sources:
             raise ValueError()
         genres = self.cached(source + "/genres", {}, lambda p: {
-            g["zh"]: [s["zh"] for s in g["subgenres"]] for g in p["data"]}, 86400)
-        tags = self.cached(source + "/tags", {}, lambda p: [t["zh"] for t in p["data"]], 86400)
+            g["zh"]: [s["zh"] for s in g["subgenres"]] for g in p["data"]}, 86400, tier)
+        tags = self.cached(source + "/tags", {}, lambda p: [t["zh"] for t in p["data"]], 86400, tier)
         result = dict(sources[source], platforms={s: SOURCES[s] for s in sources}, genres=genres, tags=tags)
-        with self.slot(0):
+        with self.slot(tier):
             paths = ("sources", source + "/genres", source + "/tags")
             until = min(self.cache[(path, "{}")][0] for path in paths)
             self.validations[source] = until, result
         return result
 
+    def match(self, args):
+        title, author = args.get("title"), args.get("author", "")
+        if (args.keys() - {"title", "author"} or not isinstance(title, str) or not isinstance(author, str)
+                or not 1 <= len(title.strip()) <= 100 or len(author) > 80):
+            raise ValueError()
+        title, author = normalized(title), normalized(author, True)
+        if not title:
+            raise ValueError()
+        key = "match", (title, author)
+        with self.slot(2):
+            until, result, _ = self.cache.get(key, (0, None, None))
+            if self.clock() < until:
+                return result
+
+        def candidates(p):
+            return dict(rows=[card(b) for b in p["data"] if normalized(zh(b.get("title"))) == title],
+                        truncated=len(p["data"]) >= 25)
+
+        search = self.cached("search", dict(q=title, limit=25), candidates, 21600, 2)
+        rows = [r for r in search["rows"] if r and (not author or normalized(r["author"], True) == author)]
+        result = dict(book=None)
+        if len(rows) > 1 or (not author and (search["truncated"] or None in search["rows"])):
+            result["reason"] = "ambiguous"
+        elif len(rows) == 1:
+            row = rows[0]
+            book = self.cached(f'books/{row["source"]}/{row["id"]}', {},
+                               lambda p: profile(p["data"]), 21600, 2, "#match")
+            if (book and (book["source"], book["id"]) == (row["source"], row["id"])
+                    and normalized(book["title"]) == title
+                    and normalized(book["author"], True) == normalized(row["author"], True)):
+                result["book"] = {k: book[k] for k in (
+                    "source", "platform", "id", "url", "title", "author", "cover", "intro", "genre", "status")}
+            elif not author:
+                result["reason"] = "ambiguous"
+        with self.slot(2):
+            self.remember(key, self.clock() + (86400 if result["book"] else 21600), result)
+        return result
+
     def run(self, action, args):
+        if action == "match":
+            return self.match(args)
+        if action == "track":
+            ids = args.get("ids")
+            if (args.keys() != {"ids"} or not isinstance(ids, list) or not 1 <= len(ids) <= 50
+                    or any(not isinstance(k, str) or not re.fullmatch("[a-z0-9]+:[0-9]{1,24}", k)
+                           or k.split(":")[0] not in SOURCES for k in ids)):
+                raise ValueError()
+            return self.cached("books", {"ids": ",".join(sorted(set(ids)))},
+                               lambda p: progress_rows(p, ids), 43200, 2)
         source, raw = args.get("source"), args.get("id")
         if action == "usage" and not args:
             with self.slot(0):
@@ -319,19 +461,59 @@ class Discovery:
                                lambda p: {"books": cards(p["data"])}, action)
         if not isinstance(source, str) or source not in SOURCES:
             raise ValueError()
-        if action == "options" and len(args) == 1:
-            return {"options": self.options(source)}
-        if action == "catalog":
+        if action == "options" and not args.keys() - {"source", "prefetch"}:
+            return {"options": self.options(source, int(args.get("prefetch") == "true"))}
+        tier = 1 if args.get("prefetch") == "true" else 0
+        if action in ("boards", "board", "lists", "list"):
+            fields = {"boards": set(), "board": {"board", "channel", "page"},
+                      "lists": {"id", "page"}, "list": {"listId", "page"}}
+            page = args.get("page", 1)
+            if args.keys() - fields[action] - {"source"} or type(page) is not int or not 1 <= page <= 10000:
+                raise ValueError()
+            if action in ("boards", "board"):
+                code, channel = args.get("board"), args.get("channel")
+                if action == "board" and (not safe_code(code) or not isinstance(channel, str)):
+                    raise ValueError()
+                index = self.cached(source + "/rankings", {}, directory, 21600)
+                if action == "boards" or index.get("reason"):
+                    return index
+                if not any(b["code"] == code and channel in b["channels"] and (page-1)*50 < b["depth"]
+                           for b in index["boards"]):
+                    raise ValueError()
+                return self.cached(f"{source}/rankings/{code}", dict(page=page, channel=channel, view="full"),
+                                   lambda p: collection_page(p, source, code, True), 3600)
+            code = args.get("listId")
+            if (action == "list" and not safe_code(code)) or (action == "lists" and
+                    (not isinstance(raw, str) or not re.fullmatch("[0-9]{1,24}", raw))):
+                raise ValueError()
+            if source in ("zongheng", "shuqi"):
+                return dict(reason="not_supported")
+            if action == "lists":
+                return self.cached(source + "/booklists", dict(contains=f"{source}:{raw}", page=page),
+                    lambda p: dict(last=p["page"]["last"], lists=[
+                        dict(source=source, id=b["list_id"], title=zh(b["title"])[:160])
+                        for b in p["data"] if b["source"] == source and safe_code(b["list_id"]) and zh(b["title"])]),
+                    21600)
+            return self.cached(f"{source}/booklists/{code}", dict(page=page, view="full"),
+                               lambda p: collection_page(p, source, code, False), 21600)
+        if action in ("catalog", "like"):
+            like = action == "like"
+            if like:
+                if not isinstance(raw, str) or not re.fullmatch("[0-9]{1,24}", raw):
+                    raise ValueError()
+                args = {k: v for k, v in args.items() if k not in ("id", "prefetch")}
             # A cold server must not spend units validating untrusted filters.
             until, options = self.validations.get(source, (0, None))
             if self.clock() >= until:
                 raise OptionsExpired()
-            params = catalog_params(args, options)
-            result = self.cached(source + "/books", params, lambda p: catalog_page(p, source, options), 3600)
+            params = catalog_params(args, options, 120 if like else 50)
+            if like:
+                params["like"] = f"{source}:{raw}"
+            result = self.cached(source + "/books", params, lambda p: catalog_page(p, source, options),
+                                 21600 if like else 3600, tier)
             return dict(result, manual=self.free > 0 and self.listed + 50 >= self.free)
         if action not in ("book", "reviews", "similar") or not isinstance(raw, str) or not re.fullmatch("[0-9]{1,24}", raw):
             raise ValueError()
-        tier = 1 if args.get("prefetch") == "true" else 0
 
         def edition(suffix, transform):
             def checked(payload):

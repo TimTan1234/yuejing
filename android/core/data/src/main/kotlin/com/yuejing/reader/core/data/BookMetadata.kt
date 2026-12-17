@@ -8,7 +8,17 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.jsoup.nodes.Document
 
-internal data class BookReference(val platform: DiscoveryPlatform, val id: String)
+internal sealed interface MetadataHit {
+    val source: String
+    val id: String
+}
+internal data class BookReference(val platform: DiscoveryPlatform, override val id: String) : MetadataHit {
+    override val source get() = platform.id
+}
+internal data class MatchedWork(val book: InsightBook) : MetadataHit {
+    override val source get() = book.source
+    override val id get() = book.id
+}
 
 internal fun bookReference(link: String): BookReference? =
     parseJinjiangBookId(link)?.let { BookReference(DiscoveryPlatform.JJWXC, it) }
@@ -22,19 +32,36 @@ internal suspend fun metadataMatch(
     author: String,
     jinjiang: suspend () -> Collection<String>,
     qidian: suspend () -> Collection<String>,
-): BookReference? {
-    val knownAuthor = normalizeCoverAuthor(author).isNotEmpty()
+    discovery: suspend () -> InsightResponse = { InsightResponse() },
+): MetadataHit? {
+    val known = normalizeCoverAuthor(author).isNotEmpty()
+    var failed: IOException? = null
     val first = try {
         jinjiang()
-    } catch (failure: IOException) {
-        if (!knownAuthor) throw failure
-        // A verified title and author can still resolve on the other platform during an outage.
-        return uniqueBook(emptyList(), qidian()) ?: throw failure
+    } catch (e: IOException) {
+        if (!known) throw e
+        failed = e
+        emptyList()
     }
     if (first.size > 1) return null
-    // With no author we need both searches to succeed before uniqueness is established.
-    if (first.size == 1 && knownAuthor) return uniqueBook(first, emptyList())
-    return uniqueBook(first, qidian())
+    if (first.size == 1 && known) return uniqueBook(first, emptyList())
+    val response = try {
+        discovery()
+    } catch (e: IOException) {
+        if (!known) throw e
+        failed = e
+        InsightResponse()
+    }
+    if (response.reason == "ambiguous") return null
+    val match = response.book
+    if (known && match != null) return MatchedWork(match)
+    val last = qidian()
+    if (match != null) {
+        // Without an author every provider must agree on a single platform id.
+        val keys = first.map { "jjwxc:$it" } + last.map { "qidian:$it" }
+        return MatchedWork(match).takeIf { keys.all { it == "${match.source}:${match.id}" } }
+    }
+    return uniqueBook(first, last) ?: failed?.let { throw it }
 }
 
 internal data class MetadataPage(

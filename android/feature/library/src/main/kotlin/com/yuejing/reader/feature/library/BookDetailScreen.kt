@@ -128,7 +128,9 @@ fun BookDetailScreen(
     val session by vm.insights.sessionRevision.collectAsStateWithLifecycle()
     val connected = remember(session) { vm.insights.connected }
     val ranked = uiState.rankedDetail?.book
-    val known = ranked != null || uiState.work != null
+    val platformKey = uiState.work?.let { "${it.source}:${it.id}" } ?: ranked?.compositeId ?: uiState.shelfDetail?.platformKey
+    val tracks by vm.insights.tracks.collectAsStateWithLifecycle()
+    val known = platformKey != null
     // For a known book the panel only asks for the access code.
     val searchOpen = showInsights && !(known && connected)
     if (searchOpen) InsightPanel(vm.insights, uiState.shelfDetail?.book?.title ?: ranked?.title ?: uiState.work?.title.orEmpty(),
@@ -140,8 +142,8 @@ fun BookDetailScreen(
         insightsSeen = true
     }
     var insightsAttempt by remember { mutableIntStateOf(0) }
-    val edition = rememberEdition(vm.insights, ranked?.platform?.id ?: uiState.work?.source, ranked?.id ?: uiState.work?.id,
-        prefetch = ranked != null, paused = searchOpen || authorQuery.isNotEmpty(), seen = insightsSeen, attempt = insightsAttempt)
+    val edition = rememberEdition(vm, platformKey?.substringBefore(':'), platformKey?.substringAfter(':'),
+        prefetch = uiState.work == null, paused = searchOpen || authorQuery.isNotEmpty(), seen = insightsSeen, attempt = insightsAttempt)
     val work = uiState.work?.let { row -> edition.profile?.let { it.copy(cover = it.cover.ifBlank { row.cover }) } ?: row }
     fun findByTag(tag: String) {
         val source = edition.profile?.source ?: return
@@ -329,13 +331,25 @@ fun BookDetailScreen(
                             }
                             shelfDetail.metadataPlatform?.let { platform ->
                                 item(key = "metadata_source") {
-                                    Text(
-                                        stringResource(if (platform == com.yuejing.reader.core.model.DiscoveryPlatform.JJWXC)
-                                            R.string.metadata_jinjiang else R.string.metadata_other),
-                                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        val label = shelfDetail.metadataName?.let { "资料来自$it" }
+                                            ?: stringResource(if (platform == "jjwxc") R.string.metadata_jinjiang else R.string.metadata_other)
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        shelfDetail.metadataUrl?.let { url ->
+                                            val source = InsightBook(platform, "", shelfDetail.platformKey.orEmpty().substringAfter(':'), url, title)
+                                            if (source.validLink()) Credit(source)
+                                        }
+                                    }
+                                }
+                            }
+                            tracks[shelfDetail.platformKey ?: platformKey]?.let { track ->
+                                track.credit()?.let { source ->
+                                    item(key = "platform_updates") {
+                                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(track.label, style = MaterialTheme.typography.bodySmall)
+                                            Credit(source)
+                                        }
+                                    }
                                 }
                             }
                             if (shelfDetail.chapterCount > 0) {
@@ -431,6 +445,18 @@ fun BookDetailScreen(
                         }
 
                         item(key = "insights") {
+                            platformKey?.let { key ->
+                                Row(Modifier.padding(horizontal = 8.dp)) {
+                                    TextButton({ onFindBooks(com.yuejing.reader.core.data.relatedQuery(key, title)) }) {
+                                        Text("找类似的书")
+                                    }
+                                    edition.profile?.listCount?.takeIf { it > 0 && key.substringBefore(':') !in setOf("shuqi", "zongheng") }?.let {
+                                        TextButton({ onFindBooks(com.yuejing.reader.core.data.relatedQuery(key, title, "lists")) }) {
+                                            Text("收录于 ${amount(it)} 个书单")
+                                        }
+                                    }
+                                }
+                            }
                             InlineReputation(edition, known, connected, { showInsights = true }, { insightsAttempt++ }, openWork)
                         }
                         if (rankedDetail != null && hasExtraRankedDetailMetadata(rankedDetail.book)) {

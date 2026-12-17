@@ -49,6 +49,14 @@ class CatalogStateTest {
     }
 
     @Test
+    fun updateTimeReadsAsAge() {
+        val now = java.time.Instant.parse("2026-12-17T08:00:00Z")
+        assertEquals(listOf("今天更新", "3 天前更新", "2 个月前更新", "1 年前更新", ""),
+            listOf("2026-12-17T01:00:00Z", "2026-12-14T07:00:00+00:00", "2026-10-10T00:00:00Z", "2025-11-01T00:00:00Z", null)
+                .map { updatedText(it, now) })
+    }
+
+    @Test
     fun largeNumbersAreShortened() {
         assertEquals(listOf("9.5", "9999", "1万", "84.9万", "375.8万", "2.3亿"),
             listOf<Number>(9.5, 9999L, 10000, 848768L, 3757961.0, 230000000L).map(::amount))
@@ -70,5 +78,25 @@ class CatalogStateTest {
         val conditions = query.filters.conditions().toMap()
         assertEquals(CatalogFilters(tags = listOf("系统"), status = "completed"), conditions["种田"])
         assertEquals(query.filters.copy(status = null), conditions["完结"])
+    }
+
+    @Test fun membersKeepDirectoryAndCrossPlatformIds() {
+        val state = CatalogState(SavedStateHandle())
+        val ref = com.yuejing.reader.core.data.BookListRef("qimao", "4", "推荐")
+        state.query = query.copy(action = "lists")
+        val directory = state.results
+        directory.add(1, InsightResponse(lists = listOf(ref)))
+        state.openList(ref)
+        state.members.add(1, InsightResponse(books = listOf(book("1"), book("1").copy(source = "fanqie"))))
+        assertEquals(2, state.members.books.size)
+        state.selected = null
+        assertSame(directory.list, state.results.list)
+        assertEquals(ref, state.results.lists.single())
+    }
+
+    @Test fun recommendationsByFrequencyWithoutShelfBooks() {
+        val result = mergePicks(listOf(book("1"), book("2"), book("3"), book("2"), book("4").copy(author = "作者")),
+            setOf("qimao:3"), setOf("书4" to "作者"))
+        assertEquals(listOf("2", "1"), result.map { it.id })
     }
 }
