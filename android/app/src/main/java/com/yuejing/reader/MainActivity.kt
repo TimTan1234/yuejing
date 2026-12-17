@@ -52,4 +52,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        // Leaving the app while the system bars animate can freeze Compose's insets midway. Ask for the real ones.
+        window.decorView.requestApplyInsets()
+    }
 }
