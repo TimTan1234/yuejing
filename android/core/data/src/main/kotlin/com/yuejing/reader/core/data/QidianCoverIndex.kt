@@ -15,6 +15,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.jsoup.Jsoup
 
 @Serializable
 internal data class CoverBookMatch(val id: String, val title: String, val author: String = "")
@@ -32,7 +33,7 @@ internal class QidianCoverIndex @Inject constructor(
         .followRedirects(false)
         .build()
 
-    suspend fun lookup(title: String, author: String): Set<String> {
+    suspend fun lookup(title: String, author: String, searchMobile: Boolean): Set<String> {
         val normalizedTitle = normalizeCoverTitle(title)
         val normalizedAuthor = normalizeCoverAuthor(author)
         if (normalizedTitle.isBlank()) return emptySet()
@@ -43,12 +44,29 @@ internal class QidianCoverIndex @Inject constructor(
         if (matches.isNotEmpty()) return matches
 
         val endpoint = context.getString(R.string.qidian_cover_lookup_endpoint)
-            .toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return emptySet()
+            .toHttpUrlOrNull()?.takeIf { it.isHttps }
+        // Only an explicit local-book request may send a title to mobile search.
+        if (endpoint == null) {
+            if (!searchMobile) return emptySet()
+            return exactCoverMatches(normalizedTitle, normalizedAuthor, searchMobileBooks(normalizedTitle))
+        }
         return exactCoverMatches(
             normalizedTitle,
             normalizedAuthor,
             fetchMatches(endpoint, title.trim(), if (normalizedAuthor.isEmpty()) "" else author.trim()),
         )
+    }
+
+    private suspend fun searchMobileBooks(title: String): List<CoverBookMatch> = runInterruptible {
+        val url = HttpUrl.Builder().scheme("https").host("m.qidian.com")
+            .addPathSegment("soushu").addPathSegment("$title.html").build()
+        val request = Request.Builder().url(url).header("Accept", "text/html").build()
+        lookupClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Mobile search HTTP ${response.code}")
+            val source = response.body?.source() ?: throw IOException("Missing search response")
+            if (source.request(2L * 1024 * 1024 + 1)) throw IOException("Search page too large")
+            mobileCoverBooks(source.readUtf8())
+        }
     }
 
     private suspend fun fetchMatches(endpoint: HttpUrl, title: String, author: String): List<CoverBookMatch> =
@@ -70,6 +88,19 @@ internal class QidianCoverIndex @Inject constructor(
                 }
             }
         }
+}
+
+internal fun mobileCoverBooks(html: String): List<CoverBookMatch> {
+    val page = Jsoup.parse(html)
+    val rows = page.select(".y-list__item a[data-bid]")
+    if (rows.isEmpty() && page.getElementById("vite-plugin-ssr_pageContext") == null) {
+        throw IOException("Missing mobile search results")
+    }
+    return rows.mapNotNull { row ->
+        val title = row.selectFirst("h2")?.text() ?: return@mapNotNull null
+        val author = row.selectFirst("p[class*=searchBookAuthor]")?.text().orEmpty()
+        CoverBookMatch(row.attr("data-bid"), title, author)
+    }
 }
 
 internal fun exactCoverMatches(
@@ -95,7 +126,8 @@ internal fun isQidianBookId(id: String): Boolean = id.matches(qidianIdPattern)
 
 private val qidianIdPattern = Regex("[0-9]{5,12}")
 private val lookupJson = Json { ignoreUnknownKeys = true }
-private val verifiedCoverBooks = listOf(
+internal val verifiedCoverBooks = listOf(
+    CoverBookMatch("1040855767", "深空之影", "虚伪王庭"),
     CoverBookMatch("1047811247", "时间停止只是考古学技能的一部分", "迷路的太阳帆"),
 )
 private const val MAX_LOOKUP_BYTES = 64L * 1024

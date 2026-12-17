@@ -37,4 +37,26 @@ class BookshelfCoverTest {
         val book = CoverBookMatch("1047811247", "科幻书", "甲")
         assertEquals(setOf(book.id), exactCoverMatches("科幻书", "", listOf(book, book)))
     }
+
+    @Test
+    fun importedTxtOutsideRankingsCanResolveWithoutAuthorOrLookupServer() {
+        assertEquals(setOf("1040855767"), exactCoverMatches("深空之影", "", verifiedCoverBooks))
+        assertEquals(emptySet(), exactCoverMatches("深空之影", "其他作者", verifiedCoverBooks))
+    }
+
+    @Test
+    fun mobileSearchKeepsAmbiguityAndIgnoresFuzzyResults() {
+        fun row(id: String, title: String, author: String) = """
+            <li class="y-list__item"><a data-bid="$id"><h2><mark>远山</mark>$title</h2>
+                <p class="_searchBookAuthor_abc_429">$author</p></a></li>
+        """
+        val books = mobileCoverBooks(row("12345", "传", "甲") + row("12346", "", "乙") + row("12347", "", "甲"))
+        assertEquals(setOf("12346", "12347"), exactCoverMatches("远山", "", books))
+        assertEquals(setOf("12347"), exactCoverMatches("远山", "甲", books))
+    }
+
+    @Test
+    fun unavailableSearchPageIsNotAnEmptyCatalog() {
+        kotlin.test.assertFailsWith<java.io.IOException> { mobileCoverBooks("<title>访问受限</title>") }
+    }
 }

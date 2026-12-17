@@ -64,7 +64,7 @@ class BookshelfCoverRepository @Inject internal constructor(
         val sourceImage = sourceCover?.let { downloadCover(it) }
         val image = sourceImage ?: try {
             val reference = directBook ?: onlineBook?.bookUrl?.let(::coverBookReference)
-                ?: findBook(book.title, book.author)
+                ?: findBook(book.title, book.author, searchMobile = !automatic && onlineBook == null)
             if (reference == null) {
                 return@withContext if (sourceCover == null) ShelfCoverResult.NOT_FOUND else ShelfCoverResult.DOWNLOAD_FAILED
             }
@@ -77,9 +77,9 @@ class BookshelfCoverRepository @Inject internal constructor(
         saveCover(bookId, image, automatic)
     }
 
-    private suspend fun findBook(title: String, author: String): CoverBookReference? = coroutineScope {
+    private suspend fun findBook(title: String, author: String, searchMobile: Boolean): CoverBookReference? = coroutineScope {
         val jj = async { coverLookup { jinjiang.search(title, author) } }
-        val qd = async { coverLookup { qidianIndex.lookup(title, author) } }
+        val qd = async { coverLookup { qidianIndex.lookup(title, author, searchMobile) } }
         val jinjiangMatches = jj.await()
         val qidianMatches = qd.await()
         val matches = jinjiangMatches.orEmpty().map { CoverBookReference(CoverPlatform.JINJIANG, it) } +
