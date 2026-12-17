@@ -15,7 +15,7 @@ timeout -k 30s 45m bash ./bin/source-monitor >"$tmp" 2>"$state/$stamp.stderr" ||
 if (( rc > 1 )) || ! awk -F'|' '
     /^\|[男女]\|/ && NF == 9 { rows++; sites[$3]++; if ($6 != "通过") bad++ }
     END { for (s in sites) if (sites[s] != 2) exit 1
-          if (rows != 14 || length(sites) != 7 || (bad > 0) != code) exit 1 }
+          if (rows != 16 || length(sites) != 8 || (bad > 0) != code) exit 1 }
 ' code="$rc" "$tmp"; then
     echo "运行异常，检查 $tmp 和同名 stderr" >&2
     exit 2

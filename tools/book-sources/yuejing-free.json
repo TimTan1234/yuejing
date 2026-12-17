@@ -105,5 +105,34 @@
     "ruleContent": {
       "content": "#content p@text"
     }
+  },
+  {
+    "bookSourceName": "红袖读书 · 网页免费",
+    "bookSourceUrl": "https://m.hongxiu.com#yj-free",
+    "bookSourceGroup": "阅境免费,女频",
+    "bookSourceType": 0,
+    "enabled": true,
+    "searchUrl": "https://m.hongxiu.com/so/{{key}}",
+    "ruleSearch": {
+      "bookList": ".book-li",
+      "name": "h4.book-title@text",
+      "author": ".book-author@text",
+      "bookUrl": "a.book-layout@href",
+      "intro": ".book-desc@text",
+      "coverUrl": "img@data-src"
+    },
+    "ruleBookInfo": {
+      "name": "h1.book-title@text",
+      "author": ".book-rand-a a@text",
+      "tocUrl": "a[href^=/chapterlist/]@href"
+    },
+    "ruleToc": {
+      "chapterList": ".chapter-li a.chapter-li-a:not(.unpay)",
+      "chapterName": ".chapter-index@text",
+      "chapterUrl": "href"
+    },
+    "ruleContent": {
+      "content": ".chapter-content p@text"
+    }
   }
 ]

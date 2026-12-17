@@ -5,8 +5,10 @@ import com.yuejing.reader.core.source.SourceEngine
 
 class MonitorTest {
     @Test fun inventory() {
-        assertEquals(7, sources().size)
-        assertEquals(sources().keys, samples.groupBy { it.host }.keys)
+        // 8 sampled sites plus 15 hosts from the owner-added Yiove entries, which have no samples and are never executed.
+        assertEquals(23, sources().size)
+        assertTrue(samples.groupBy { it.host }.keys.all { it in sources() })
+        assertEquals(8, samples.groupBy { it.host }.size)
         assertTrue(samples.groupBy { it.host }.values.all { it.size == 2 })
     }
 
