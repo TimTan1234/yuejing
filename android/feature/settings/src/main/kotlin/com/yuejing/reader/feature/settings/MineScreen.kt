@@ -433,24 +433,6 @@ private fun MineHomeContent(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     MineEntryRow(
-                        title = stringResource(R.string.mine_entry_notes),
-                        onClick = { onNavigate(MinePage.NotesList) },
-                    )
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = tokens.divider,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    MineEntryRow(
-                        title = stringResource(R.string.mine_entry_backup),
-                        onClick = { onNavigate(MinePage.Backup) },
-                    )
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = tokens.divider,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    MineEntryRow(
                         title = stringResource(R.string.mine_entry_about),
                         onClick = { onNavigate(MinePage.About) },
                     )
