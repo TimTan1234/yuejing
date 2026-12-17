@@ -138,7 +138,7 @@ private fun BookChoices(books: List<InsightBook>, select: (InsightBook) -> Unit)
 }
 
 @Composable
-internal fun Credit(b: InsightBook) {
+internal fun Credit(b: InsightBook, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary) {
     val handler = LocalUriHandler.current
     val context = LocalContext.current
     TextButton(onClick = {
@@ -146,7 +146,7 @@ internal fun Credit(b: InsightBook) {
             Toast.makeText(context, R.string.discovery_open_url_failed, Toast.LENGTH_SHORT).show()
         }
     }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-        Text("DaoSearch ↗", style = MaterialTheme.typography.labelSmall)
+        Text("DaoSearch ↗", color = color, style = MaterialTheme.typography.labelSmall)
     }
 }
 

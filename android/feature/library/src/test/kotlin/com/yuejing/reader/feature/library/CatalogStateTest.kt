@@ -49,6 +49,14 @@ class CatalogStateTest {
     }
 
     @Test
+    fun updateTimeReadsAsAge() {
+        val now = java.time.Instant.parse("2026-12-17T08:00:00Z")
+        assertEquals(listOf("今天更新", "3 天前更新", "2 个月前更新", "1 年前更新", ""),
+            listOf("2026-12-17T01:00:00Z", "2026-12-14T07:00:00+00:00", "2026-10-10T00:00:00Z", "2025-11-01T00:00:00Z", null)
+                .map { updatedText(it, now) })
+    }
+
+    @Test
     fun largeNumbersAreShortened() {
         assertEquals(listOf("9.5", "9999", "1万", "84.9万", "375.8万", "2.3亿"),
             listOf<Number>(9.5, 9999L, 10000, 848768L, 3757961.0, 230000000L).map(::amount))
