@@ -129,6 +129,7 @@ fun BookDetailScreen(
     val connected = remember(session) { vm.insights.connected }
     val ranked = uiState.rankedDetail?.book
     val platformKey = uiState.work?.let { "${it.source}:${it.id}" } ?: ranked?.compositeId ?: uiState.shelfDetail?.platformKey
+    val tracks by vm.insights.tracks.collectAsStateWithLifecycle()
     val known = platformKey != null
     // For a known book the panel only asks for the access code.
     val searchOpen = showInsights && !(known && connected)
@@ -330,13 +331,25 @@ fun BookDetailScreen(
                             }
                             shelfDetail.metadataPlatform?.let { platform ->
                                 item(key = "metadata_source") {
-                                    Text(
-                                        stringResource(if (platform == com.yuejing.reader.core.model.DiscoveryPlatform.JJWXC)
-                                            R.string.metadata_jinjiang else R.string.metadata_other),
-                                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        val label = shelfDetail.metadataName?.let { "资料来自$it" }
+                                            ?: stringResource(if (platform == "jjwxc") R.string.metadata_jinjiang else R.string.metadata_other)
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        shelfDetail.metadataUrl?.let { url ->
+                                            val source = InsightBook(platform, "", shelfDetail.platformKey.orEmpty().substringAfter(':'), url, title)
+                                            if (source.validLink()) Credit(source)
+                                        }
+                                    }
+                                }
+                            }
+                            tracks[shelfDetail.platformKey ?: platformKey]?.let { track ->
+                                track.credit()?.let { source ->
+                                    item(key = "platform_updates") {
+                                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(track.label, style = MaterialTheme.typography.bodySmall)
+                                            Credit(source)
+                                        }
+                                    }
                                 }
                             }
                             if (shelfDetail.chapterCount > 0) {

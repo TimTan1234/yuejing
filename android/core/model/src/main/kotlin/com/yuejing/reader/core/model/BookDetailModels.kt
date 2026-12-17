@@ -34,7 +34,9 @@ data class ShelfBookDetail(
     val progressChapterIndex: Int?,
     val newChapterCount: Int,
     val status: String? = null,
-    val metadataPlatform: DiscoveryPlatform? = null,
+    val metadataPlatform: String? = null,
+    val metadataName: String? = null,
+    val metadataUrl: String? = null,
     val platformKey: String? = null,
 ) {
     fun readingProgressState(): BookReadingProgressState {

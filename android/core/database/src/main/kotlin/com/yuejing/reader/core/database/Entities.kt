@@ -259,4 +259,8 @@ data class BookMetadataEntity(
     val category: String?,
     val status: String?,
     val fetchedAt: Long,
+    @ColumnInfo(defaultValue = "'web'") val provider: String = "web",
+    val platformName: String? = null,
+    val creditUrl: String? = null,
+    val coverUrl: String? = null,
 )

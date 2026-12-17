@@ -57,6 +57,7 @@ data class ReviewSignals(
 @Serializable
 data class InsightResponse(
     val books: List<InsightBook> = emptyList(), val book: InsightBook? = null,
+    val tracks: List<Track> = emptyList(),
     val boards: List<InsightBoard> = emptyList(), val platforms: Map<String, String> = emptyMap(),
     val lists: List<BookListRef> = emptyList(),
     val options: CatalogOptions? = null, val remaining: Int? = null,
@@ -113,6 +114,52 @@ class DiscoveryInsights internal constructor(
         }
     }
 
+    @Volatile private var pausedDay = -1L
+
+    private suspend fun background(action: String, payload: String): InsightResponse {
+        val today = System.currentTimeMillis() / 86_400_000
+        if (pausedDay == today) throw InsightFailure(429, daily = true)
+        return try {
+            send(action, payload, emptyMap())
+        } catch (e: InsightFailure) {
+            if (e.status == 429 && e.daily) pausedDay = today
+            throw e
+        }
+    }
+
+    suspend fun match(title: String, author: String): InsightResponse {
+        val name = normalizeCoverTitle(title)
+        val writer = normalizeCoverAuthor(author)
+        if (!connected || name.length !in 1..100 || writer.length > 80 ||
+            name.contains('/') || name.contains('\\') || name.endsWith(".txt", true) || name.endsWith(".epub", true)
+        ) return InsightResponse()
+        return background("match", json.encodeToString(mapOf("title" to name, "author" to writer)))
+    }
+
+    private val history = File(directory, "discovery-track")
+    private val tracking = MutableStateFlow(runCatching {
+        json.decodeFromString<Map<String, Track>>(history.readText())
+    }.getOrDefault(emptyMap()))
+    val tracks = tracking.asStateFlow()
+
+    internal suspend fun track(keys: Set<String>, day: Long) = withContext(Dispatchers.IO) {
+        if (!connected) return@withContext
+        val saved = tracking.value.filter { (id, row) -> row.day >= day - 1 || id in keys && row.label == "平台已完结" }.toMutableMap()
+        val due = keys.filter { saved[it]?.day != day && saved[it]?.label != "平台已完结" }
+        for (batch in due.chunked(50)) {
+            if (!connected) break
+            // Reserve this day's attempt before I/O, including failures and process restarts.
+            batch.forEach { id -> saved[id] = (saved[id] ?: Track(id)).copy(day = day) }
+            history.writeText(json.encodeToString(saved))
+            tracking.value = saved.toMap()
+            val result = background("track", json.encodeToString(mapOf("ids" to batch)))
+            batch.forEach { saved[it] = Track(it, day = day) }
+            result.tracks.filter { it.id in batch }.forEach { saved[it.id] = it.copy(day = day) }
+            history.writeText(json.encodeToString(saved))
+            tracking.value = saved.toMap()
+        }
+    }
+
     private val presets = File(directory, "discovery-filters")
 
     fun savedQueries(): List<CatalogQuery> = runCatching {
@@ -150,6 +197,7 @@ class DiscoveryInsights internal constructor(
     private fun changeSession(value: String, invalid: Boolean) {
         if (value.isEmpty()) credential.delete()
         picks = emptyList()
+        pausedDay = -1L
         session = value
         rejected = invalid
         cache = InsightCache()
@@ -225,7 +273,7 @@ class DiscoveryInsights internal constructor(
         val data = json.decodeFromString<InsightResponse>(body.string())
         return data.copy(
             books = data.books.mapNotNull { it.trusted() }.filter { action !in setOf("catalog", "like", "board") || it.source == args["source"] },
-            book = data.book?.trusted()?.takeIf { it.source == args["source"] && it.id == args["id"] },
+            book = data.book?.trusted()?.takeIf { action == "match" || it.source == args["source"] && it.id == args["id"] },
         )
     }
 }
@@ -252,4 +300,13 @@ internal class InsightCache(private val now: () -> Long = { System.nanoTime() / 
             if (entries.size > 64) entries.remove(entries.keys.first())
             result
         }
+}
+
+@Serializable
+data class Track(
+    val id: String, val status: String = "", val canonical: String = id,
+    val label: String = "", val url: String = "", val day: Long = 0,
+) {
+    fun credit() = InsightBook(canonical.substringBefore(':'), "", canonical.substringAfter(':'), url, "")
+        .takeIf { label.isNotBlank() && it.validLink() }
 }

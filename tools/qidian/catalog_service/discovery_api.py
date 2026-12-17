@@ -8,6 +8,7 @@ import re
 from threading import Condition
 from contextlib import contextmanager
 import time
+import unicodedata
 
 import httpx
 
@@ -232,6 +233,48 @@ def collection_page(payload, source, code, board):
     return dict(books=rows, last=payload["page"]["last"])
 
 
+def normalized(value, author=False):
+    text = unicodedata.normalize("NFKC", value).strip()
+    if author:
+        text = text.removeprefix("作者:").strip().removesuffix("著").strip()
+        return "" if text in ("未知", "佚名", "未知作者") else text
+    if text.startswith("《") and text.endswith("》"):
+        text = text[1:-1]
+    return "".join(text.split())
+
+
+def progress_rows(payload, ids):
+    tracks = []
+    for entry in payload["data"]:
+        key, status = entry["id"], entry["status"]
+        if key not in ids or status not in ("found", "not_found", "moved"):
+            raise RuntimeError("unexpected tracking result")
+        if status == "not_found":
+            tracks.append(dict(id=key, status=status))
+            continue
+        book = entry["book"]
+        item = card(book)
+        canonical = entry["canonical_id"] if status == "moved" else key
+        if not item or canonical != f'{item["source"]}:{item["id"]}':
+            continue
+        state = (book.get("availability") or {}).get("state")
+        pace = book.get("pace") or {}
+        if state == "removed_at_source":
+            label = "平台已下架"
+        elif state != "available":
+            continue
+        elif book.get("status") == "completed":
+            label = "平台已完结"
+        elif pace.get("paused"):
+            label = "近期停更"
+        elif pace.get("chapters_per_week"):
+            label = f'约每周 {amount(pace["chapters_per_week"])} 章'
+        else:
+            label = ""
+        tracks.append(dict(id=key, status=status, canonical=canonical, url=item["url"], label=label))
+    return dict(tracks=tracks)
+
+
 class Discovery:
     def __init__(self, client, clock=time.monotonic):
         self.client, self.clock = client, clock
@@ -298,8 +341,23 @@ class Discovery:
             self.reset = self.clock() + 300
         return dict(remaining=self.remaining, listed=self.listed, free=self.free)
 
-    def cached(self, path, params, transform, ttl, tier=0):
-        key = path, json.dumps(params, sort_keys=True)
+    def remember(self, key, until, result, etag=None):
+        self.cache[key] = (until, result, etag)
+        self.cache.move_to_end(key)
+        if len(self.cache) > 256:
+            self.cache.popitem(last=False)
+
+    def cached(self, path, params, transform, ttl, tier=0, variant=""):
+        key = path + variant, json.dumps(params, sort_keys=True)
+        if tier == 2 and self.clock() >= self.reset:
+            with self.slot(tier):
+                now = self.clock()
+                until, result, _ = self.cache.get(key, (0, None, None))
+                if now < until:
+                    return result
+                if now >= self.reset:
+                    self.usage()
+        # Give interactive requests a turn after the free quota check.
         with self.slot(tier):
             now = self.clock()
             until, result, etag = self.cache.get(key, (0, None, None))
@@ -308,7 +366,9 @@ class Discovery:
             if path.endswith("/books") and now >= self.list_checked:
                 self.usage()
             response = self.upstream(path, params, tier, etag)
-            if response.status_code == 404 and ("like" in params or "/booklists" in path or
+            if response.status_code == 404 and variant == "#match":
+                result, etag = {}, None
+            elif response.status_code == 404 and ("like" in params or "/booklists" in path or
                                                 "/rankings" in path or path.endswith(("/similar", "/novels-like"))):
                 reason = response.json()["error"]["code"]
                 result = dict(books=[], reason="not_supported" if reason == "not_supported" else "not_found")
@@ -323,10 +383,7 @@ class Discovery:
             elif result is None:
                 raise RuntimeError()
             seconds = ttl if isinstance(ttl, int) else cache_seconds(ttl, result)
-            self.cache[key] = (now + seconds, result, etag)
-            self.cache.move_to_end(key)
-            if len(self.cache) > 256:
-                self.cache.popitem(last=False)
+            self.remember(key, now + seconds, result, etag)
             return result
 
     def options(self, source, tier=0):
@@ -343,7 +400,55 @@ class Discovery:
             self.validations[source] = until, result
         return result
 
+    def match(self, args):
+        title, author = args.get("title"), args.get("author", "")
+        if (args.keys() - {"title", "author"} or not isinstance(title, str) or not isinstance(author, str)
+                or not 1 <= len(title.strip()) <= 100 or len(author) > 80):
+            raise ValueError()
+        title, author = normalized(title), normalized(author, True)
+        if not title:
+            raise ValueError()
+        key = "match", (title, author)
+        with self.slot(2):
+            until, result, _ = self.cache.get(key, (0, None, None))
+            if self.clock() < until:
+                return result
+
+        def candidates(p):
+            return dict(rows=[card(b) for b in p["data"] if normalized(zh(b.get("title"))) == title],
+                        truncated=len(p["data"]) >= 25)
+
+        search = self.cached("search", dict(q=title, limit=25), candidates, 21600, 2)
+        rows = [r for r in search["rows"] if r and (not author or normalized(r["author"], True) == author)]
+        result = dict(book=None)
+        if len(rows) > 1 or (not author and (search["truncated"] or None in search["rows"])):
+            result["reason"] = "ambiguous"
+        elif len(rows) == 1:
+            row = rows[0]
+            book = self.cached(f'books/{row["source"]}/{row["id"]}', {},
+                               lambda p: profile(p["data"]), 21600, 2, "#match")
+            if (book and (book["source"], book["id"]) == (row["source"], row["id"])
+                    and normalized(book["title"]) == title
+                    and normalized(book["author"], True) == normalized(row["author"], True)):
+                result["book"] = {k: book[k] for k in (
+                    "source", "platform", "id", "url", "title", "author", "cover", "intro", "genre", "status")}
+            elif not author:
+                result["reason"] = "ambiguous"
+        with self.slot(2):
+            self.remember(key, self.clock() + (86400 if result["book"] else 21600), result)
+        return result
+
     def run(self, action, args):
+        if action == "match":
+            return self.match(args)
+        if action == "track":
+            ids = args.get("ids")
+            if (args.keys() != {"ids"} or not isinstance(ids, list) or not 1 <= len(ids) <= 50
+                    or any(not isinstance(k, str) or not re.fullmatch("[a-z0-9]+:[0-9]{1,24}", k)
+                           or k.split(":")[0] not in SOURCES for k in ids)):
+                raise ValueError()
+            return self.cached("books", {"ids": ",".join(sorted(set(ids)))},
+                               lambda p: progress_rows(p, ids), 43200, 2)
         source, raw = args.get("source"), args.get("id")
         if action == "usage" and not args:
             with self.slot(0):

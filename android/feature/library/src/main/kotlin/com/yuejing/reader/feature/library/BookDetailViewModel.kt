@@ -280,7 +280,10 @@ internal class BookDetailViewModel @Inject constructor(
                 val hitPair = if (shelf == null) discoveryRepository.findRankedBook(rankedId!!) else {
                     DiscoveryPlatform.entries.firstNotNullOfOrNull { platform ->
                         discoveryRepository.observeBoards(platform).first().firstNotNullOfOrNull { board ->
-                            board.books.firstOrNull { it.matchesShelfWork(shelf.book.title, shelf.book.author) }
+                            board.books.firstOrNull {
+                                (shelf.platformKey == null || it.compositeId == shelf.platformKey) &&
+                                    it.matchesShelfWork(shelf.book.title, shelf.book.author)
+                            }
                                 ?.let { board to it }
                         }
                     }

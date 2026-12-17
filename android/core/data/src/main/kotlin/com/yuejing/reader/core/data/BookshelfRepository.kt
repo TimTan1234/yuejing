@@ -37,19 +37,24 @@ class BookshelfRepository @Inject constructor(
     private val readingProgressDao: ReadingProgressDao,
     private val onlineBookRepository: OnlineBookRepository,
 ) {
-    fun platformKeys(discovery: DiscoveryRepository): Flow<Map<String, String>> {
+    fun platformKeys(discovery: DiscoveryRepository, ongoingOnly: Boolean = false): Flow<Map<String, String>> {
         val ranked = combine(com.yuejing.reader.core.model.DiscoveryPlatform.entries.map { discovery.observeBoards(it) }) { all ->
             all.flatMap { boards -> boards.flatMap { it.books } }.filter { it.author.isNotBlank() }
-                .associate { (it.title.trim() to it.author.trim()) to it.compositeId }
+                .associateBy { it.title.trim() to it.author.trim() }
         }
         return combine(bookDao.observeBookshelf(), bookDao.observePlatformIds(), onlineBookDao.observeAll(), ranked) {
             books, ids, online, matches ->
-            val metadata = ids.associate { it.bookId to "${it.platform}:${it.platformBookId}" }
-            val links = online.associate { it.bookId to bookReference(it.bookUrl) }
+            val metadata = ids.associateBy { it.bookId }
+            val sources = online.associateBy { it.bookId }
             books.mapNotNull { book ->
-                val key = metadata[book.id] ?: links[book.id]?.let { "${it.platform.id}:${it.id}" }
-                    ?: matches[book.title.trim() to book.author.trim()]
-                key?.let { book.id to it }
+                val extra = metadata[book.id]
+                val ranked = matches[book.title.trim() to book.author.trim()]
+                val key = extra?.let { "${it.platform}:${it.platformBookId}" }
+                    ?: sources[book.id]?.bookUrl?.let(::bookReference)?.let { "${it.platform.id}:${it.id}" } ?: ranked?.compositeId ?: return@mapNotNull null
+                if (ongoingOnly && (book.readStatus == ReadStatus.FINISHED || completedStatus(extra?.status) ||
+                        completedStatus(sources[book.id]?.kind) || (ranked?.compositeId == key && completedStatus(ranked.status)))
+                ) return@mapNotNull null
+                book.id to key
             }.toMap()
         }
     }

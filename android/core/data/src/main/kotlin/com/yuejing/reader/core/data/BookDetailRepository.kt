@@ -9,7 +9,6 @@ import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.ReadingProgressDao
 import com.yuejing.reader.core.database.asModel
 import com.yuejing.reader.core.model.Chapter
-import com.yuejing.reader.core.model.DiscoveryPlatform
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import com.yuejing.reader.core.model.sourceKindLabels
@@ -51,14 +50,19 @@ class BookDetailRepository @Inject constructor(
         val online = if (book.sourceType == SourceType.BOOK_SOURCE) onlineBookDao.getByBookId(bookId) else null
         val file = if (online == null) bookFileDao.getByBookId(bookId) else null
         val fields = detailFields(online?.intro, online?.kind, metadata)
+        val fallbackCover = metadata?.coverUrl?.takeIf { online?.coverUrl.isNullOrBlank() &&
+            (online?.coverPath ?: file?.coverPath).isNullOrBlank() }
+        val credit = metadata?.takeIf { it.provider == "daosearch" && (fields.platform != null || fallbackCover != null) }
         return ShelfBookDetail(
             book = book.asModel(),
             coverPath = online?.coverPath ?: file?.coverPath,
-            coverUrl = online?.coverUrl,
+            coverUrl = fallbackCover ?: online?.coverUrl,
             intro = fields.intro,
             kind = fields.category,
             status = fields.status,
-            metadataPlatform = fields.platform,
+            metadataPlatform = fields.platform ?: credit?.platform,
+            metadataName = credit?.platformName,
+            metadataUrl = credit?.creditUrl,
             platformKey = metadata?.let { "${it.platform}:${it.platformBookId}" }
                 ?: online?.bookUrl?.let(::bookReference)?.let { "${it.platform.id}:${it.id}" },
             sourceName = online?.let { sourceDao.getById(it.sourceId)?.name },
@@ -87,7 +91,7 @@ internal data class DetailFields(
     val intro: String?,
     val category: String?,
     val status: String?,
-    val platform: DiscoveryPlatform?,
+    val platform: String?,
 )
 
 internal fun detailFields(intro: String?, kind: String?, metadata: BookMetadataEntity?): DetailFields {
@@ -101,6 +105,6 @@ internal fun detailFields(intro: String?, kind: String?, metadata: BookMetadataE
         choose(intro, metadata?.intro),
         choose(category, metadata?.category),
         choose(status, metadata?.status),
-        if (used) DiscoveryPlatform.fromId(metadata?.platform) else null,
+        if (used) metadata?.platform else null,
     )
 }

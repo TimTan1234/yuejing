@@ -11,8 +11,8 @@ enum class DiscoveryPlatform(val id: String) {
     }
 
     companion object {
-        fun fromId(id: String?): DiscoveryPlatform =
-            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: QIDIAN
+        fun fromId(id: String?): DiscoveryPlatform? =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
     }
 }
 

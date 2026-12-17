@@ -277,3 +277,65 @@ class DiscoveryApiTest(unittest.TestCase):
         self.assertEqual([(r["source"], r["note"], r["stars"]) for r in rows],
                          [("jjwxc", "推荐语", 4), ("qidian", "", None)])
         self.assertEqual(self.api.run("lists", dict(self.args, source="faloo"))["reason"], "not_supported")
+
+    def test_match_conflicts_and_detail_verification(self):
+        self.api.reset, self.api.remaining = 3600, 3000
+        row = book(source="fanqie")
+        other = dict(book(), author={"zh": "另一位"})
+        self.responses = [[row, other], dict(row, author={"zh": "另一位"}), dict(row, mature=True)]
+        self.assertEqual(self.api.run("match", dict(title="样书", author="未知"))["reason"], "ambiguous")
+        self.assertIsNone(self.api.run("match", dict(title="样书", author="某作者"))["book"])
+        self.assertIsNone(self.api.run("match", dict(title="样书", author="无此人"))["book"])
+        self.assertEqual(len(self.requests), 2)
+        self.responses = [[row], dict(row, mature=True)]
+        self.now = 21601
+        self.api.reset = 30000
+        self.assertIsNone(self.api.run("match", dict(title="样书", author="某作者"))["book"])
+        for args in (dict(title=" "), dict(title="样书", url="url"), dict(title="样书", author=1)):
+            with self.assertRaises(ValueError):
+                self.api.run("match", args)
+
+    def test_match_hit_and_ttl(self):
+        row = book(source="fanqie")
+        self.responses = [dict(remaining=3000, listed_today=0, listed_free=0), [row], dict(row, status="ongoing")]
+        args = dict(title="《样 书》", author="作者：某作者 著")
+        result = self.api.run("match", args)
+        self.assertEqual(result["book"]["platform"], "番茄")
+        self.assertEqual(self.requests[1].params["q"], "样书")
+        self.assertTrue(self.requests[2].path.endswith("/books/fanqie/123"))
+        self.now = 86399
+        self.assertEqual(self.api.run("match", args), result)
+        self.assertEqual(len(self.requests), 3)
+
+    def test_background_quota_preserves_manual_access(self):
+        self.responses = [dict(remaining=1799, listed_today=0, listed_free=0), book()]
+        with self.assertRaises(Limited):
+            self.api.run("track", dict(ids=["qidian:123"]))
+        with self.assertRaises(Limited):
+            self.api.run("match", dict(title="样书", author="某作者"))
+        self.assertEqual(self.api.run("book", self.args)["book"]["id"], "123")
+        self.assertEqual(len(self.requests), 2)
+
+    def test_track_statuses_and_revalidation(self):
+        for ids in ([], ["qidian:1"] * 51, ["bad:1"], ["qidian:a"], "qidian:1"):
+            with self.assertRaises(ValueError):
+                self.api.run("track", dict(ids=ids))
+        self.assertFalse(self.requests)
+        self.api.reset, self.api.remaining = 90000, 3000
+        rows = [
+            dict(id="qidian:1", status="found", book=dict(book("1"), pace=dict(chapters_per_week=7))),
+            dict(id="qidian:2", status="moved", canonical_id="fanqie:2", book=dict(book("2", "fanqie"), status="completed")),
+            dict(id="qidian:3", status="not_found", book=None),
+            dict(id="qidian:4", status="found", book=dict(book("4"), availability=dict(state="removed_at_source"))),
+            dict(id="qidian:5", status="found", book=dict(book("5"), pace=dict(paused=True))),
+            dict(id="qidian:6", status="found", book=dict(book("6"), mature=True)),
+        ]
+        self.responses = [httpx.Response(200, headers={"ETag": '"batch"'}, json=dict(data=rows)), httpx.Response(304)]
+        args = dict(ids=[r["id"] for r in rows])
+        tracks = self.api.run("track", args)["tracks"]
+        self.assertEqual([t.get("label") for t in tracks], ["约每周 7 章", "平台已完结", None, "平台已下架", "近期停更"])
+        self.assertEqual(tracks[1]["canonical"], "fanqie:2")
+        self.assertNotIn("title", str(tracks))
+        self.now = 43201
+        self.assertEqual(self.api.run("track", args)["tracks"], tracks)
+        self.assertEqual(self.headers["If-None-Match"], '"batch"')

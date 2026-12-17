@@ -494,7 +494,7 @@ class DiscoveryRepository internal constructor(
 
     fun readSavedPlatform(): DiscoveryPlatform {
         val saved = DiscoveryPlatform.fromId(preferenceStore?.readSelectedPlatformId())
-        return if (isPlatformAvailable(saved)) saved else DiscoveryPlatform.QIDIAN
+        return if (saved != null && isPlatformAvailable(saved)) saved else DiscoveryPlatform.QIDIAN
     }
 
     fun saveSelectedPlatform(platform: DiscoveryPlatform) {
