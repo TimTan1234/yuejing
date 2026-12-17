@@ -217,4 +217,20 @@ class TxtParserTest {
 
     private fun ByteArray.decodeWithoutBom(bom: ByteArray, charset: Charset): String =
         String(this, bom.size, size - bom.size, charset)
+
+    @Test
+    fun separatesAuthorFromFileNameWithoutBrackets() {
+        val file = File.createTempFile("name", ".txt")
+        try {
+            file.writeText("第一章 开始\n正文\n")
+            fun parsed(name: String) = TxtParser.parse(file, name).let { it.title to it.author }
+            assertEquals("长夜" to "张三", parsed("长夜  作者 张三.txt"))
+            assertEquals("长夜" to "张三", parsed("长夜 作者：张三.txt"))
+            assertEquals("长夜" to "张三", parsed("《长夜》作者 张三.txt"))
+            assertEquals("我是作者 他是读者" to "", parsed("我是作者 他是读者.txt"))
+            assertEquals("作者：张三" to "张三", parsed("作者：张三.txt"))
+        } finally {
+            file.delete()
+        }
+    }
 }

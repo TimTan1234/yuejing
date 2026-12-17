@@ -369,6 +369,13 @@ private fun ReaderContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (uiState.isOnlineBook) {
+                        Text(
+                            text = stringResource(R.string.reader_source_load_failed),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(uiState.settings.colorPreset.bodyArgb),
+                        )
+                    }
                     Text(
                         text = errorMessage.ifBlank { stringResource(R.string.reader_load_failed) },
                         style = MaterialTheme.typography.bodyMedium,
@@ -376,6 +383,11 @@ private fun ReaderContent(
                     )
                     Button(onClick = viewModel::retry) {
                         Text(text = stringResource(R.string.reader_retry))
+                    }
+                    if (uiState.isOnlineBook) {
+                        androidx.compose.material3.TextButton(onClick = viewModel::openChangeSource) {
+                            Text(stringResource(R.string.reader_menu_change_source), color = panelColors.accent)
+                        }
                     }
                 }
             }

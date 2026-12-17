@@ -111,38 +111,25 @@ class BookImportRepository @Inject constructor(
             if (existing != null) {
                 val fileRow = bookFileDao.getByBookId(existing.id)
                 val fileMissing = fileRow == null || !File(fileRow.localFilePath).exists()
-                var newFileRow: BookFileEntity? = null
-                var newChapters: List<ChapterEntity>? = null
-                if (fileMissing) {
+                // The key ignores the file name and samples only part of the content, so a removed book
+                // must take everything from the file picked now, not from the stored copy.
+                if (fileMissing || existing.isDeleted) {
                     val installed = installFile(tmp, name, ext, existing.id)
                     finalFile = installed.file
                     coverFile = installed.cover
-                    newFileRow = installed.fileRow.copy(coverPath = installed.fileRow.coverPath ?: fileRow?.coverPath)
-                    // A record restored by sync has no local chapter rows yet; rebuild them from the file.
-                    newChapters = installed.chapters
-                } else if (existing.isDeleted) {
-                    // Re-importing a previously deleted local book rebuilds chapters using the latest parser rules.
-                    val reparsed = parse(File(fileRow.localFilePath), name, ext)
-                    newChapters = chapterEntities(existing.id, reparsed)
-                    newFileRow = fileRow.copy(charset = reparsed.charset)
-                }
-                if (newFileRow != null || existing.isDeleted) {
+                    val newFileRow = installed.fileRow.copy(
+                        coverPath = fileRow?.coverPath?.takeIf { File(it).exists() } ?: installed.fileRow.coverPath,
+                    )
+                    val updated = existing.reimportedFrom(installed.parsed, now)
                     database.withTransaction {
-                        newFileRow?.let { bookFileDao.upsert(it) }
-                        newChapters?.let {
-                            chapterDao.deleteByBookId(existing.id)
-                            chapterDao.insertAll(it)
-                        }
-                        if (existing.isDeleted || newChapters != null) {
-                            bookDao.update(
-                                existing.copy(
-                                    isDeleted = false,
-                                    totalChapters = newChapters?.size ?: existing.totalChapters,
-                                    updatedAt = now,
-                                ),
-                            )
-                        }
+                        bookFileDao.upsert(newFileRow)
+                        // A record restored by sync has no local chapter rows yet; rebuild them from the file.
+                        chapterDao.deleteByBookId(existing.id)
+                        chapterDao.insertAll(installed.chapters)
+                        bookDao.update(updated)
                     }
+                    committed = true
+                    return updated.title
                 }
                 committed = true
                 return existing.title
@@ -271,3 +258,12 @@ class BookImportRepository @Inject constructor(
         const val TAG = "BookImport"
     }
 }
+
+/** A removed book takes the new file's title and author; one still on the shelf keeps its own. */
+internal fun BookEntity.reimportedFrom(parsed: ParsedBook, now: Long): BookEntity = copy(
+    title = if (isDeleted) parsed.title else title,
+    author = if (isDeleted) parsed.author else author,
+    totalChapters = parsed.chapters.size,
+    isDeleted = false,
+    updatedAt = now,
+)
