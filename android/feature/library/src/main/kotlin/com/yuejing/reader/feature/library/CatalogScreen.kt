@@ -372,7 +372,8 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
                 (b.author.isNotBlank() && (b.title to b.author) in shelf.second)
             CatalogRow(b, onShelf, query.action == "list") { onOpen(b) }
         }
-        item(key = "end") {
+        // No key: the list would follow this row down when the first books replace the placeholders.
+        item {
             when {
                 loading && books.isEmpty() && results.lists.isEmpty() -> Column { repeat(6) { SkeletonRow() } }
                 loading -> SkeletonRow()
