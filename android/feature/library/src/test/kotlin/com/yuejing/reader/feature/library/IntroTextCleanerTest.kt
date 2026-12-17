@@ -140,4 +140,11 @@ class IntroTextCleanerTest {
             cleanIntro(raw, "档案室"),
         )
     }
+
+    @Test
+    fun sourceKindKeepsOnlyCategoryWords() {
+        assertEquals(listOf("玄幻奇幻", "完结"), sourceKindLabels("玄幻奇幻\n完结\n23:07:58"))
+        assertEquals(listOf("都市", "连载"), sourceKindLabels("都市，连载 / 12.3万字 2026-12-12"))
+        assertEquals(emptyList<String>(), sourceKindLabels(null))
+    }
 }

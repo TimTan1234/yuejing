@@ -394,7 +394,10 @@ private fun ReaderContent(
                 colors = panelColors,
                 onBack = onBack,
                 onSearch = { viewModel.openSearch() },
-                onDetails = { onDetails(viewModel.bookId) },
+                onDetails = {
+                    viewModel.hideMenu()
+                    onDetails(viewModel.bookId)
+                },
                 onToggleBookmark = viewModel::toggleCurrentBookmark,
                 isOnlineBook = uiState.isOnlineBook,
                 cacheProgress = uiState.cacheProgress,
@@ -477,7 +480,6 @@ private fun ReaderContent(
         ReaderMoreSettingsBottomSheet(
             settings = uiState.settings,
             isCurrentFontVariable = uiState.isCurrentFontVariable,
-            viewportWidthDp = uiState.viewportWidthDp,
             colors = panelColors,
             onBack = { viewModel.navigateBackPanel() },
             onUpdateThrottled = viewModel::updateSettingsThrottled,
@@ -498,7 +500,7 @@ private fun ReaderContent(
             windowBrightness = uiState.windowBrightness,
             onWindowBrightnessChange = viewModel::setWindowBrightness,
             onDismiss = { viewModel.openPanel(ReaderPanel.NONE) },
-            onSelectMarginStop = { marginDp ->
+            onSelectMargin = { marginDp ->
                 viewModel.updateSettingsThrottled { it.copy(horizontalMarginDp = marginDp) }
             },
             onSelectPageTurnMode = viewModel::selectPageTurnMode,

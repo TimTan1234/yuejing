@@ -223,3 +223,10 @@ internal object IntroTextCleaner {
 
 internal fun cleanIntro(intro: String?, bookTitle: String? = null): String =
     IntroTextCleaner.clean(intro, bookTitle)
+
+private val kindSeparator = Regex("""[,，、/|·\s]+""")
+
+/** Book sources pack categories, status, word counts and update times into one field. Keep only the words. */
+internal fun sourceKindLabels(kind: String?): List<String> = kind.orEmpty().split(kindSeparator)
+    .filter { label -> label.any(Char::isLetter) && label.none(Char::isDigit) }
+    .distinct()

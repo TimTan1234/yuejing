@@ -894,14 +894,9 @@ private fun buildUnreadMetaTokens(
     rankedDetail: RankedBookDetail?,
 ): List<String> {
     if (shelfDetail != null) {
-        return if (shelfDetail.book.sourceType == SourceType.BOOK_SOURCE) {
-            shelfDetail.kind
-                ?.split(',', '，', '/', '·')
-                ?.map { it.trim() }
-                ?.filter { it.isNotBlank() }
-                ?.distinct()
-                ?.take(3)
-                .orEmpty()
+        // The board section below already shows better tags and status for ranked books.
+        return if (shelfDetail.book.sourceType == SourceType.BOOK_SOURCE && rankedDetail == null) {
+            sourceKindLabels(shelfDetail.kind).take(3)
         } else emptyList()
     }
     if (rankedDetail != null) {

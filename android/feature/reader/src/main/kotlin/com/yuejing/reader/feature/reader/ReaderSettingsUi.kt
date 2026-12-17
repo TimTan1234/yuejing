@@ -114,7 +114,6 @@ import com.yuejing.reader.core.model.ReaderSettings
 import com.yuejing.reader.core.model.TapAction
 import com.yuejing.reader.core.model.TapZoneMode
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val FONT_IMPORT_MIME_TYPES = arrayOf(
@@ -124,8 +123,6 @@ private val FONT_IMPORT_MIME_TYPES = arrayOf(
     "application/vnd.ms-opentype",
     "application/octet-stream",
 )
-
-private val MARGIN_STOPS_DP: List<Float?> = listOf(14f, 18f, null, 26f, 32f)
 
 
 @Immutable
@@ -779,7 +776,7 @@ internal fun ReaderSettingsBottomSheet(
     windowBrightness: Float,
     onWindowBrightnessChange: (Float) -> Unit,
     onDismiss: () -> Unit,
-    onSelectMarginStop: (Float?) -> Unit,
+    onSelectMargin: (Float) -> Unit,
     onSelectLineHeightStop: (Float) -> Unit,
     onSelectPageTurnMode: (PageTurnMode) -> Unit,
     onSelectSpacing: (ReadingSpacing) -> Unit,
@@ -805,18 +802,7 @@ internal fun ReaderSettingsBottomSheet(
         }
     }
 
-    val defaultMarginDp = viewportWidthDp * 0.056f
-    val marginStopIndex = remember(settings.horizontalMarginDp, defaultMarginDp) {
-        val current = settings.horizontalMarginDp
-        if (current == null) {
-            2
-        } else {
-            MARGIN_STOPS_DP.indices.minByOrNull { idx ->
-                val stopValue = MARGIN_STOPS_DP[idx] ?: defaultMarginDp
-                abs(stopValue - current)
-            } ?: 2
-        }
-    }
+    val marginDp = settings.horizontalMarginDp ?: (viewportWidthDp * 0.056f)
     ModalBottomSheet(
         dragHandle = {
             Box(Modifier.padding(vertical = 6.dp).size(32.dp, 4.dp)
@@ -991,10 +977,9 @@ internal fun ReaderSettingsBottomSheet(
                     )
                     SettingSliderRow(
                         stringResource(R.string.reader_settings_margin),
-                        "${(settings.horizontalMarginDp ?: defaultMarginDp).roundToInt()}dp",
-                        marginStopIndex.toFloat(), 0f..MARGIN_STOPS_DP.lastIndex.toFloat(),
-                        MARGIN_STOPS_DP.size - 2, colors,
-                        { onSelectMarginStop(MARGIN_STOPS_DP[it.roundToInt()]) }, onFinishTypographyChange,
+                        "${marginDp.roundToInt()}dp",
+                        marginDp.coerceIn(12f, 36f), 12f..36f, 11, colors,
+                        { onSelectMargin((it / 2f).roundToInt() * 2f) }, onFinishTypographyChange,
                     )
 
                     // 2. 字体两列圆角卡片网格（末尾为「＋ 导入字体」）
@@ -1330,7 +1315,6 @@ private fun PageTurnOptionChip(
 internal fun ReaderMoreSettingsBottomSheet(
     settings: ReaderSettings,
     isCurrentFontVariable: Boolean,
-    viewportWidthDp: Float,
     colors: ReaderPanelColors,
     onBack: () -> Unit,
     onUpdateThrottled: ((ReaderSettings) -> ReaderSettings) -> Unit,
@@ -1338,17 +1322,11 @@ internal fun ReaderMoreSettingsBottomSheet(
     onOpenTapZones: () -> Unit,
     onResetTypography: () -> Unit,
 ) {
-    val defaultMarginDp = (viewportWidthDp * 0.056f).coerceIn(12f, 36f)
-    val effectiveMarginDp = settings.horizontalMarginDp ?: defaultMarginDp
-
     var paragraphSlider by remember(settings.paragraphSpacingEm) {
         mutableFloatStateOf(settings.paragraphSpacingEm)
     }
     var letterSlider by remember(settings.letterSpacingEm) {
         mutableFloatStateOf(settings.letterSpacingEm)
-    }
-    var marginSlider by remember(settings.horizontalMarginDp, defaultMarginDp) {
-        mutableFloatStateOf(effectiveMarginDp)
     }
     var weightSlider by remember(settings.fontWeight) {
         mutableFloatStateOf(settings.fontWeight.toFloat())
@@ -1425,25 +1403,6 @@ internal fun ReaderMoreSettingsBottomSheet(
                 onValueChangeFinished = {
                     val snapped = ((letterSlider / 0.01f).roundToInt() * 0.01f).coerceIn(-0.05f, 0.20f)
                     onUpdateImmediate { it.copy(letterSpacingEm = snapped) }
-                },
-            )
-
-            // 左右边距 12–36dp，步进 2dp（默认 null 显示换算 dp，拖动后才写入具体值）
-            SettingSliderRow(
-                label = stringResource(R.string.reader_more_horizontal_margin),
-                valueText = "${marginSlider.roundToInt()}dp",
-                value = marginSlider,
-                valueRange = 12f..36f,
-                steps = 11,
-                colors = colors,
-                onValueChange = { raw ->
-                    val snapped = (((raw - 12f) / 2f).roundToInt() * 2f + 12f).coerceIn(12f, 36f)
-                    marginSlider = snapped
-                    onUpdateThrottled { it.copy(horizontalMarginDp = snapped) }
-                },
-                onValueChangeFinished = {
-                    val snapped = (((marginSlider - 12f) / 2f).roundToInt() * 2f + 12f).coerceIn(12f, 36f)
-                    onUpdateImmediate { it.copy(horizontalMarginDp = snapped) }
                 },
             )
 

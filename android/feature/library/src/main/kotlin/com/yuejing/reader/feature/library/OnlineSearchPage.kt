@@ -245,7 +245,9 @@ private fun OnlineSearchGroupRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val kind = remember(group) {
-        group.hits.firstNotNullOfOrNull { it.kind?.takeIf(String::isNotBlank) }
+        group.hits.firstNotNullOfOrNull { hit ->
+            sourceKindLabels(hit.kind).take(3).joinToString(metaSeparator).takeIf(String::isNotBlank)
+        }
     }
     val latestChapter = remember(group) {
         group.hits.firstNotNullOfOrNull { it.lastChapter?.takeIf(String::isNotBlank) }
