@@ -278,3 +278,7 @@ python3 tools/reader-benchmark/report.py tools/reader-benchmark/samples/3649e2b.
 - JDK 17 执行 `bash gradlew testDebugUnitTest :core:parser:test :app:assembleDebug` 成功，Android 单测 296 项、解析器单测 20 项全部通过。覆盖最小页面片段、推荐书干扰、详情身份、缺字段、网络失败、资料优先级、换源与更新目录、改名清理、打开详情后资料变化。另用 SQLite 执行 Room 生成的迁移 SQL，验证保留旧书及级联删除。
 - 独立包真机使用合成 v8 库和测试 TXT。升级后原在线书及章节保留。《幼崽护养协会》在线版和 TXT 均补齐晋江资料。《深空之影》TXT 补齐简介、星际文明、完本，封面任务失败进入退避，未影响资料。随机名称 TXT 未写资料，能进入阅读页。模拟书源失效后点击“换源”可打开面板（#0006）。测试副本已卸载。
 - 未真机验收 EPUB、打开详情等待写入、真实换源后的资料保留、改名重导、备份恢复、跨天重试和随机 TXT 连续翻页。最后调整的网络失败回退、详情订阅及榜单分类回退未上机复测。
+
+### 批次 0 迁移复验 · 2026-12-17
+
+用 aapt2 确认独立测试包为 `com.yuejing.reader.check35a`。无界面 instrumentation 在真机用合成 v8 库副本启动 Room，确认版本升到 9，原有 1 本书和 1 章仍在，book_metadata 初始为空。没有访问正式库或操作屏幕，副本已卸载。上一节尚未验收的交互项本次未补测。
