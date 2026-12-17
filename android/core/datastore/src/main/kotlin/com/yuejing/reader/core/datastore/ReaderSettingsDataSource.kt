@@ -45,6 +45,7 @@ class ReaderSettingsDataSource @Inject constructor(
             preferences[Keys.pageTurnMode] = updated.pageTurnMode.name
             preferences[Keys.localOverride] = updated.localOverride
             preferences[Keys.keepScreenOn] = updated.keepScreenOn
+            preferences[Keys.pullBookmark] = updated.pullBookmark
             preferences[Keys.volumeKeyTurn] = updated.volumeKeyTurn
             preferences[Keys.volumeKeyReversed] = updated.volumeKeyReversed
             preferences[Keys.tapZoneMode] = updated.tapZoneMode.name
@@ -77,6 +78,7 @@ class ReaderSettingsDataSource @Inject constructor(
                 ?: defaults.pageTurnMode,
             localOverride = preferences[Keys.localOverride] ?: defaults.localOverride,
             keepScreenOn = stored[Keys.keepScreenOn] as? Boolean ?: defaults.keepScreenOn,
+            pullBookmark = stored[Keys.pullBookmark] as? Boolean ?: defaults.pullBookmark,
             volumeKeyTurn = stored[Keys.volumeKeyTurn] as? Boolean ?: defaults.volumeKeyTurn,
             volumeKeyReversed = stored[Keys.volumeKeyReversed] as? Boolean ?: defaults.volumeKeyReversed,
             tapZoneMode = TapZoneMode.entries.firstOrNull { it.name == tapZoneModeName }
@@ -112,6 +114,7 @@ class ReaderSettingsDataSource @Inject constructor(
         val pageTurnMode = stringPreferencesKey("page_turn_mode")
         val localOverride = booleanPreferencesKey("local_override")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
+        val pullBookmark = booleanPreferencesKey("pull_bookmark")
         val volumeKeyTurn = booleanPreferencesKey("volume_key_turn")
         val volumeKeyReversed = booleanPreferencesKey("volume_key_reversed")
         val tapZoneMode = stringPreferencesKey("tap_zone_mode")

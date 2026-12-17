@@ -18,7 +18,7 @@ class BackupJsonTest {
     fun oldSettingsFollowSystemAndNewSettingsRestoreKeepAwake() {
         val old = BackupJson.json.decodeFromString<ReaderSettingsDto>("{}").toModel()
         assertEquals(false, old.keepScreenOn)
-        val updated = old.copy(keepScreenOn = true)
+        val updated = old.copy(keepScreenOn = true, pullBookmark = false)
         val json = BackupJson.json.encodeToString(updated.toDto())
         assertEquals(updated, BackupJson.json.decodeFromString<ReaderSettingsDto>(json).toModel())
     }

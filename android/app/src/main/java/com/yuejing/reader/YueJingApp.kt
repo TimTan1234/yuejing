@@ -246,7 +246,12 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 composable<ReaderRoute>(
                     enterTransition = { slideInHorizontally(tween(180)) { it / 12 } },
                     popExitTransition = { slideOutHorizontally(tween(180)) { it / 12 } },
-                ) { ReaderScreen(onBack = { navController.popBackStack() }) }
+                ) {
+                    ReaderScreen(
+                        onBack = { navController.popBackStack() },
+                        onDetails = { navController.navigate(BookDetailRoute(bookId = it)) },
+                    )
+                }
                 composable<BookDetailRoute>(
                     enterTransition = { androidx.compose.animation.fadeIn(tween(260)) },
                     popExitTransition = { androidx.compose.animation.fadeOut(tween(220)) },

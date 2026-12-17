@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.Chapter
+import com.yuejing.reader.core.model.catalogInfo
 import com.yuejing.reader.core.model.HighlightNote
 import com.yuejing.reader.core.readerengine.SearchHit
 import java.text.SimpleDateFormat
@@ -532,6 +533,7 @@ internal fun ReaderCatalogBottomSheet(
     bookTitle: String,
     chapters: List<Chapter>,
     currentChapterIndex: Int,
+    currentPercent: Int?,
     bookmarks: List<Bookmark>,
     highlights: List<HighlightNote>,
     colors: ReaderPanelColors,
@@ -617,6 +619,7 @@ internal fun ReaderCatalogBottomSheet(
                     0 -> CatalogTocTab(
                         chapters = chapters,
                         currentChapterIndex = currentChapterIndex,
+                        currentPercent = currentPercent,
                         reversed = reversed,
                         listState = tocListState,
                         didInitialLocate = didInitialLocate,
@@ -691,6 +694,7 @@ internal fun ReaderCatalogBottomSheet(
 private fun CatalogTocTab(
     chapters: List<Chapter>,
     currentChapterIndex: Int,
+    currentPercent: Int?,
     reversed: Boolean,
     listState: LazyListState,
     didInitialLocate: Boolean,
@@ -796,7 +800,7 @@ private fun CatalogTocTab(
 
                     is CatalogTocRow.ChapterRow -> {
                         val isCurrent = row.chapter.index == currentChapterIndex
-                        Box(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectChapter(row.chapter.index) }
@@ -810,6 +814,9 @@ private fun CatalogTocTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val info = row.chapter.catalogInfo(currentPercent.takeIf { isCurrent })
+                            if (info.isNotEmpty()) Text(info, color = colors.secondaryText,
+                                style = MaterialTheme.typography.labelSmall)
                         }
                         HorizontalDivider(
                             thickness = 0.5.dp,

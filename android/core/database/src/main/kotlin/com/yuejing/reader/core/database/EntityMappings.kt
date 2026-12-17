@@ -48,6 +48,7 @@ fun ChapterEntity.asModel(): Chapter = Chapter(
     index = chapterIndex,
     title = title,
     volumeTitle = volumeTitle,
+    isCached = isCached,
 )
 
 fun ShelfGroupEntity.asModel(): ShelfGroup = ShelfGroup(

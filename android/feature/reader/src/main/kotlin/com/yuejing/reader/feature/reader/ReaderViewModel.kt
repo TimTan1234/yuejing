@@ -85,6 +85,7 @@ internal data class ReaderUiState(
     val settings: ReaderSettings = ReaderSettings(),
     val windowBrightness: Float = -1f,
     val pageTriple: ReaderPageTriple? = null,
+    val scrollProgress: Float? = null,
     val scrollSnapshot: ReaderScrollSnapshot? = null,
     val isMenuVisible: Boolean = false,
     val activePanel: ReaderPanel = ReaderPanel.NONE,
@@ -145,7 +146,7 @@ internal class ReaderViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val route: ReaderRoute = savedStateHandle.toRoute<ReaderRoute>()
-    private val bookId: String = route.bookId
+    val bookId: String = route.bookId
     private val initialChapterIndex: Int? = route.chapterIndex
     private val initialCharOffset: Int? = route.charOffset
     val fontManager = ReaderFontManager(appContext)
@@ -583,6 +584,10 @@ internal class ReaderViewModel @Inject constructor(
         _uiState.update { it.copy(isMenuVisible = false, activePanel = ReaderPanel.NONE) }
     }
 
+    suspend fun cachedChapters(): Set<Int> = withContext(Dispatchers.IO) {
+        onlineBookRepository.cachedChapterIndices(bookId)
+    }
+
     fun openPanel(panel: ReaderPanel) {
         commitPendingSettings()
         _uiState.update {
@@ -793,6 +798,7 @@ internal class ReaderViewModel @Inject constructor(
         currentChapterIndex = chapterIndex
         anchorRawOffset = settled.rawOffset
         scrollViewportEndOffset = viewportEndOffset
+        _uiState.update { it.copy(scrollProgress = progressPercent) }
         onUserInteraction()
         updateBookmarkFlag()
         if (chapterChanged) {
@@ -1089,13 +1095,14 @@ internal class ReaderViewModel @Inject constructor(
         if (currentChapterIndex !in book.chapters.indices) return
         val (pageStart, pageEnd) = currentPageOffsetRange()
         val charOffset = anchorRawOffset ?: pageStart
+        val chapter = currentChapterIndex
         viewModelScope.launch {
             val excerpt = runCatching {
-                readerRepository.chapterText(bookId, currentChapterIndex, charOffset, charOffset + 40)
+                readerRepository.chapterText(bookId, chapter, charOffset, charOffset + 40)
             }.getOrDefault("")
             annotationRepository.toggleBookmark(
                 bookId = bookId,
-                chapterIndex = currentChapterIndex,
+                chapterIndex = chapter,
                 charOffset = charOffset,
                 pageEndOffset = pageEnd,
                 excerpt = excerpt,

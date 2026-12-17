@@ -270,6 +270,7 @@ internal fun ReaderTopMenuBar(
     colors: ReaderPanelColors,
     onBack: () -> Unit,
     onSearch: () -> Unit,
+    onDetails: () -> Unit,
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
     isOnlineBook: Boolean = false,
@@ -326,20 +327,27 @@ internal fun ReaderTopMenuBar(
                         tint = if (isBookmarked) colors.accent else colors.text,
                     )
                 }
-                if (isOnlineBook) {
-                    Box {
-                        IconButton(onClick = { overflowExpanded = true }) {
-                            Icon(
-                                imageVector = Icons.Default.MoreVert,
-                                contentDescription = stringResource(R.string.reader_menu_more),
-                                tint = colors.text,
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = overflowExpanded,
-                            onDismissRequest = { overflowExpanded = false },
-                            containerColor = colors.surfaceElevated,
-                        ) {
+                Box {
+                    IconButton(onClick = { overflowExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.reader_menu_more),
+                            tint = colors.text,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                        containerColor = colors.surfaceElevated,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("书籍详情", color = colors.text) },
+                            onClick = {
+                                overflowExpanded = false
+                                onDetails()
+                            },
+                        )
+                        if (isOnlineBook) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1375,6 +1383,12 @@ internal fun ReaderMoreSettingsBottomSheet(
                 checked = settings.keepScreenOn,
                 colors = colors,
                 onCheckedChange = { checked -> onUpdateImmediate { it.copy(keepScreenOn = checked) } },
+            )
+            SettingSwitchRow(
+                label = "翻页模式下拉切换书签",
+                checked = settings.pullBookmark,
+                colors = colors,
+                onCheckedChange = { checked -> onUpdateImmediate { it.copy(pullBookmark = checked) } },
             )
             // 段距 0.0–1.5em，步进 0.1
             SettingSliderRow(
