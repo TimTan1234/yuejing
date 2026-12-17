@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -106,23 +107,27 @@ internal fun updatedText(iso: String?, now: java.time.Instant = java.time.Instan
 /** A row that scrolls under both screen edges. */
 @Composable
 private fun Rail(scroll: ScrollState = rememberScrollState(), gap: Int = 8, content: @Composable RowScope.() -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = YueJingSpacing.ScreenHorizontal),
+    Row(Modifier.fillMaxWidth().heightIn(min = YueJingSpacing.MinTouchTarget).horizontalScroll(scroll).padding(horizontal = YueJingSpacing.ScreenHorizontal),
         horizontalArrangement = Arrangement.spacedBy(gap.dp), verticalAlignment = Alignment.CenterVertically,
         content = content)
 }
 
 @Composable
-internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, back: () -> Unit) {
-    BackHandler(onBack = back)
+internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit, state: CatalogState = vm.catalog, back: () -> Unit) {
+    fun leave() {
+        if (state.selected != null) state.selected = null else back()
+    }
+    BackHandler { leave() }
     val api = vm.insights
     val revision by api.sessionRevision.collectAsState()
-    val state = vm.catalog
     remember(revision) { state.useSession(revision) }
     var query by state::query
     var error by remember(revision, query.source) { mutableStateOf("") }
     var attempt by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     fun notify(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    val selected = state.selected
+    var favorites by remember(selected) { mutableStateOf(api.favorites()) }
     var saved by remember { mutableStateOf(api.savedQueries()) }
     var savedOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -132,14 +137,97 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
     val o = state.options
 
     Column(Modifier.fillMaxSize().background(YueJingThemeTokens.extendedColors.pageBackground)) {
-        YueJingTopBar("找书", back) {
-            if (o != null) TextButton({ savedOpen = true }) { Text("常用条件") }
+        val title = selected?.title ?: when (query.action) {
+            "like" -> "与《${query.title}》类似"
+            "lists" -> "收录《${query.title}》的书单"
+            "board" -> "全平台榜单"
+            "favorites" -> "收藏的书单"
+            else -> "找书"
+        }
+        YueJingTopBar(title, ::leave) {
+            if (selected != null) {
+                val rest = favorites.filterNot { it.source == selected.source && it.id == selected.id }
+                val added = rest.size < favorites.size
+                TextButton({
+                    val next = if (added) rest else listOf(selected) + rest
+                    if (api.saveFavorites(next)) favorites = next else notify("保存失败")
+                }) { Text(if (added) "取消收藏" else "收藏") }
+            } else {
+                query.id?.let { id ->
+                    val seed = InsightBook(query.source, "", id, "https://daosearch.io/${query.source}/book/$id", query.title)
+                    if (seed.validLink()) Credit(seed, MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (o != null && query.action == "catalog") TextButton({ savedOpen = true }) { Text("常用条件") }
+            }
+        }
+        if (selected == null && query.action == "favorites") {
+            if (favorites.isEmpty()) YueJingEmptyState("还没有收藏的书单", subtitle = "打开一个书单，点右上角的收藏")
+            LazyColumn(Modifier.fillMaxSize(), state = state.results.list) {
+                items(favorites) { ref -> ListRow(ref) { state.openList(ref) } }
+            }
+            return@Column
         }
         if (!api.connected) {
             Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(YueJingSpacing.ScreenHorizontal),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("按平台、分类、标签、字数和评分找书", style = MaterialTheme.typography.titleMedium)
                 AccessForm(api)
+            }
+            return@Column
+        }
+        if (selected != null) {
+            key(state.members) {
+                CatalogResults(vm, state.members, CatalogQuery(selected.source, action = "list", listId = selected.id), onOpen)
+            }
+            return@Column
+        }
+        if (query.action == "lists") {
+            CatalogResults(vm, state.results, query, onOpen, openList = state::openList)
+            return@Column
+        }
+        if (query.action == "board") {
+            LaunchedEffect(revision, query.source, attempt) {
+                if (state.boards != null) return@LaunchedEffect
+                error = ""
+                try {
+                    val index = api.load("boards", mapOf("source" to query.source))
+                    state.platforms = index.platforms.ifEmpty { state.platforms }
+                    state.boards = index.boards
+                    index.boards.firstOrNull()?.let { query = query.copy(board = it.code, channel = it.default) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = insightProblem(e).message
+                }
+            }
+            if (state.platforms.isNotEmpty()) PlatformTabs(state.platforms, query.source) { id ->
+                if (id != query.source) {
+                    state.boards = null
+                    query = CatalogQuery(id, action = "board")
+                }
+            }
+            val boards = state.boards
+            when {
+                error.isNotBlank() -> YueJingErrorState(error, { attempt++ })
+                boards == null -> Column { repeat(6) { SkeletonRow() } }
+                boards.isEmpty() -> YueJingEmptyState("这个平台暂无榜单")
+                else -> {
+                    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Rail(gap = 0) {
+                            boards.forEach { b ->
+                                CatalogChip(b.title, query.board == b.code,
+                                    { query = query.copy(board = b.code, channel = b.default) }, plain = true)
+                            }
+                        }
+                        val channels = boards.find { it.code == query.board }?.channels.orEmpty()
+                        if (channels.size > 1) Rail {
+                            channels.forEach { (code, label) ->
+                                CatalogChip(label, query.channel == code, { query = query.copy(channel = code) })
+                            }
+                        }
+                    }
+                    key(state.results) { CatalogResults(vm, state.results, query, onOpen) }
+                }
             }
             return@Column
         }
@@ -160,7 +248,7 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
                 error = insightProblem(e).message
             }
         }
-        if (state.platforms.isNotEmpty()) PlatformTabs(state.platforms, query.source) { query = query.copy(source = it) }
+        if (query.action == "catalog" && state.platforms.isNotEmpty()) PlatformTabs(state.platforms, query.source) { query = query.copy(source = it) }
         if (o == null) {
             if (error.isBlank()) Column { repeat(6) { SkeletonRow() } } else YueJingErrorState(error, { attempt++ })
             return@Column
@@ -176,7 +264,7 @@ internal fun CatalogScreen(vm: DiscoveryViewModel, onOpen: (InsightBook) -> Unit
         }
         val genres = remember(query.source) { ScrollState(0) }
         key(state.results) {
-            CatalogResults(vm, state.results, query, o, genres, { query = it }, { editing = true }, onOpen)
+            CatalogResults(vm, state.results, query, onOpen, o, genres, { query = it }, { editing = true })
         }
     }
 }
@@ -207,8 +295,9 @@ internal fun InsightResponse.hasNext(page: Int) = page < last
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState, query: CatalogQuery, o: CatalogOptions,
-                           genres: ScrollState, change: (CatalogQuery) -> Unit, filter: () -> Unit, onOpen: (InsightBook) -> Unit) {
+private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState, query: CatalogQuery, onOpen: (InsightBook) -> Unit,
+                           o: CatalogOptions? = null, genres: ScrollState = rememberScrollState(), change: (CatalogQuery) -> Unit = {},
+                           filter: () -> Unit = {}, openList: (BookListRef) -> Unit = {}) {
     val shelf by vm.catalogShelf.collectAsState(emptySet<String>() to emptySet<Pair<String, String>>())
     val tokens = YueJingThemeTokens.extendedColors
     val books = results.books
@@ -223,7 +312,11 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
         error = ""
         try {
             if (page == 1) delay(600)
-            val response = vm.insights.catalog(query.copy(page = page))
+            var response = vm.insights.catalog(query.copy(page = page))
+            if (query.action == "like" && page == 1 && response.books.isEmpty() && response.last <= 1) {
+                response = vm.insights.load("similar", mapOf("source" to query.source, "id" to requireNotNull(query.id)))
+                    .copy(reason = "暂无匹配，以下为相似推荐")
+            }
             ensureActive()
             results.add(page, response)
         } catch (e: CancellationException) {
@@ -235,8 +328,8 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
     }
     fun filters(f: CatalogFilters) = change(query.copy(filters = f))
     LazyColumn(Modifier.fillMaxSize(), state = results.list, contentPadding = PaddingValues(bottom = 16.dp)) {
-        item(key = "conditions") {
-            Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (o != null) item(key = "conditions") {
+            Column(Modifier.padding(top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (o.genres.isNotEmpty()) Rail(genres, gap = 0) {
                     CatalogChip("全部", query.filters.genre == null, { filters(query.filters.copy(genre = null, subgenre = null)) }, plain = true)
                     o.genres.keys.forEach { name ->
@@ -246,27 +339,34 @@ private fun CatalogResults(vm: DiscoveryViewModel, results: CatalogResultsState,
                 Conditions(query.filters, o, ::filters)
             }
         }
-        stickyHeader(key = "toolbar") {
+        if (o != null) stickyHeader(key = "toolbar") {
             Toolbar(query, o, result, { change(query.copy(sort = it)) }, filter)
         }
-        itemsIndexed(books, key = { _, b -> b.id }) { index, b ->
+        if (result?.reason?.startsWith("暂无匹配") == true && books.isNotEmpty()) item(key = "reason") {
+            Text(result.reason, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(results.lists) { ref -> ListRow(ref) { openList(ref) } }
+        itemsIndexed(books, key = { _, b -> b.source + ":" + b.id }) { index, b ->
             if (index > 0) HorizontalDivider(Modifier.background(tokens.cardSurface).padding(start = 100.dp, end = 16.dp), 0.5.dp, tokens.divider)
             val onShelf = "${b.source}:${b.id}" in shelf.first ||
                 (b.author.isNotBlank() && (b.title to b.author) in shelf.second)
-            CatalogRow(b, onShelf) { onOpen(b) }
+            CatalogRow(b, onShelf, query.action == "list") { onOpen(b) }
         }
         item(key = "end") {
             when {
-                loading && books.isEmpty() -> Column { repeat(6) { SkeletonRow() } }
+                loading && books.isEmpty() && results.lists.isEmpty() -> Column { repeat(6) { SkeletonRow() } }
                 loading -> SkeletonRow()
                 error.isNotBlank() -> YueJingErrorState(error, { attempt++ })
                 result?.hasNext(page) == true -> {
-                    if (page == 1 && result?.manual == false) LaunchedEffect(Unit) { page = 2 }
+                    if (o != null && page == 1 && result?.manual == false) LaunchedEffect(Unit) { page = 2 }
                     else TextButton({ loading = true; page++ }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                        Text(if (result?.manual == true) "接近或超过按页额度 · 加载更多" else "加载更多")
+                        Text(if (o != null && result?.manual == true) "接近或超过按页额度 · 加载更多" else "加载更多")
                     }
                 }
-                books.isEmpty() -> if (query.filters == CatalogFilters()) YueJingEmptyState("这个平台暂时没有可显示的书")
+                result?.reason == "not_supported" -> YueJingEmptyState("这个平台暂不支持")
+                query.action == "lists" && results.lists.isEmpty() -> YueJingEmptyState("还没有书单收录这本书")
+                books.isEmpty() && results.lists.isEmpty() -> if (query.filters == CatalogFilters()) YueJingEmptyState(if (query.action == "catalog") "这个平台暂时没有可显示的书" else "暂时没有可显示的书")
                     else YueJingEmptyState("没有符合条件的书", subtitle = "去掉一两个条件再试试", actionLabel = "清空条件",
                         onAction = { filters(CatalogFilters()) })
                 else -> Text("没有更多了", Modifier.fillMaxWidth().padding(20.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -342,12 +442,24 @@ private fun Toolbar(query: CatalogQuery, o: CatalogOptions, result: InsightRespo
 }
 
 @Composable
-private fun CatalogRow(b: InsightBook, onShelf: Boolean, open: () -> Unit) {
+private fun CatalogRow(b: InsightBook, onShelf: Boolean, showPlatform: Boolean, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().background(YueJingThemeTokens.extendedColors.cardSurface).clickable(onClick = open)
         .padding(start = 16.dp, top = 14.dp, end = 8.dp, bottom = 4.dp)) {
         DetailCover(b.title, b.cover.ifBlank { null }, Modifier.padding(bottom = 10.dp).width(72.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            b.position?.let { rank ->
+                val move = when (b.movement) {
+                    "new" -> "新上榜"
+                    "up" -> "↑${kotlin.math.abs(b.change ?: 0)}"
+                    "down" -> "↓${kotlin.math.abs(b.change ?: 0)}"
+                    else -> "持平"
+                }
+                Text(buildAnnotatedString {
+                    withStyle(SpanStyle(if (rank <= 3) colors.primary else colors.onSurface, fontWeight = FontWeight.Bold)) { append("第 $rank 名") }
+                    append("  $move")
+                }, Modifier.padding(bottom = 2.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
             Row(Modifier.padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(b.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -355,9 +467,12 @@ private fun CatalogRow(b: InsightBook, onShelf: Boolean, open: () -> Unit) {
             }
             Text(b.author, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(b.genre, b.status, b.words?.takeIf { it > 0 }?.let { "${amount(it)}字" },
+            Text(listOfNotNull(b.platform.takeIf { showPlatform }, b.genre, b.status, b.words?.takeIf { it > 0 }?.let { "${amount(it)}字" },
                 updatedText(b.updatedAt).takeIf { b.status != "完结" }).filter(String::isNotBlank).joinToString(" · "),
                 Modifier.padding(top = 2.dp, end = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            b.stars?.let { Text("推荐 $it 星", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.primary) }
+            if (b.note.isNotBlank()) Text(b.note, Modifier.padding(top = 4.dp, end = 8.dp), style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurface)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // The figure comes as "近14天读者 375.8万".
                 Text(buildAnnotatedString {
@@ -369,6 +484,16 @@ private fun CatalogRow(b: InsightBook, onShelf: Boolean, open: () -> Unit) {
                 Credit(b, MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+@Composable
+private fun ListRow(ref: BookListRef, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(YueJingThemeTokens.extendedColors.cardSurface).clickable(onClick = open)
+        .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(ref.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

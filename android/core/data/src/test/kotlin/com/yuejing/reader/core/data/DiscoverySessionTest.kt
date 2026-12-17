@@ -55,4 +55,60 @@ class DiscoverySessionTest {
         assertFailsWith<CancellationException> { old.await() }
         assertTrue(api.connected)
     }
+
+    @Test fun recommendationsOnlySendThreeIdsOnceAndKeepTitlesLocal() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val service = api(OkHttpClient.Builder().addInterceptor {
+            val buffer = okio.Buffer()
+            it.request().body!!.writeTo(buffer)
+            bodies += buffer.readUtf8()
+            it.reply(200)
+        }.build())
+        val ids = (1..5).map { "fanqie:$it" }
+        assertTrue(service.recommendations(ids).isEmpty())
+        assertTrue(bodies.isEmpty())
+        assertTrue(service.connect(UUID.randomUUID().toString()))
+        repeat(2) { service.recommendations(ids) }
+        assertEquals(3, bodies.size)
+        assertTrue(bodies.all { "prefetch" in it })
+        service.catalog(CatalogQuery("fanqie", action = "like", id = "1", title = "仅本机"))
+        assertFalse("title" in bodies.last())
+    }
+
+    @Test fun trackingUsesDailyBatchesAndCanonicalLinks() = runBlocking {
+        val sizes = mutableListOf<Int>()
+        val client = OkHttpClient.Builder().addInterceptor {
+            val buffer = okio.Buffer()
+            it.request().body!!.writeTo(buffer)
+            sizes += kotlinx.serialization.json.Json.decodeFromString<Map<String, List<String>>>(buffer.readUtf8()).getValue("ids").size
+            it.reply(200)
+        }.build()
+        val service = api(client)
+        val keys = (1..51).map { "fanqie:$it" }.toSet()
+        service.track(keys, 1)
+        assertTrue(sizes.isEmpty())
+        assertTrue(service.connect(UUID.randomUUID().toString()))
+        service.track(keys, 1)
+        api(client).track(keys, 1)
+        assertEquals(listOf(50, 1), sizes)
+        val moved = Track("fanqie:1", "moved", "qimao:2", "近期停更", "https://daosearch.io/qimao/book/2")
+        assertEquals("2", moved.credit()?.id)
+        assertNull(moved.copy(url = "https://example.invalid").credit())
+        assertNull(Track("fanqie:1", "not_found").credit())
+    }
+
+    @Test fun dailyBackgroundPauseDoesNotBlockManualBook() = runBlocking {
+        val paths = mutableListOf<String>()
+        val service = api(OkHttpClient.Builder().addInterceptor {
+            val path = it.request().url.pathSegments.last()
+            paths += path
+            if (path == "match") it.reply(429).newBuilder().body("""{"reason":"daily"}""".toResponseBody()).build()
+            else it.reply(200)
+        }.build())
+        assertTrue(service.connect(UUID.randomUUID().toString()))
+        service.match("本地.txt", "")
+        repeat(2) { assertFailsWith<InsightFailure> { service.match("远山", "甲") } }
+        service.load("book", mapOf("source" to "fanqie", "id" to "1"))
+        assertEquals(listOf("match", "book"), paths)
+    }
 }

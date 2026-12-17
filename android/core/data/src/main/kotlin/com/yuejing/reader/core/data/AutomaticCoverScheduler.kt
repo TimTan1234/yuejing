@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -25,12 +26,16 @@ class AutomaticCoverScheduler @Inject constructor(
     private val books: BookDao,
     private val files: BookFileDao,
     private val online: OnlineBookDao,
+    private val insights: DiscoveryInsights,
+    private val shelf: BookshelfRepository,
+    private val discovery: DiscoveryRepository,
     private val covers: BookshelfCoverRepository,
 ) {
     private val preferences = context.getSharedPreferences("automatic_cover_attempts_v2", Context.MODE_PRIVATE)
     private val lookupEndpoint = context.getString(R.string.qidian_cover_lookup_endpoint)
 
     suspend fun run() = coroutineScope {
+        launch { trackUpdates() }
         val updates = Channel<List<Candidate>>(Channel.CONFLATED)
         launch {
             combine(
@@ -69,7 +74,8 @@ class AutomaticCoverScheduler @Inject constructor(
                     if (due.metadata) covers.fetchMetadata(due.id)
                     else covers.scrape(due.id, automatic = true)
                 } catch (e: CancellationException) {
-                    throw e
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    ShelfCoverResult.DOWNLOAD_FAILED
                 } catch (_: Exception) {
                     ShelfCoverResult.DOWNLOAD_FAILED
                 }
@@ -94,6 +100,28 @@ class AutomaticCoverScheduler @Inject constructor(
             val wait = if (next == Long.MAX_VALUE) null else (next - now).coerceAtLeast(1)
             val update = if (wait == null) updates.receive() else withTimeoutOrNull(wait) { updates.receive() }
             if (update != null) candidates = update
+        }
+    }
+
+    private suspend fun trackUpdates() {
+        val days = kotlinx.coroutines.flow.flow {
+            while (true) {
+                val now = System.currentTimeMillis()
+                emit(now / DAY_MS)
+                delay(DAY_MS - now % DAY_MS)
+            }
+        }
+        val active = shelf.platformKeys(discovery, ongoingOnly = true)
+        combine(active, days, insights.sessionRevision) { keys, day, _ ->
+            (if (insights.connected) keys.values.toSet() else emptySet()) to day
+        }.distinctUntilChanged().collect { (keys, day) ->
+            try {
+                insights.track(keys, day)
+            } catch (e: CancellationException) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            } catch (_: Exception) {
+                // Daily estimates are optional. Never interrupt cover or metadata retries.
+            }
         }
     }
 
@@ -131,3 +159,7 @@ class AutomaticCoverScheduler @Inject constructor(
 }
 
 private const val MISS_RECHECK_MS = 7L * 24 * 60 * 60 * 1000
+
+private const val DAY_MS = 86_400_000L
+internal fun completedStatus(status: String?) =
+    sourceKindLabels(status).any { it in setOf("完结", "已完结", "完本", "已完本", "已完成") }

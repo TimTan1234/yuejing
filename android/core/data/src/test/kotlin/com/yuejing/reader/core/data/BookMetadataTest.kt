@@ -21,6 +21,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BookMetadataTest {
+    @Test fun platformDoesNotDefaultToAnotherSource() {
+        assertNull(DiscoveryPlatform.fromId("fanqie"))
+        val extra = BookMetadataEntity("id", "fanqie", "1", "简介", null, null, 1)
+        assertEquals("fanqie", detailFields(null, null, extra).platform)
+        assertEquals(2, DiscoveryPlatform.entries.size)
+    }
+
     private fun page(name: String) = Jsoup.parse(checkNotNull(javaClass.getResource("/metadata/$name.html")).readText())
 
     @Test
@@ -81,10 +88,10 @@ class BookMetadataTest {
     @Test
     fun onlyUsesMissingFieldsAndCreditsOnlyVisibleMetadata() {
         val extra = BookMetadataEntity("id", "jjwxc", "12345", "补充", "幻想", "完结", 1)
-        assertEquals(DetailFields("原简介", "都市", "完结", DiscoveryPlatform.JJWXC),
+        assertEquals(DetailFields("原简介", "都市", "完结", "jjwxc"),
             detailFields("原简介", "都市 23:01", extra))
         assertEquals(DetailFields("原简介", "都市", "连载", null), detailFields("原简介", "都市、连载", extra))
-        assertEquals(DetailFields("补充", "幻想", "连载", DiscoveryPlatform.JJWXC), detailFields(" ", "连载", extra))
+        assertEquals(DetailFields("补充", "幻想", "连载", "jjwxc"), detailFields(" ", "连载", extra))
         assertEquals(DetailFields(null, null, null, null), detailFields(null, null, null))
     }
 
@@ -108,5 +115,34 @@ class BookMetadataTest {
         val repository = BookDetailRepository(dao, emptyDao(), FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
         val intros = repository.observeDetail("id").map { it?.intro }.toList()
         assertEquals(listOf(null, "补充", null), intros)
+    }
+
+    @Test fun discoveryChecksBetweenWebProvidersAndNeedsUniqueUnknownAuthor() = runBlocking {
+        val work = InsightBook("fanqie", "番茄", "1", "https://daosearch.io/fanqie/book/1", "远山", "甲")
+        val response = InsightResponse(book = work)
+        assertEquals(MatchedWork(work), metadataMatch("甲", { emptyList() }, { error("unexpected") }, { response }))
+        assertNull(metadataMatch("", { emptyList() }, { listOf("2") }, { response }))
+        assertNull(metadataMatch("", { listOf("2") }, { emptyList() }, { response }))
+        assertEquals(MatchedWork(work), metadataMatch("", { emptyList() }, { emptyList() }, { response }))
+        assertNull(metadataMatch("", { emptyList() }, { listOf("1") }, { InsightResponse(reason = "ambiguous") }))
+        assertEquals(BookReference(DiscoveryPlatform.QIDIAN, "1"),
+            metadataMatch("甲", { emptyList() }, { listOf("1") }, { throw InsightFailure(429) }))
+        assertTrue(completedStatus("幻想、已完本"))
+        assertFalse(completedStatus("连载中"))
+    }
+
+    @Test fun fanqieCreditAndCoverReachDetail() = runBlocking {
+        val dao = FakeBookDao()
+        dao.insert(BookEntity("id", "key", "远山", "甲", SourceType.LOCAL_EPUB, 0, null, ReadStatus.UNREAD,
+            null, false, null, null, 1, 1, false))
+        val extra = BookMetadataEntity("id", "fanqie", "1", "简介", "幻想", "连载", 1, "daosearch",
+            "番茄", "https://daosearch.io/fanqie/book/1", "https://example.invalid/1")
+        dao.saveMetadata(extra)
+        val repository = BookDetailRepository(dao, emptyDao(), FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
+        val detail = checkNotNull(repository.load("id"))
+        assertEquals("番茄", detail.metadataName)
+        assertEquals("fanqie:1", detail.platformKey)
+        assertEquals(extra.creditUrl, detail.metadataUrl)
+        assertEquals(extra.coverUrl, detail.coverUrl)
     }
 }

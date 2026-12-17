@@ -45,12 +45,23 @@ internal class CatalogState(private val saved: SavedStateHandle) {
     var results by mutableStateOf(CatalogResultsState())
         private set
 
+    var boards by mutableStateOf<List<com.yuejing.reader.core.data.InsightBoard>?>(null)
+    var selected by mutableStateOf<com.yuejing.reader.core.data.BookListRef?>(null)
+    var members by mutableStateOf(CatalogResultsState())
+    fun openList(ref: com.yuejing.reader.core.data.BookListRef) {
+        selected = ref
+        members = CatalogResultsState()
+    }
+
     private var revision = -1L
 
     /** Drops everything fetched with an earlier access code. */
     fun useSession(current: Long) {
         if (revision != -1L && revision != current) {
             options = null
+            boards = null
+            selected = null
+            members = CatalogResultsState()
             platforms = emptyMap()
             results = CatalogResultsState()
         }
@@ -67,6 +78,7 @@ internal class CatalogState(private val saved: SavedStateHandle) {
 
 internal class CatalogResultsState {
     val books = mutableStateListOf<InsightBook>()
+    val lists = mutableStateListOf<com.yuejing.reader.core.data.BookListRef>()
     val list = LazyListState()
     var response by mutableStateOf<InsightResponse?>(null)
         private set
@@ -75,7 +87,9 @@ internal class CatalogResultsState {
         private set
 
     fun add(number: Int, value: InsightResponse) {
-        books.addAll(value.books.filter { row -> books.none { it.id == row.id } })
+        lists.addAll(value.lists)
+        val seen = books.mapTo(mutableSetOf()) { it.source to it.id }
+        books.addAll(value.books.filter { seen.add(it.source to it.id) })
         response = value
         loadedPage = number
     }

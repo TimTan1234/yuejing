@@ -79,4 +79,24 @@ class CatalogStateTest {
         assertEquals(CatalogFilters(tags = listOf("系统"), status = "completed"), conditions["种田"])
         assertEquals(query.filters.copy(status = null), conditions["完结"])
     }
+
+    @Test fun membersKeepDirectoryAndCrossPlatformIds() {
+        val state = CatalogState(SavedStateHandle())
+        val ref = com.yuejing.reader.core.data.BookListRef("qimao", "4", "推荐")
+        state.query = query.copy(action = "lists")
+        val directory = state.results
+        directory.add(1, InsightResponse(lists = listOf(ref)))
+        state.openList(ref)
+        state.members.add(1, InsightResponse(books = listOf(book("1"), book("1").copy(source = "fanqie"))))
+        assertEquals(2, state.members.books.size)
+        state.selected = null
+        assertSame(directory.list, state.results.list)
+        assertEquals(ref, state.results.lists.single())
+    }
+
+    @Test fun recommendationsByFrequencyWithoutShelfBooks() {
+        val result = mergePicks(listOf(book("1"), book("2"), book("3"), book("2"), book("4").copy(author = "作者")),
+            setOf("qimao:3"), setOf("书4" to "作者"))
+        assertEquals(listOf("2", "1"), result.map { it.id })
+    }
 }

@@ -121,7 +121,7 @@ private fun LoadInsights(
 }
 
 @Composable
-private fun BookChoices(books: List<InsightBook>, select: (InsightBook) -> Unit) {
+internal fun BookChoices(books: List<InsightBook>, select: (InsightBook) -> Unit) {
     if (books.isEmpty()) Text("暂无匹配作品")
     books.forEach { b ->
         HorizontalDivider()
@@ -160,10 +160,11 @@ internal data class InlineEdition(
 /** [seen] turns true once the section scrolls into view; reviews and similar books wait for it. */
 @Composable
 internal fun rememberEdition(
-    api: DiscoveryInsights, source: String?, id: String?, prefetch: Boolean, paused: Boolean, seen: Boolean, attempt: Int,
+    vm: BookDetailViewModel, source: String?, id: String?, prefetch: Boolean, paused: Boolean, seen: Boolean, attempt: Int,
 ): InlineEdition {
+    val api = vm.insights
     val revision by api.sessionRevision.collectAsState()
-    var edition by remember(revision, source, id) { mutableStateOf(InlineEdition()) }
+    var edition by vm.edition(revision, source, id)
     LaunchedEffect(revision, source, id, paused, seen, attempt) {
         if (paused || source == null || id == null || !api.connected) return@LaunchedEffect
         val args = mapOf("source" to source, "id" to id, "prefetch" to "true")
@@ -224,8 +225,7 @@ internal fun InlineReputation(
                 Credit(profile)
             }
             listOf(
-                listOfNotNull(profile.pace.ifBlank { null }, profile.listCount?.takeIf { it > 0 }?.let { "收录于 $it 个书单" })
-                    .joinToString(" · "),
+                profile.pace,
                 profile.boards.joinToString("\n"),
                 if (profile.aliases.isEmpty()) "" else "曾用名或别名：" + profile.aliases.joinToString("、"),
             ).filter(String::isNotBlank).forEach {

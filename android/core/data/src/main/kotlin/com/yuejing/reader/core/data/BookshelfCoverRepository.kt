@@ -34,6 +34,7 @@ class BookshelfCoverRepository @Inject internal constructor(
     @ApplicationContext private val context: Context,
     private val qidianIndex: QidianCoverIndex,
     private val jinjiang: JinjiangCoverSource,
+    private val insights: DiscoveryInsights,
     private val database: YueJingDatabase,
     private val books: BookDao,
     private val files: BookFileDao,
@@ -94,14 +95,19 @@ class BookshelfCoverRepository @Inject internal constructor(
         val book = books.getById(bookId)?.takeUnless { it.isDeleted }
             ?: return@withContext ShelfCoverResult.BOOK_UNAVAILABLE
         val onlineBook = online.getByBookId(bookId)
-        val ref = onlineBook?.bookUrl?.let(::bookReference) ?: metadataMatch(
+        val hit = onlineBook?.bookUrl?.let(::bookReference) ?: metadataMatch(
             book.author,
             jinjiang = { jinjiang.search(book.title, book.author) },
+            discovery = { insights.match(book.title, book.author) },
             qidian = { qidianIndex.lookup(book.title, book.author, searchMobile = true, metadata = true) },
         ) ?: return@withContext ShelfCoverResult.NOT_FOUND
-        val page = when (ref.platform) {
-            DiscoveryPlatform.JJWXC -> jinjiang.metadata(ref.id)
-            DiscoveryPlatform.QIDIAN -> qidianIndex.metadata(ref.id)
+        val work = (hit as? MatchedWork)?.book
+        val page = when (hit) {
+            is MatchedWork -> with(hit.book) { MetadataPage(title, author, intro, genre, status) }
+            is BookReference -> when (hit.platform) {
+                DiscoveryPlatform.JJWXC -> jinjiang.metadata(hit.id)
+                DiscoveryPlatform.QIDIAN -> qidianIndex.metadata(hit.id)
+            }
         }
         if (!page.matches(book.title, book.author)) return@withContext ShelfCoverResult.NOT_FOUND
         database.withTransaction {
@@ -110,7 +116,10 @@ class BookshelfCoverRepository @Inject internal constructor(
                 online.getByBookId(bookId)?.bookUrl != onlineBook?.bookUrl
             ) return@withTransaction ShelfCoverResult.BOOK_UNAVAILABLE
             books.saveMetadata(BookMetadataEntity(
-                bookId, ref.platform.id, ref.id, page.intro, page.category, page.status, System.currentTimeMillis(),
+                bookId, hit.source, hit.id,
+                page.intro, page.category, page.status, System.currentTimeMillis(),
+                provider = if (work == null) "web" else "daosearch", platformName = work?.platform,
+                creditUrl = work?.url, coverUrl = work?.cover?.takeIf(String::isNotBlank),
             ))
             ShelfCoverResult.SAVED
         }

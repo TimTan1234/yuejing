@@ -77,6 +77,7 @@ class BookshelfViewModel @Inject constructor(
     private val preferencesDataSource: BookshelfPreferencesDataSource,
 ) : ViewModel() {
 
+    val platformKeys = bookshelfRepository.platformKeys(discovery).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
     private val interaction = MutableStateFlow(InteractionState())
     private val _isRefreshing = MutableStateFlow(false)
     private val _updateEvents = Channel<UpdateSummary>(Channel.BUFFERED)

@@ -37,11 +37,28 @@ class BookshelfRepository @Inject constructor(
     private val readingProgressDao: ReadingProgressDao,
     private val onlineBookRepository: OnlineBookRepository,
 ) {
-    fun catalogShelf() = combine(bookDao.observeBookshelf(), bookDao.observePlatformIds(), onlineBookDao.observeAll()) { books, ids, online ->
-        val active = books.map { it.id }.toSet()
-        val links = online.filter { it.bookId in active }.mapNotNull { bookReference(it.bookUrl) }
-        (ids + links.map { "${it.platform.id}:${it.id}" }).toSet() to books.map { it.title.trim() to it.author.trim() }.toSet()
+    fun platformKeys(discovery: DiscoveryRepository, ongoingOnly: Boolean = false): Flow<Map<String, String>> {
+        val ranked = combine(com.yuejing.reader.core.model.DiscoveryPlatform.entries.map { discovery.observeBoards(it) }) { all ->
+            all.flatMap { boards -> boards.flatMap { it.books } }.filter { it.author.isNotBlank() }
+                .associateBy { it.title.trim() to it.author.trim() }
+        }
+        return combine(bookDao.observeBookshelf(), bookDao.observePlatformIds(), onlineBookDao.observeAll(), ranked) {
+            books, ids, online, matches ->
+            val metadata = ids.associateBy { it.bookId }
+            val sources = online.associateBy { it.bookId }
+            books.mapNotNull { book ->
+                val extra = metadata[book.id]
+                val ranked = matches[book.title.trim() to book.author.trim()]
+                val key = extra?.let { "${it.platform}:${it.platformBookId}" }
+                    ?: sources[book.id]?.bookUrl?.let(::bookReference)?.let { "${it.platform.id}:${it.id}" } ?: ranked?.compositeId ?: return@mapNotNull null
+                if (ongoingOnly && (book.readStatus == ReadStatus.FINISHED || completedStatus(extra?.status) ||
+                        completedStatus(sources[book.id]?.kind) || (ranked?.compositeId == key && completedStatus(ranked.status)))
+                ) return@mapNotNull null
+                book.id to key
+            }.toMap()
+        }
     }
+
     fun observeBooks(): Flow<List<Book>> =
         bookDao.observeBookshelf().map { list -> list.map { it.asModel() } }
 
