@@ -318,14 +318,17 @@ fun BookDetailScreen(
                                     )
                                 }
                             }
-                        } else if (rankedDetail != null) {
+                        }
+                        if (rankedDetail != null) {
                             item(key = "ranked_decision") {
                                 val base = rankedDetail.book
                                 DetailRankedDecisionSection(book = base.copy(
                                     tags = (base.tags + edition.profile?.tags.orEmpty()).distinct(),
                                 ), boardName = rankedDetail.boardName)
-                                if (cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro, showHeading = false)
+                                if (shelfDetail == null && cleanedIntro.isNotBlank()) DetailIntroSection(intro = cleanedIntro, showHeading = false)
                             }
+                        }
+                        if (rankedDetail != null && shelfDetail == null) {
                             val live = edition.profile
                             if (live != null && live.chapter.isNotBlank()) {
                                 item(key = "live_chapter") {
@@ -705,6 +708,7 @@ private fun DetailProgressAndStatusStrip(
                     color = colors.primary,
                     trackColor = tokens.divider,
                     strokeCap = StrokeCap.Round,
+                    drawStopIndicator = {},
                 )
                 val secondaryMeta = buildUnreadMetaTokens(detail, rankedDetail)
                 if (secondaryMeta.isNotEmpty()) {

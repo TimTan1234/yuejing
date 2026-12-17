@@ -22,6 +22,14 @@ class BookDetailRepository @Inject constructor(
     private val progressDao: ReadingProgressDao,
     private val sourceDao: BookSourceDao,
 ) {
+    suspend fun findOnShelf(title: String, author: String): ShelfBookDetail? {
+        if (author.isBlank()) return null
+        val hit = bookDao.getAll().singleOrNull {
+            !it.isDeleted && it.title.trim() == title.trim() && it.author.trim() == author.trim()
+        }
+        return hit?.let { load(it.id) }
+    }
+
     /** Returns null when the book does not exist or has been removed from the shelf. */
     suspend fun load(bookId: String): ShelfBookDetail? {
         val book = bookDao.getById(bookId)?.takeIf { !it.isDeleted } ?: return null

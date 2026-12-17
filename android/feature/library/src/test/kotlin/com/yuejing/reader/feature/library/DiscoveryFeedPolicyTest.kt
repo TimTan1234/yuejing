@@ -14,6 +14,14 @@ class DiscoveryFeedPolicyTest {
         status = status, rank = rank, platform = DiscoveryPlatform.QIDIAN,
     )
 
+    @Test
+    fun shelfRankMatchRequiresBothTitleAndKnownAuthor() {
+        val ranked = book("1", "连载")
+        assertTrue(ranked.matchesShelfWork(" 作品1", "作者 "))
+        assertFalse(ranked.matchesShelfWork("作品1", "其他"))
+        assertFalse(ranked.copy(author = "").matchesShelfWork("作品1", ""))
+    }
+
     private fun board(slug: String, books: List<RankedBook>) = BookBoard(
         slug = slug, name = slug, channel = "male", date = "2026-12-15", books = books,
         platform = DiscoveryPlatform.QIDIAN,

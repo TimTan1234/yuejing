@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -676,7 +677,7 @@ private fun DiscoveryPlatformContent(
                                 query = ""
                                 expanded = ""
                                 compactHeader = false
-                            }.padding(horizontal = 3.dp),
+                            }.wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 3.dp),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                             color = if (selected) colors.onSurface else colors.onSurfaceVariant,
                             maxLines = 1,

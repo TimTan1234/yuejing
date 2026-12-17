@@ -47,6 +47,9 @@ internal data class RankedBookDetail(
     val sameAuthor: List<RankedBook> = emptyList(),
 )
 
+internal fun RankedBook.matchesShelfWork(title: String, writer: String): Boolean =
+    author.isNotBlank() && author.trim() == writer.trim() && this.title.trim() == title.trim()
+
 internal fun relatedBoardBooks(book: RankedBook, books: List<RankedBook>): List<RankedBook> =
     books.filter { it.platform == book.platform && it.id != book.id }
         .distinctBy { it.compositeId }
@@ -236,21 +239,28 @@ internal class BookDetailViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val bookId = route.bookId
-            if (!bookId.isNullOrBlank()) {
-                val detail = bookDetailRepository.load(bookId)
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        shelfDetail = detail,
-                    )
-                }
-                if (detail != null) loadShelfExtras(bookId, detail)
-                return@launch
+            val shelf = bookId?.takeIf(String::isNotBlank)?.let { bookDetailRepository.load(it) }
+            if (shelf != null) {
+                _uiState.update { it.copy(isLoading = false, shelfDetail = shelf) }
+                loadShelfExtras(shelf.book.id, shelf)
             }
-
             val rankedId = route.rankedBookId
-            if (!rankedId.isNullOrBlank()) {
-                val hitPair = discoveryRepository.findRankedBook(rankedId)
+            if (shelf != null || !rankedId.isNullOrBlank()) {
+                val hitPair = if (shelf == null) discoveryRepository.findRankedBook(rankedId!!) else {
+                    DiscoveryPlatform.entries.firstNotNullOfOrNull { platform ->
+                        discoveryRepository.observeBoards(platform).first().firstNotNullOfOrNull { board ->
+                            board.books.firstOrNull { it.matchesShelfWork(shelf.book.title, shelf.book.author) }
+                                ?.let { board to it }
+                        }
+                    }
+                }
+                if (shelf == null && hitPair != null) {
+                    val book = hitPair.second
+                    bookDetailRepository.findOnShelf(book.title, book.author)?.let { loaded ->
+                        _uiState.update { it.copy(shelfDetail = loaded) }
+                        loadShelfExtras(loaded.book.id, loaded)
+                    }
+                }
                 val found = hitPair?.let { (board, book) ->
                     val pool = discoveryRepository.observeBoards(book.platform).first().flatMap { it.books }
                         .distinctBy { it.compositeId }.filterNot { it.compositeId == book.compositeId }
