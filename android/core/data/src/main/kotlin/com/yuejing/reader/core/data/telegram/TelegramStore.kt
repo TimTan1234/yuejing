@@ -8,8 +8,17 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 
+sealed interface TelegramSource {
+    val id: Long
+    val title: String
+}
+
 @Serializable
-data class TelegramChannel(val id: Long, val title: String, internal val requiresMembership: Boolean = false)
+data class TelegramChannel(
+    override val id: Long,
+    override val title: String,
+    internal val requiresMembership: Boolean = false,
+) : TelegramSource
 
 @Serializable
 internal class TelegramConfig(

@@ -14,16 +14,19 @@ import java.io.File
 import java.io.IOException
 
 data class TelegramImport(val bookId: String, val reused: Boolean)
-data class TelegramProgress(val bytes: Long, val importing: Boolean = false)
+data class TelegramProgress(val bytes: Long, val importing: Boolean = false, val total: Long? = null)
 
 private suspend fun TdTransport.verifyDocument(book: TelegramBook): TdApi.File {
     if (authorization.value !is TdApi.AuthorizationStateReady) fail(TelegramProblem.AUTH_REQUIRED)
-    checkMembership(book.channel)
-    val message = request(TdApi.GetMessage(book.channel.id, book.messageId))
-    if (!message.canBeSaved || !request(TdApi.GetMessageProperties(book.channel.id, book.messageId)).canBeSaved) {
+    when (val source = book.source) {
+        is TelegramChannel -> checkMembership(source)
+        is SosdBot -> if (resolveBot(source.id) != source) fail(TelegramProblem.CHANGED)
+    }
+    val message = request(TdApi.GetMessage(book.source.id, book.messageId))
+    if (!message.canBeSaved || !request(TdApi.GetMessageProperties(book.source.id, book.messageId)).canBeSaved) {
         fail(TelegramProblem.PROTECTED)
     }
-    if (message.asBook(book.channel) != book) fail(TelegramProblem.CHANGED)
+    if (message.asBook(book.source) != book) fail(TelegramProblem.CHANGED)
     return (message.content as TdApi.MessageDocument).document.document
 }
 

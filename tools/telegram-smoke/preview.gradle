@@ -1,0 +1,13 @@
+// From android/: bash gradlew --project-cache-dir .gradle/telegram-review -I ../tools/telegram-smoke/preview.gradle :app:assembleDebug
+// Use separate task history so Gradle doesn't delete the other variant's APK as stale output.
+allprojects { p ->
+    if (p.path == ':app') {
+        p.layout.buildDirectory.set(p.file('build/telegram-review'))
+        p.plugins.withId('com.android.application') {
+            p.androidComponents.finalizeDsl { android ->
+                android.buildTypes.debug.applicationIdSuffix = '.telegramreview'
+                android.sourceSets.debug.res.srcDir(new File(p.rootDir, '../tools/telegram-smoke/preview/res'))
+            }
+        }
+    }
+}

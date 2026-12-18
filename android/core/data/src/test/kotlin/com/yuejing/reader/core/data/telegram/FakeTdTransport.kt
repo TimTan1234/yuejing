@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 
 internal class FakeTdTransport(
     initial: TdApi.AuthorizationState = TdApi.AuthorizationStateReady(),
+    override val botUpdates: TelegramBotUpdates = TelegramBotUpdates(),
     private val respond: suspend (TdApi.Function<*>) -> TdApi.Object,
 ) : TdTransport {
     override val authorization = MutableStateFlow<TdApi.AuthorizationState?>(initial)
@@ -15,7 +16,7 @@ internal class FakeTdTransport(
     override suspend fun <T : TdApi.Object> request(function: TdApi.Function<T>): T {
         requests.add(function)
         val result = respond(function)
-        if (result is TdApi.Error) fail(result.problem())
+        if (result is TdApi.Error) fail(result.problem(function))
         return result as T
     }
 }

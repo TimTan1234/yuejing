@@ -61,13 +61,13 @@ internal fun TelegramPage(
     val step = ui.connection.step
     val channels = ui.connection.channels
     val connected = step == TelegramStep.READY
-    var manage by remember(step) { mutableStateOf(false) }
+    var manage by remember(step, channels.isEmpty()) { mutableStateOf(false) }
     var logout by remember(step) { mutableStateOf(false) }
-    val configuring = connected && (manage || channels.isEmpty())
+    val configuring = connected && manage
     val keyboard = LocalSoftwareKeyboardController.current
     val back: () -> Unit = {
         keyboard?.hide()
-        if (manage && channels.isNotEmpty()) manage = false else onBack()
+        if (manage) manage = false else onBack()
     }
     BackHandler(enabled = LocalPageActive.current, onBack = back)
     DisposableEffect(page) { onDispose { page.leave() } }
@@ -82,7 +82,7 @@ internal fun TelegramPage(
             onBack = back,
         ) {
             when {
-                connected && !configuring -> TextButton(
+                connected && !configuring && channels.isNotEmpty() -> TextButton(
                     onClick = { keyboard?.hide(); manage = true }, enabled = !ui.busy,
                 ) { Text(stringResource(R.string.telegram_channel_count, channels.size)) }
                 step !in setOf(TelegramStep.SETUP, TelegramStep.CLOSING, TelegramStep.CONNECTING) ->
@@ -95,7 +95,7 @@ internal fun TelegramPage(
         Column(Modifier.fillMaxSize().pageChangeMotion(step)) {
             if (ui.busy && ui.operation != Operation.DOWNLOAD) LinearProgressIndicator(Modifier.fillMaxWidth())
             val problem = ui.problem ?: ui.connection.problem
-            if (problem != null) {
+            if (problem != null && ui.botDetail == null) {
                 Text(
                     stringResource(problem.label()), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
@@ -103,7 +103,10 @@ internal fun TelegramPage(
             }
             if (connected) {
                 YueJingPageTransition(configuring, depth = { if (it) 1 else 0 }) { channelsOpen ->
-                    if (channelsOpen) TelegramChannels(ui, page) else TelegramSearch(ui, page, onReadBook)
+                    if (channelsOpen) TelegramChannels(ui, page) else TelegramSearch(ui, page, onReadBook) {
+                        keyboard?.hide()
+                        manage = true
+                    }
                 }
             } else {
                 key(step) { TelegramLogin(ui, page) }
@@ -218,7 +221,7 @@ internal fun SecureInputWindow() {
     }
 }
 
-private fun TelegramProblem.label(): Int = when (this) {
+internal fun TelegramProblem.label(): Int = when (this) {
     TelegramProblem.CONFIGURATION -> R.string.telegram_error_config
     TelegramProblem.UNAVAILABLE -> R.string.telegram_error_unavailable
     TelegramProblem.TIMEOUT -> R.string.telegram_error_timeout
@@ -240,4 +243,9 @@ private fun TelegramProblem.label(): Int = when (this) {
     TelegramProblem.DOWNLOAD -> R.string.telegram_error_download
     TelegramProblem.IMPORT -> R.string.telegram_error_import
     TelegramProblem.REQUEST -> R.string.telegram_error_request
+    TelegramProblem.BOT_UNAVAILABLE -> R.string.telegram_error_bot_unavailable
+    TelegramProblem.BOT_QUERY -> R.string.telegram_error_bot_query
+    TelegramProblem.BOT_RESPONSE -> R.string.telegram_error_bot_response
+    TelegramProblem.BOT_TIMEOUT -> R.string.telegram_error_bot_timeout
+    TelegramProblem.BOT_DOWNLOAD -> R.string.telegram_error_bot_download
 }

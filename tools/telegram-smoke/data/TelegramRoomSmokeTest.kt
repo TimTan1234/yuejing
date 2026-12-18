@@ -21,6 +21,74 @@ import java.util.zip.ZipEntry
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
 class TelegramRoomSmokeTest {
+    @Test fun botSearchToBookAndRepeatedImportUseTheSameLocalCopy() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = Room.inMemoryDatabaseBuilder(context, YueJingDatabase::class.java).build()
+        try {
+            runBlocking(Dispatchers.IO) {
+                val importer = BookImportRepository(context, db, db.bookDao(), db.bookFileDao(), db.chapterDao())
+                val store = TelegramStore(File(context.noBackupFilesDir, "telegram"), { it }, { it })
+                store.prepare()
+                val source = store.downloads.resolve("test-file").apply {
+                    writeText("第一章 夜晚\n海上升起了月亮。\n第二章 清晨\n" + "风声。\n".repeat(99_000))
+                }
+                val document = botAttachment(bytes = source.length())
+                val file = (document.content as TdApi.MessageDocument).document.document
+                val td = botClient { req ->
+                    when (req) {
+                        is TdApi.SendMessage -> {
+                            accept(TdApi.UpdateNewMessage(botText().replyTo(101)))
+                            sent(101)
+                        }
+                        is TdApi.SendBotStartMessage -> {
+                            accept(TdApi.UpdateNewMessage(botDetails().replyTo(102)))
+                            sent(103)
+                        }
+                        is TdApi.GetCallbackQueryAnswer -> {
+                            accept(TdApi.UpdateNewMessage(document))
+                            TdApi.CallbackQueryAnswer("", false, "")
+                        }
+                        is TdApi.GetMessage -> when (req.messageId) {
+                            102L -> botText()
+                            104L -> botDetails().replyTo(102)
+                            105L -> document
+                            else -> error("unexpected message")
+                        }
+                        is TdApi.GetMessageProperties -> TdApi.MessageProperties().apply { canBeSaved = true }
+                        is TdApi.DownloadFile -> file.apply {
+                            local = TdApi.LocalFile().apply {
+                                path = source.absolutePath
+                                isDownloadingCompleted = true
+                            }
+                        }
+                        is TdApi.DeleteFile -> TdApi.Ok()
+                        else -> error("unexpected action")
+                    }
+                }
+                val detail = td.botDetail(td.searchBot("月海").single())
+                val book = td.botDocument(detail)
+                val first = td.importBook(book, store, {}, importer::importLocalFileWithId)
+                val again = td.importBook(book, store, {}, importer::importLocalFileWithId)
+                assertFalse(first.reused)
+                assertTrue(again.reused)
+                assertEquals(first.bookId, again.bookId)
+                assertEquals(1, db.bookDao().getAll().size)
+                val entry = db.bookDao().getById(first.bookId)!!
+                assertEquals("月海", entry.title)
+                assertEquals("明川", entry.author)
+                val chapter = db.chapterDao().getByBookId(entry.id).first()
+                val local = db.bookFileDao().getByBookId(entry.id)!!
+                assertTrue(store.staging.listFiles()!!.isEmpty())
+                store.clear()
+                val start = chapter.contentOffset!!
+                val text = TxtParser.readChapter(File(local.localFilePath), local.charset!!, start, start + chapter.contentLength!!)
+                assertTrue(text.contains("海上升起了月亮"))
+            }
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun importAndReadTwice() {
         val context = RuntimeEnvironment.getApplication()
         val db = Room.inMemoryDatabaseBuilder(context, YueJingDatabase::class.java).build()

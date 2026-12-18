@@ -26,6 +26,9 @@ interface TelegramLibrary {
     suspend fun addChannel(input: String)
     suspend fun removeChannel(channelId: Long)
     suspend fun search(input: String, previous: TelegramResults? = null): TelegramResults
+    suspend fun searchBot(input: String): List<TelegramBotResult>
+    suspend fun botDetail(result: TelegramBotResult): TelegramBotDetail
+    suspend fun downloadBot(detail: TelegramBotDetail, progress: (TelegramProgress) -> Unit): TelegramImport
     suspend fun download(book: TelegramBook, progress: (TelegramProgress) -> Unit): TelegramImport
     suspend fun postLink(book: TelegramBook): String
 }
@@ -75,11 +78,29 @@ class TelegramRepository @Inject internal constructor(
         result
     }
 
+    override suspend fun searchBot(input: String) = withContext(Dispatchers.IO) {
+        session.connected().searchBot(input)
+    }
+
+    override suspend fun botDetail(result: TelegramBotResult) = withContext(Dispatchers.IO) {
+        session.connected().botDetail(result)
+    }
+
+    override suspend fun downloadBot(detail: TelegramBotDetail, progress: (TelegramProgress) -> Unit): TelegramImport =
+        withContext(Dispatchers.IO) {
+            transfer.withLock {
+                val td = session.connected()
+                val book = td.botDocument(detail)
+                if (session.connected() !== td) fail(TelegramProblem.AUTH_REQUIRED)
+                td.importBook(book, store, { progress(it.copy(total = book.bytes)) }, importer::importLocalFileWithId)
+            }
+        }
+
     override suspend fun postLink(book: TelegramBook): String = withContext(Dispatchers.IO) {
         val td = session.connected()
-        if (book.channel !in connection.value.channels) fail(TelegramProblem.NO_ACCESS)
+        if (book.source !in connection.value.channels) fail(TelegramProblem.NO_ACCESS)
         val link = td.request(TdApi.GetMessageLink().apply {
-            chatId = book.channel.id
+            chatId = book.source.id
             messageId = book.messageId
             pollOptionId = ""
         }).link
@@ -93,7 +114,7 @@ class TelegramRepository @Inject internal constructor(
         withContext(Dispatchers.IO) {
             transfer.withLock {
                 val td = session.connected()
-                if (book.channel !in connection.value.channels) fail(TelegramProblem.NO_ACCESS)
+                if (book.source !in connection.value.channels) fail(TelegramProblem.NO_ACCESS)
                 td.importBook(book, store, progress, importer::importLocalFileWithId)
             }
         }

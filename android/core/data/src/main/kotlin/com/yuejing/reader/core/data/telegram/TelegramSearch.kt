@@ -12,7 +12,7 @@ internal const val MAX_BOOK_BYTES = 64L * 1024 * 1024
 private const val MAX_PAGES = 5
 
 data class TelegramBook(
-    val channel: TelegramChannel,
+    val source: TelegramSource,
     val messageId: Long,
     val name: String,
     val bytes: Long,
@@ -36,8 +36,12 @@ data class TelegramResults(
 private val forbiddenName = Regex("""[/\\\p{Cc}\p{Cf}]""")
 private val punctuation = Regex("""[\s\p{Z}\p{P}]""")
 
-internal fun TdApi.Message.asBook(channel: TelegramChannel): TelegramBook? {
-    if (chatId != channel.id || id <= 0 || !isChannelPost || !canBeSaved || selfDestructType != null ||
+internal fun TdApi.Message.asBook(source: TelegramSource): TelegramBook? {
+    when (source) {
+        is TelegramChannel -> if (!isChannelPost) return null
+        is SosdBot -> if (!isBotReply(source)) return null
+    }
+    if (chatId != source.id || id <= 0 || !canBeSaved || selfDestructType != null ||
         autoDeleteIn > 0 || restrictionInfo != null
     ) return null
     val doc = (content as? TdApi.MessageDocument)?.document ?: return null
@@ -48,7 +52,7 @@ internal fun TdApi.Message.asBook(channel: TelegramChannel): TelegramBook? {
     val file = doc.document ?: return null
     if (file.id <= 0 || file.size !in 1..MAX_BOOK_BYTES) return null
     if (file.local?.canBeDownloaded != true && file.local?.isDownloadingCompleted != true) return null
-    return TelegramBook(channel, id, name, file.size, file.id, file.remote?.uniqueId.orEmpty())
+    return TelegramBook(source, id, name, file.size, file.id, file.remote?.uniqueId.orEmpty())
 }
 
 private fun String.searchText(): String = lowercase().replace(punctuation, "")

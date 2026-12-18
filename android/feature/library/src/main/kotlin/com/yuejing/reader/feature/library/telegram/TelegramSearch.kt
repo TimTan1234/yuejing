@@ -40,7 +40,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.yuejing.reader.core.data.telegram.TelegramBook
 import com.yuejing.reader.core.data.telegram.TelegramProblem
 import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
 import com.yuejing.reader.core.designsystem.component.YueJingSearchBar
@@ -96,23 +95,31 @@ internal fun TelegramChannels(ui: TelegramUiState, page: TelegramController) {
 }
 
 @Composable
-internal fun TelegramSearch(ui: TelegramUiState, page: TelegramController, onReadBook: (String) -> Unit) {
+internal fun TelegramSearch(
+    ui: TelegramUiState,
+    page: TelegramController,
+    onReadBook: (String) -> Unit,
+    onAddChannel: () -> Unit,
+) {
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
     val results = ui.results
     val submit: () -> Unit = { keyboard?.hide(); page.search() }
     YueJingSearchBar(
         value = ui.query, onValueChange = page::edit, placeholder = stringResource(R.string.telegram_search_hint),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), onSearch = submit,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp), onSearch = submit,
         trailing = {
             if (ui.operation == Operation.SEARCH) {
                 TextButton(onClick = page::cancel) { Text(stringResource(R.string.telegram_cancel)) }
             } else {
-                TextButton(onClick = submit, enabled = !ui.busy && ui.query.isNotBlank()) {
+                TextButton(onClick = submit, enabled = !ui.busy && ui.canSearch) {
                     Text(stringResource(R.string.telegram_search))
                 }
             }
         },
     )
+    TelegramSources(ui, page, onAddChannel)
+    ui.botDetail?.let { TelegramBotDetailDialog(it, ui, page) }
     val failures = results?.failures.orEmpty()
     if (ui.problem == null && failures.isNotEmpty()) {
         Text(
@@ -128,18 +135,44 @@ internal fun TelegramSearch(ui: TelegramUiState, page: TelegramController, onRea
     ) {
         item {
             Text(
-                stringResource(R.string.telegram_permission), style = MaterialTheme.typography.bodySmall,
+                stringResource(if (!ui.searchChannels && !ui.botEnabled) R.string.telegram_select_source
+                    else R.string.telegram_permission), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (results == null) return@LazyColumn
-        if (results.books.isEmpty() && !ui.busy) {
+        ui.botProblem?.let { problem ->
+            item {
+                Text(
+                    stringResource(R.string.telegram_bot_failed, stringResource(problem.label())),
+                    Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        if (results == null && ui.botResults == null) return@LazyColumn
+        if (results?.books.isNullOrEmpty() && ui.botResults.isNullOrEmpty() && !ui.busy &&
+            ui.botProblem == null && ui.problem == null) {
             item { YueJingEmptyState(title = stringResource(R.string.telegram_empty)) }
         }
-        items(results.books, key = { it.key }) { book ->
-            TelegramBookRow(book, ui, page, onReadBook)
+        items(ui.botResults.orEmpty(), key = { it.key }) { result ->
+            val info = result.info
+            TelegramBookRow(
+                key = result.key, title = listOf(info.title, info.author).filter(String::isNotBlank).joinToString(" · "),
+                subtitle = listOf(info.format, info.size, stringResource(R.string.telegram_source_bot), info.words)
+                    .filter(String::isNotBlank).joinToString(" · "),
+                ui = ui, page = page, onReadBook = onReadBook, onAction = { page.detail(result) },
+            )
         }
-        if (results.hasMore) {
+        items(results?.books.orEmpty(), key = { it.key }) { book ->
+            TelegramBookRow(
+                key = book.key, title = book.name.substringBeforeLast('.'),
+                subtitle = stringResource(R.string.telegram_file_size, book.format, Formatter.formatShortFileSize(context, book.bytes)) +
+                    " · " + book.source.title,
+                ui = ui, page = page, onReadBook = onReadBook, onAction = { page.download(book) },
+                bytes = book.bytes, onPost = { page.post(book) },
+            )
+        }
+        if (results?.hasMore == true) {
             item {
                 OutlinedButton(
                     onClick = { page.search(more = true) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp), enabled = !ui.busy,
@@ -151,15 +184,19 @@ internal fun TelegramSearch(ui: TelegramUiState, page: TelegramController, onRea
 
 @Composable
 private fun TelegramBookRow(
-    book: TelegramBook,
+    key: String,
+    title: String,
+    subtitle: String,
     ui: TelegramUiState,
     page: TelegramController,
     onReadBook: (String) -> Unit,
+    onAction: () -> Unit,
+    bytes: Long? = null,
+    onPost: (() -> Unit)? = null,
 ) {
-    val imported = ui.imported[book.key]
-    val progress = ui.progress.takeIf { ui.downloading == book.key }
+    val imported = ui.imported[key]
+    val progress = ui.progress.takeIf { ui.activeKey == key }
     val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
     val compact = PaddingValues(horizontal = 14.dp)
     Column {
         Row(
@@ -168,13 +205,11 @@ private fun TelegramBookRow(
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    book.name.substringBeforeLast('.'), style = MaterialTheme.typography.titleSmall,
+                    title, style = MaterialTheme.typography.titleSmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    stringResource(R.string.telegram_file_size, book.format, Formatter.formatShortFileSize(context, book.bytes)) +
-                        " · " + book.channel.title,
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (imported != null) {
@@ -187,27 +222,27 @@ private fun TelegramBookRow(
             Column(horizontalAlignment = Alignment.End) {
                 when {
                     imported != null -> FilledTonalButton(
-                        onClick = { onReadBook(imported.bookId) }, enabled = !ui.busy, contentPadding = compact,
+                        onClick = { onReadBook(imported.bookId) }, enabled = ui.canPickResult, contentPadding = compact,
                     ) { Text(stringResource(R.string.telegram_read)) }
                     progress?.importing == true -> Text(
                         stringResource(R.string.telegram_importing), style = MaterialTheme.typography.labelLarge,
                         color = colors.onSurfaceVariant,
                     )
-                    progress != null -> OutlinedButton(onClick = page::cancel, contentPadding = compact) {
+                    ui.activeKey == key -> OutlinedButton(onClick = page::cancel, contentPadding = compact) {
                         Text(stringResource(R.string.telegram_cancel))
                     }
-                    else -> FilledTonalButton(
-                        onClick = { page.download(book) }, enabled = !ui.busy, contentPadding = compact,
-                    ) { Text(stringResource(R.string.telegram_add)) }
+                    else -> FilledTonalButton(onClick = onAction, enabled = ui.canPickResult, contentPadding = compact) {
+                        Text(stringResource(if (onPost == null) R.string.telegram_bot_detail else R.string.telegram_add))
+                    }
                 }
-                TextButton(onClick = { page.post(book) }, enabled = !ui.busy, contentPadding = compact) {
+                if (onPost != null) TextButton(onClick = onPost, enabled = ui.canPickResult, contentPadding = compact) {
                     Text(stringResource(R.string.telegram_post), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
-        if (progress != null) {
+        if (progress != null && bytes != null) {
             LinearProgressIndicator(
-                progress = { progress.bytes.toFloat() / book.bytes }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                progress = { progress.bytes.toFloat() / bytes }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
         }
         HorizontalDivider(thickness = 0.5.dp, color = YueJingThemeTokens.extendedColors.divider)

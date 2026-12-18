@@ -3,6 +3,8 @@ package com.yuejing.reader.feature.library.telegram
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yuejing.reader.core.data.telegram.TelegramBook
+import com.yuejing.reader.core.data.telegram.TelegramBotDetail
+import com.yuejing.reader.core.data.telegram.TelegramBotResult
 import com.yuejing.reader.core.data.telegram.TelegramConnection
 import com.yuejing.reader.core.data.telegram.TelegramException
 import com.yuejing.reader.core.data.telegram.TelegramImport
@@ -16,6 +18,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,20 +28,30 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-internal enum class Operation { CONNECT, CHANNEL, SEARCH, DOWNLOAD, POST }
+internal enum class Operation { CONNECT, CHANNEL, SEARCH, DETAIL, DOWNLOAD, POST }
 
 internal data class TelegramUiState(
     val connection: TelegramConnection,
     val query: String = "",
+    val channelsEnabled: Boolean = true,
+    val botEnabled: Boolean = false,
     val results: TelegramResults? = null,
+    val botResults: List<TelegramBotResult>? = null,
+    val botProblem: TelegramProblem? = null,
+    val botDetail: TelegramBotDetail? = null,
     val operation: Operation? = null,
     val problem: TelegramProblem? = null,
-    val downloading: String? = null,
+    val activeKey: String? = null,
     val progress: TelegramProgress? = null,
     val imported: Map<String, TelegramImport> = emptyMap(),
     val postLink: String? = null,
 ) {
     val busy get() = operation != null
+    val canPickResult get() = !busy || operation == Operation.SEARCH
+    val searchChannels get() = channelsEnabled && connection.channels.isNotEmpty()
+    val canSearch get() = connection.step == TelegramStep.READY && query.isNotBlank() && (searchChannels || botEnabled)
+
+    fun withoutResults() = copy(results = null, botResults = null, botDetail = null, botProblem = null, problem = null)
 }
 
 @HiltViewModel
@@ -61,7 +74,7 @@ internal class TelegramController(private val library: TelegramLibrary, private 
                     cancel()
                     mutable.value = TelegramUiState(connection)
                 } else {
-                    mutable.update { it.copy(connection = connection, results = null, problem = null) }
+                    mutable.update { it.withoutResults().copy(connection = connection) }
                 }
             }
         }
@@ -82,35 +95,101 @@ internal class TelegramController(private val library: TelegramLibrary, private 
 
     fun edit(query: String) {
         if (state.value.operation == Operation.SEARCH) cancel()
-        if (!state.value.busy) mutable.update { it.copy(query = query.take(100), results = null, problem = null) }
+        if (!state.value.busy) mutable.update { it.withoutResults().copy(query = query.take(100)) }
+    }
+
+    fun setBotEnabled(enabled: Boolean) {
+        if (state.value.busy || state.value.connection.step != TelegramStep.READY) return
+        mutable.update { it.withoutResults().copy(botEnabled = enabled) }
+    }
+
+    fun toggleChannels() {
+        if (state.value.busy || state.value.connection.channels.isEmpty()) return
+        mutable.update { it.withoutResults().copy(channelsEnabled = !it.channelsEnabled) }
     }
 
     fun search(more: Boolean = false) {
         val current = state.value
-        if (current.query.isBlank() || current.connection.channels.isEmpty()) return
+        if (!current.canSearch || current.botDetail != null) return
         val previous = if (more) current.results?.takeIf { it.hasMore } ?: return else null
         run(Operation.SEARCH) {
-            mutable.update { it.copy(results = previous) }
-            val result = library.search(current.query, previous)
-            currentCoroutineContext().ensureActive()
-            mutable.update { it.copy(results = result) }
+            if (!more) mutable.update { it.withoutResults() }
+            coroutineScope {
+                if (current.searchChannels) launch {
+                    searchSource(bot = false) {
+                        val result = library.search(current.query, previous)
+                        currentCoroutineContext().ensureActive()
+                        mutable.update { it.copy(results = result) }
+                    }
+                }
+                // Channel pagination must never send a second query to the bot.
+                if (current.botEnabled && !more) launch {
+                    searchSource(bot = true) {
+                        val books = library.searchBot(current.query)
+                        currentCoroutineContext().ensureActive()
+                        mutable.update { it.copy(botResults = books) }
+                    }
+                }
+            }
         }
     }
 
-    fun download(book: TelegramBook) = run(Operation.DOWNLOAD) {
+    private suspend fun searchSource(bot: Boolean, action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            val problem = (e as? TelegramException)?.problem ?: TelegramProblem.REQUEST
+            mutable.update { if (bot) it.copy(botProblem = problem) else it.copy(problem = problem) }
+        }
+    }
+
+    fun detail(result: TelegramBotResult) {
+        val current = state.value
+        if (!current.botEnabled || result !in current.botResults.orEmpty() || current.botDetail != null) return
+        stopSearching()
+        run(Operation.DETAIL) {
+            mutable.update { it.copy(activeKey = result.key) }
+            val detail = library.botDetail(result)
+            currentCoroutineContext().ensureActive()
+            mutable.update { it.copy(botDetail = detail) }
+        }
+    }
+
+    fun closeDetail() {
+        if (!state.value.busy) mutable.update { it.copy(botDetail = null, problem = null) }
+    }
+
+    fun downloadBot() {
+        val detail = state.value.botDetail ?: return
+        if (!state.value.botEnabled || !detail.canDownload) return
+        download(detail.result.key) { library.downloadBot(detail, it) }
+    }
+
+    fun download(book: TelegramBook) {
+        stopSearching()
+        download(book.key) { library.download(book, it) }
+    }
+
+    private fun download(key: String, fetch: suspend ((TelegramProgress) -> Unit) -> TelegramImport) = run(Operation.DOWNLOAD) {
         val context = currentCoroutineContext()
-        mutable.update { it.copy(downloading = book.key, progress = TelegramProgress(0)) }
-        val result = library.download(book) { progress ->
+        mutable.update { it.copy(activeKey = key, progress = TelegramProgress(0)) }
+        val result = fetch { progress ->
             mutable.update { if (context.isActive) it.copy(progress = progress) else it }
         }
         context.ensureActive()
-        mutable.update { it.copy(imported = it.imported + (book.key to result)) }
+        mutable.update { it.copy(imported = it.imported + (key to result), botDetail = null) }
     }
 
-    fun post(book: TelegramBook) = run(Operation.POST) {
-        val url = library.postLink(book)
-        currentCoroutineContext().ensureActive()
-        mutable.update { it.copy(postLink = url) }
+    fun post(book: TelegramBook) {
+        stopSearching()
+        run(Operation.POST) {
+            val url = library.postLink(book)
+            currentCoroutineContext().ensureActive()
+            mutable.update { it.copy(postLink = url) }
+        }
     }
 
     fun postOpened(success: Boolean) {
@@ -123,16 +202,25 @@ internal class TelegramController(private val library: TelegramLibrary, private 
         clearOperation()
     }
 
+    // A source that has already answered can be used while the other one is still pending.
+    private fun stopSearching() {
+        if (state.value.operation == Operation.SEARCH) cancel()
+    }
+
     fun leave() {
         val current = state.value
         if (current.progress?.importing != true &&
-            current.operation in setOf(Operation.DOWNLOAD, Operation.SEARCH, Operation.POST)
+            current.operation in setOf(Operation.DOWNLOAD, Operation.SEARCH, Operation.DETAIL, Operation.POST)
         ) cancel()
-        mutable.update { it.copy(postLink = null) }
+        mutable.update {
+            if (it.botEnabled) it.withoutResults().copy(
+                postLink = null, query = "", botEnabled = false, channelsEnabled = true, imported = emptyMap(),
+            ) else it.copy(postLink = null, channelsEnabled = true)
+        }
     }
 
     private fun clearOperation() {
-        mutable.update { it.copy(operation = null, downloading = null, progress = null) }
+        mutable.update { it.copy(operation = null, activeKey = null, progress = null) }
     }
 
     private fun run(operation: Operation, action: suspend () -> Unit) {
