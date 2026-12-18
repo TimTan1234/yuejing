@@ -1,5 +1,7 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.LocalPageActive
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import com.yuejing.reader.core.designsystem.component.YueJingBadgeTone
 import com.yuejing.reader.core.designsystem.component.YueJingBatchAction
 import com.yuejing.reader.core.designsystem.component.YueJingBatchActionBar
@@ -138,7 +140,7 @@ internal fun BookSourcesPage(
         hidden = state.isSelecting,
     )
 
-    BackHandler(enabled = state.isSelecting || state.isSearching) {
+    BackHandler(enabled = LocalPageActive.current && (state.isSelecting || state.isSearching)) {
         when {
             state.isSelecting -> onExitSelection()
             state.isSearching -> onCloseSearch()
@@ -995,7 +997,7 @@ private fun SourceFilterBottomSheet(
     ) {
         YueJingBottomSheetScaffold(
             title = stringResource(R.string.library_source_filter_sheet_title),
-            onDismiss = onDismiss,
+            onDismiss = rememberSheetClose(sheetState, onDismiss),
         ) {
             Column(
                 modifier = Modifier

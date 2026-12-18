@@ -22,6 +22,18 @@ android {
     // Compress the four TDLib binaries in universal APKs. Android extracts only the device ABI.
     packaging { jniLibs.useLegacyPackaging = true }
 
+    // The fixed release key stays outside the repository: ~/.gradle/gradle.properties locally,
+    // ORG_GRADLE_PROJECT_* secrets in CI. Without it local release builds use the debug key.
+    val releaseStore = providers.gradleProperty("yuejingReleaseStoreFile").orNull
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = file(releaseStore)
+            storePassword = providers.gradleProperty("yuejingReleaseStorePassword").get()
+            keyAlias = providers.gradleProperty("yuejingReleaseKeyAlias").get()
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -29,8 +41,7 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Phones only. Debug builds keep every ABI for emulators.
             ndk { abiFilters += "arm64-v8a" }
-            // Interim: debug key until the fixed release key is created (needed before sharing with friends).
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseStore != null) "release" else "debug")
         }
     }
     compileOptions {

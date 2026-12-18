@@ -1,8 +1,8 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.YueJingPageTransition
 import com.yuejing.reader.core.designsystem.component.YueJingBadgeTone
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
-import com.yuejing.reader.core.designsystem.component.YueJingEmptyState
 import com.yuejing.reader.core.designsystem.component.YueJingSectionHeader
 import com.yuejing.reader.core.designsystem.component.YueJingSettingRow
 import com.yuejing.reader.core.designsystem.component.YueJingStatusBadge
@@ -10,6 +10,7 @@ import com.yuejing.reader.core.designsystem.component.YueJingSubPageScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingTopBar
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -74,6 +75,7 @@ import com.yuejing.reader.core.designsystem.theme.YueJingTheme
 import com.yuejing.reader.core.designsystem.theme.YueJingThemeTokens
 import com.yuejing.reader.core.model.RemoteLibrary
 import com.yuejing.reader.core.model.RemoteProtocol
+import com.yuejing.reader.feature.library.telegram.TelegramPage
 
 private val SUPPORTED_IMPORT_MIME_TYPES = arrayOf(
     "text/plain",
@@ -87,6 +89,19 @@ private val SOURCE_IMPORT_MIME_TYPES = arrayOf(
     "text/plain",
     "*/*",
 )
+
+private data class LibraryFrame(
+    val library: LibraryUiState,
+    val sources: BookSourceUiState,
+    val toolsOpen: Boolean,
+    val keyword: String?,
+) {
+    val depth: Int get() = when (library.currentPage) {
+        LibraryPage.Home -> if (toolsOpen || keyword != null) 1 else 0
+        LibraryPage.SourceSubscriptions, is LibraryPage.DebugSource -> 3
+        else -> 2
+    }
+}
 
 @Composable
 fun LibraryScreen(
@@ -180,135 +195,147 @@ fun LibraryScreen(
             .background(YueJingThemeTokens.extendedColors.pageBackground)
             .statusBarsPadding(),
     ) {
-        when (uiState.currentPage) {
-            LibraryPage.Home -> when {
-                onlineSearchKeyword != null -> OnlineSearchPage(
-                    sessionId = onlineSearchSessionId,
-                    initialKeyword = onlineSearchKeyword!!,
-                    onBack = { onlineSearchKeyword = null },
+        YueJingPageTransition(
+            target = LibraryFrame(uiState, sourceUiState, toolsOpen, onlineSearchKeyword),
+            pageKey = { Triple(it.library.currentPage, it.toolsOpen, it.keyword) },
+            depth = { it.depth },
+        ) { (uiState, sourceUiState, showingTools, keyword) ->
+            when (uiState.currentPage) {
+                LibraryPage.Home -> when {
+                    keyword != null -> OnlineSearchPage(
+                        sessionId = onlineSearchSessionId,
+                        initialKeyword = keyword,
+                        onBack = { onlineSearchKeyword = null },
+                        onReadBook = onReadBook,
+                    )
+
+                    !showingTools -> DiscoveryScreen(
+                        onLibrary = { toolsOpen = true },
+                        onSearchSources = { keyword ->
+                            onlineSearchSessionId++
+                            onlineSearchKeyword = keyword
+                        },
+                        onOpenBookDetail = onOpenBookDetail,
+                        onOpenWork = { onOpenWork(workRoute(it)) },
+                        onCatalogBack = onCatalogBack,
+                    )
+
+                    else -> LibraryScreenContent(
+                        onBack = { toolsOpen = false },
+                        uiState = uiState,
+                        enabledSourceCount = sourceUiState.enabledCount,
+                        totalSourceCount = sourceUiState.totalCount,
+                        onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
+                        onAddRemoteClick = viewModel::openAddRemote,
+                        onTelegramClick = viewModel::openTelegram,
+                        onOpenRemoteClick = viewModel::openRemoteLibrary,
+                        onEditRemoteClick = viewModel::openEditRemote,
+                        onDeleteRemoteConfirm = viewModel::deleteRemoteLibrary,
+                        onOpenBookSourcesClick = viewModel::openBookSources,
+                    )
+                }
+
+                LibraryPage.Telegram -> TelegramPage(
+                    onBack = { viewModel.navigateBack() },
                     onReadBook = onReadBook,
                 )
 
-                !toolsOpen -> DiscoveryScreen(
-                    onLibrary = { toolsOpen = true },
-                    onSearchSources = { keyword ->
-                        onlineSearchSessionId++
-                        onlineSearchKeyword = keyword
-                    },
-                    onOpenBookDetail = onOpenBookDetail,
-                    onOpenWork = { onOpenWork(workRoute(it)) },
-                    onCatalogBack = onCatalogBack,
+                is LibraryPage.EditRemote -> RemoteLibraryFormPage(
+                    state = uiState.formState,
+                    onBack = { viewModel.navigateBack() },
+                    onProtocolChange = viewModel::updateFormProtocol,
+                    onUrlChange = viewModel::updateFormUrl,
+                    onNameChange = viewModel::updateFormName,
+                    onUsernameChange = viewModel::updateFormUsername,
+                    onPasswordChange = viewModel::updateFormPassword,
+                    onTestAndSave = { viewModel.testAndSaveRemote() },
+                    onDismissCertPrompt = viewModel::dismissFormCertPrompt,
+                    onTrustCertAndRetry = viewModel::trustFormCertificateAndRetry,
                 )
 
-                else -> LibraryScreenContent(
-                    onBack = { toolsOpen = false },
-                    uiState = uiState,
-                    enabledSourceCount = sourceUiState.enabledCount,
-                    totalSourceCount = sourceUiState.totalCount,
-                    onImportClick = { launcher.launch(SUPPORTED_IMPORT_MIME_TYPES) },
-                    onAddRemoteClick = viewModel::openAddRemote,
-                    onOpenRemoteClick = viewModel::openRemoteLibrary,
-                    onEditRemoteClick = viewModel::openEditRemote,
-                    onDeleteRemoteConfirm = viewModel::deleteRemoteLibrary,
-                    onOpenBookSourcesClick = viewModel::openBookSources,
+                is LibraryPage.BrowseWebDav -> WebDavBrowsePage(
+                    state = uiState.webDavState,
+                    onBack = { viewModel.navigateBack() },
+                    onEnterDirectory = viewModel::enterWebDavDirectory,
+                    onDownloadBook = viewModel::downloadWebDavBook,
+                    onImportFolder = viewModel::importCurrentWebDavFolder,
+                    onRetry = viewModel::retryWebDav,
+                    onDismissCertPrompt = viewModel::dismissWebDavCertPrompt,
+                    onTrustCertAndRetry = viewModel::trustWebDavCertAndRetry,
+                )
+
+                is LibraryPage.BrowseOpds -> OpdsBrowsePage(
+                    state = uiState.opdsState,
+                    httpClientProvider = viewModel::getOpdsHttpClient,
+                    onBack = { viewModel.navigateBack() },
+                    onOpenNavigation = viewModel::openOpdsNavigation,
+                    onSearchInputChange = viewModel::updateOpdsSearchInput,
+                    onSubmitSearch = viewModel::submitOpdsSearch,
+                    onLoadMore = viewModel::loadNextOpdsPage,
+                    onDownloadBook = viewModel::downloadOpdsBook,
+                    onRetry = viewModel::retryOpds,
+                    onDismissCertPrompt = viewModel::dismissOpdsCertPrompt,
+                    onTrustCertAndRetry = viewModel::trustOpdsCertAndRetry,
+                )
+
+                LibraryPage.BookSources -> BookSourcesPage(
+                    state = sourceUiState,
+                    onBack = { viewModel.navigateBack() },
+                    onOpenSearch = sourceViewModel::openSearch,
+                    onSearchQueryChange = sourceViewModel::updateSearchQuery,
+                    onCloseSearch = sourceViewModel::closeSearch,
+                    onSelectFilter = sourceViewModel::selectFilter,
+                    onSelectSortOrder = sourceViewModel::selectSortOrder,
+                    onStartBatchCheck = sourceViewModel::startBatchCheck,
+                    onCancelBatchCheck = sourceViewModel::cancelBatchCheck,
+                    onDisableInvalidSources = sourceViewModel::disableInvalidSources,
+                    onImportFromFile = { sourceFileLauncher.launch(SOURCE_IMPORT_MIME_TYPES) },
+                    onImportFromClipboard = {
+                        val text = clipboardManager.getText()?.text
+                        sourceViewModel.importFromClipboardText(text)
+                    },
+                    onImportFromUrl = sourceViewModel::importFromUrl,
+                    onOpenSubscriptions = viewModel::openSourceSubscriptions,
+                    onOpenDebug = { item ->
+                        sourceViewModel.prepareDebug(item.id, item.name)
+                        viewModel.openDebugSource(item.id, item.name)
+                    },
+                    onToggleEnabled = sourceViewModel::setSourceEnabled,
+                    onEnterBatchManage = sourceViewModel::enterBatchManageMode,
+                    onLongPressItem = sourceViewModel::enterSelectionMode,
+                    onToggleSelection = sourceViewModel::toggleSelection,
+                    onToggleSelectAll = sourceViewModel::toggleSelectAllFiltered,
+                    onSelectInvalid = sourceViewModel::selectInvalidFiltered,
+                    onSelectAbnormal = sourceViewModel::selectAbnormalFiltered,
+                    onSelectSlow = sourceViewModel::selectSlowSearchFiltered,
+                    onClearSelection = sourceViewModel::clearSelection,
+                    onExitSelection = sourceViewModel::exitSelectionMode,
+                    onBatchEnable = { sourceViewModel.batchSetEnabled(true) },
+                    onBatchDisable = { sourceViewModel.batchSetEnabled(false) },
+                    onBatchDelete = sourceViewModel::batchDeleteSelected,
+                )
+
+                LibraryPage.SourceSubscriptions -> SourceSubscriptionsPage(
+                    subscriptions = sourceUiState.subscriptions,
+                    refreshingIds = sourceUiState.refreshingSubscriptionIds,
+                    isAdding = sourceUiState.isAddingSubscription,
+                    addError = sourceUiState.addSubscriptionError,
+                    addSuccessId = sourceUiState.addSubscriptionSuccessId,
+                    onClearAddError = sourceViewModel::clearAddSubscriptionError,
+                    onBack = { viewModel.navigateBack() },
+                    onAddSubscription = sourceViewModel::addSubscription,
+                    onRefreshSubscription = sourceViewModel::refreshSubscription,
+                    onDeleteSubscription = sourceViewModel::deleteSubscription,
+                )
+
+                is LibraryPage.DebugSource -> SourceDebugPage(
+                    state = sourceUiState.debugState,
+                    onBack = { viewModel.navigateBack() },
+                    onKeywordChange = sourceViewModel::updateDebugKeyword,
+                    onStart = sourceViewModel::startDebug,
+                    onStop = sourceViewModel::stopDebug,
                 )
             }
-
-            is LibraryPage.EditRemote -> RemoteLibraryFormPage(
-                state = uiState.formState,
-                onBack = { viewModel.navigateBack() },
-                onProtocolChange = viewModel::updateFormProtocol,
-                onUrlChange = viewModel::updateFormUrl,
-                onNameChange = viewModel::updateFormName,
-                onUsernameChange = viewModel::updateFormUsername,
-                onPasswordChange = viewModel::updateFormPassword,
-                onTestAndSave = { viewModel.testAndSaveRemote() },
-                onDismissCertPrompt = viewModel::dismissFormCertPrompt,
-                onTrustCertAndRetry = viewModel::trustFormCertificateAndRetry,
-            )
-
-            is LibraryPage.BrowseWebDav -> WebDavBrowsePage(
-                state = uiState.webDavState,
-                onBack = { viewModel.navigateBack() },
-                onEnterDirectory = viewModel::enterWebDavDirectory,
-                onDownloadBook = viewModel::downloadWebDavBook,
-                onImportFolder = viewModel::importCurrentWebDavFolder,
-                onRetry = viewModel::retryWebDav,
-                onDismissCertPrompt = viewModel::dismissWebDavCertPrompt,
-                onTrustCertAndRetry = viewModel::trustWebDavCertAndRetry,
-            )
-
-            is LibraryPage.BrowseOpds -> OpdsBrowsePage(
-                state = uiState.opdsState,
-                httpClientProvider = viewModel::getOpdsHttpClient,
-                onBack = { viewModel.navigateBack() },
-                onOpenNavigation = viewModel::openOpdsNavigation,
-                onSearchInputChange = viewModel::updateOpdsSearchInput,
-                onSubmitSearch = viewModel::submitOpdsSearch,
-                onLoadMore = viewModel::loadNextOpdsPage,
-                onDownloadBook = viewModel::downloadOpdsBook,
-                onRetry = viewModel::retryOpds,
-                onDismissCertPrompt = viewModel::dismissOpdsCertPrompt,
-                onTrustCertAndRetry = viewModel::trustOpdsCertAndRetry,
-            )
-
-            LibraryPage.BookSources -> BookSourcesPage(
-                state = sourceUiState,
-                onBack = { viewModel.navigateBack() },
-                onOpenSearch = sourceViewModel::openSearch,
-                onSearchQueryChange = sourceViewModel::updateSearchQuery,
-                onCloseSearch = sourceViewModel::closeSearch,
-                onSelectFilter = sourceViewModel::selectFilter,
-                onSelectSortOrder = sourceViewModel::selectSortOrder,
-                onStartBatchCheck = sourceViewModel::startBatchCheck,
-                onCancelBatchCheck = sourceViewModel::cancelBatchCheck,
-                onDisableInvalidSources = sourceViewModel::disableInvalidSources,
-                onImportFromFile = { sourceFileLauncher.launch(SOURCE_IMPORT_MIME_TYPES) },
-                onImportFromClipboard = {
-                    val text = clipboardManager.getText()?.text
-                    sourceViewModel.importFromClipboardText(text)
-                },
-                onImportFromUrl = sourceViewModel::importFromUrl,
-                onOpenSubscriptions = viewModel::openSourceSubscriptions,
-                onOpenDebug = { item ->
-                    sourceViewModel.prepareDebug(item.id, item.name)
-                    viewModel.openDebugSource(item.id, item.name)
-                },
-                onToggleEnabled = sourceViewModel::setSourceEnabled,
-                onEnterBatchManage = sourceViewModel::enterBatchManageMode,
-                onLongPressItem = sourceViewModel::enterSelectionMode,
-                onToggleSelection = sourceViewModel::toggleSelection,
-                onToggleSelectAll = sourceViewModel::toggleSelectAllFiltered,
-                onSelectInvalid = sourceViewModel::selectInvalidFiltered,
-                onSelectAbnormal = sourceViewModel::selectAbnormalFiltered,
-                onSelectSlow = sourceViewModel::selectSlowSearchFiltered,
-                onClearSelection = sourceViewModel::clearSelection,
-                onExitSelection = sourceViewModel::exitSelectionMode,
-                onBatchEnable = { sourceViewModel.batchSetEnabled(true) },
-                onBatchDisable = { sourceViewModel.batchSetEnabled(false) },
-                onBatchDelete = sourceViewModel::batchDeleteSelected,
-            )
-
-            LibraryPage.SourceSubscriptions -> SourceSubscriptionsPage(
-                subscriptions = sourceUiState.subscriptions,
-                refreshingIds = sourceUiState.refreshingSubscriptionIds,
-                isAdding = sourceUiState.isAddingSubscription,
-                addError = sourceUiState.addSubscriptionError,
-                addSuccessId = sourceUiState.addSubscriptionSuccessId,
-                onClearAddError = sourceViewModel::clearAddSubscriptionError,
-                onBack = { viewModel.navigateBack() },
-                onAddSubscription = sourceViewModel::addSubscription,
-                onRefreshSubscription = sourceViewModel::refreshSubscription,
-                onDeleteSubscription = sourceViewModel::deleteSubscription,
-            )
-
-            is LibraryPage.DebugSource -> SourceDebugPage(
-                state = sourceUiState.debugState,
-                onBack = { viewModel.navigateBack() },
-                onKeywordChange = sourceViewModel::updateDebugKeyword,
-                onStart = sourceViewModel::startDebug,
-                onStop = sourceViewModel::stopDebug,
-            )
         }
 
         SnackbarHost(
@@ -418,6 +445,7 @@ internal fun LibraryScreenContent(
     totalSourceCount: Int = 0,
     onImportClick: () -> Unit,
     onAddRemoteClick: () -> Unit = {},
+    onTelegramClick: () -> Unit = {},
     onOpenRemoteClick: (RemoteLibrary) -> Unit = {},
     onEditRemoteClick: (RemoteLibrary) -> Unit = {},
     onDeleteRemoteConfirm: (String) -> Unit = {},
@@ -455,7 +483,6 @@ internal fun LibraryScreenContent(
                             title = stringResource(
                                 if (uiState.isImporting) R.string.library_importing else R.string.library_import_button,
                             ),
-                            subtitle = stringResource(R.string.library_import_hint),
                             leadingIcon = Icons.Default.Add,
                             enabled = !uiState.isImporting,
                             showChevron = !uiState.isImporting,
@@ -555,11 +582,10 @@ internal fun LibraryScreenContent(
                         color = tokens.cardSurface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        YueJingEmptyState(
-                            title = stringResource(R.string.library_remote_section_title),
-                            subtitle = stringResource(R.string.library_remote_empty_hint),
-                            actionLabel = stringResource(R.string.library_remote_add),
-                            onAction = onAddRemoteClick,
+                        YueJingSettingRow(
+                            title = stringResource(R.string.library_remote_add_protocol),
+                            leadingIcon = Icons.Default.Add,
+                            onClick = onAddRemoteClick,
                         )
                     }
                 }
@@ -580,6 +606,16 @@ internal fun LibraryScreenContent(
                         onClick = { onOpenRemoteClick(library) },
                         onEdit = { onEditRemoteClick(library) },
                         onDelete = { pendingDeleteLibrary = library },
+                    )
+                }
+            }
+
+            item(key = "telegram") {
+                Surface(color = tokens.cardSurface, modifier = Modifier.fillMaxWidth()) {
+                    YueJingSettingRow(
+                        title = stringResource(R.string.telegram_title),
+                        leadingIcon = Icons.Default.Search,
+                        onClick = onTelegramClick,
                     )
                 }
             }

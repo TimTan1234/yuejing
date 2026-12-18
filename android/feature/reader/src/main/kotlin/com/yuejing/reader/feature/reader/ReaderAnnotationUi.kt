@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.reader
 
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import com.yuejing.reader.core.designsystem.component.YueJingBottomSheetScaffold
 import com.yuejing.reader.core.designsystem.component.YueJingDialog
 import com.yuejing.reader.core.designsystem.component.YueJingLazyListFastScroller
@@ -563,7 +564,7 @@ internal fun ReaderCatalogBottomSheet(
             val maxSheetHeight = if (maxHeight < 480.dp) maxHeight * 0.92f else maxHeight * 0.85f
             YueJingBottomSheetScaffold(
                 title = bookTitle,
-                onDismiss = onDismiss,
+                onDismiss = rememberSheetClose(sheetState, onDismiss),
                 containerColor = colors.background,
                 contentColor = colors.text,
                 secondaryContentColor = colors.secondaryText,
@@ -615,35 +616,41 @@ internal fun ReaderCatalogBottomSheet(
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = colors.divider)
 
-                when (selectedTab) {
-                    0 -> CatalogTocTab(
-                        chapters = chapters,
-                        currentChapterIndex = currentChapterIndex,
-                        currentPercent = currentPercent,
-                        reversed = reversed,
-                        listState = tocListState,
-                        didInitialLocate = didInitialLocate,
-                        onMarkInitialLocated = { didInitialLocate = true },
-                        onToggleReversed = { reversed = !reversed },
-                        colors = colors,
-                        onSelectChapter = onSelectChapter,
-                    )
+                androidx.compose.animation.Crossfade(
+                    targetState = selectedTab,
+                    animationSpec = androidx.compose.animation.core.tween(160),
+                    label = "catalogTab",
+                ) { tab ->
+                    when (tab) {
+                        0 -> CatalogTocTab(
+                            chapters = chapters,
+                            currentChapterIndex = currentChapterIndex,
+                            currentPercent = currentPercent,
+                            reversed = reversed,
+                            listState = tocListState,
+                            didInitialLocate = didInitialLocate,
+                            onMarkInitialLocated = { didInitialLocate = true },
+                            onToggleReversed = { reversed = !reversed },
+                            colors = colors,
+                            onSelectChapter = onSelectChapter,
+                        )
 
-                    1 -> CatalogBookmarksTab(
-                        bookmarks = bookmarks,
-                        listState = bookmarksListState,
-                        colors = colors,
-                        onJumpToBookmark = onJumpToBookmark,
-                        onDeleteBookmark = onDeleteBookmark,
-                    )
+                        1 -> CatalogBookmarksTab(
+                            bookmarks = bookmarks,
+                            listState = bookmarksListState,
+                            colors = colors,
+                            onJumpToBookmark = onJumpToBookmark,
+                            onDeleteBookmark = onDeleteBookmark,
+                        )
 
-                    else -> CatalogNotesTab(
-                        highlights = highlights,
-                        listState = notesListState,
-                        colors = colors,
-                        onJumpToHighlight = onJumpToHighlight,
-                        onRequestDelete = { highlightPendingDelete = it },
-                    )
+                        else -> CatalogNotesTab(
+                            highlights = highlights,
+                            listState = notesListState,
+                            colors = colors,
+                            onJumpToHighlight = onJumpToHighlight,
+                            onRequestDelete = { highlightPendingDelete = it },
+                        )
+                    }
                 }
             }
         }

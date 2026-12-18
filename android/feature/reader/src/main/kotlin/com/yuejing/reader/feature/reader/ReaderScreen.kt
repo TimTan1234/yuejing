@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.reader
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -396,8 +397,8 @@ private fun ReaderContent(
         // 顶部菜单栏（跟随阅读配色，含搜索与书签按钮）
         AnimatedVisibility(
             visible = uiState.isMenuVisible && uiState.activePanel == ReaderPanel.NONE,
-            enter = slideInVertically(tween(180)) { -it },
-            exit = slideOutVertically(tween(140)) { -it },
+            enter = fadeIn(tween(150)) + slideInVertically(tween(210, easing = LinearOutSlowInEasing)) { -it / 3 },
+            exit = fadeOut(tween(170)) + slideOutVertically(tween(170)) { -it / 4 },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             ReaderTopMenuBar(
@@ -423,8 +424,8 @@ private fun ReaderContent(
         // 底部菜单栏（两行：章节滑块 + 4 图标按钮，跟随阅读配色）
         AnimatedVisibility(
             visible = uiState.isMenuVisible && uiState.activePanel == ReaderPanel.NONE,
-            enter = slideInVertically(tween(180)) { it },
-            exit = slideOutVertically(tween(140)) { it },
+            enter = fadeIn(tween(150)) + slideInVertically(tween(210, easing = LinearOutSlowInEasing)) { it / 3 },
+            exit = fadeOut(tween(170)) + slideOutVertically(tween(170)) { it / 4 },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             ReaderBottomMenuBar(
@@ -445,8 +446,8 @@ private fun ReaderContent(
         // 全屏覆盖层：「点击区域」
         AnimatedVisibility(
             visible = uiState.activePanel == ReaderPanel.TAP_ZONES,
-            enter = fadeIn() + slideInVertically { it / 6 },
-            exit = fadeOut() + slideOutVertically { it / 6 },
+            enter = fadeIn(tween(190)) + slideInVertically(tween(220, easing = LinearOutSlowInEasing)) { it / 24 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 32 },
             modifier = Modifier.fillMaxSize(),
         ) {
             TapZonesOverlay(
@@ -461,8 +462,8 @@ private fun ReaderContent(
         // 全屏覆盖层：「书内搜索」
         AnimatedVisibility(
             visible = uiState.activePanel == ReaderPanel.SEARCH,
-            enter = fadeIn() + slideInVertically { it / 6 },
-            exit = fadeOut() + slideOutVertically { it / 6 },
+            enter = fadeIn(tween(190)) + slideInVertically(tween(220, easing = LinearOutSlowInEasing)) { it / 24 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 32 },
             modifier = Modifier.fillMaxSize(),
         ) {
             BookSearchOverlay(

@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -52,15 +53,16 @@ internal fun DiscoveryCategorySheet(
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         containerColor = tokens.cardSurface,
         contentColor = colors.onSurface,
     ) {
         YueJingBottomSheetScaffold(
             title = stringResource(R.string.discovery_action_category),
-            onDismiss = onDismiss,
+            onDismiss = rememberSheetClose(sheetState, onDismiss),
             containerColor = tokens.cardSurface,
         ) {
             if (categories.isEmpty()) {

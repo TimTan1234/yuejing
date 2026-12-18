@@ -338,7 +338,6 @@ internal fun NotesSummaryPage(
             ) {
                 YueJingEmptyState(
                     title = stringResource(R.string.mine_notes_empty),
-                    subtitle = stringResource(R.string.mine_notes_empty_guide),
                 )
             }
         } else {
@@ -529,7 +528,6 @@ internal fun BookNotesDetailPage(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 YueJingEmptyState(
                     title = stringResource(R.string.mine_notes_book_empty),
-                    subtitle = stringResource(R.string.mine_notes_book_empty_guide),
                 )
             }
             return@SubPageScaffold
@@ -755,18 +753,12 @@ internal fun BackupRestorePage(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.mine_backup_include_books),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.mine_backup_include_books_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.mine_backup_include_books),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                         Switch(
                             checked = state.includeBookFiles,
                             enabled = !state.isBusy,
@@ -783,18 +775,12 @@ internal fun BackupRestorePage(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.mine_backup_include_fonts),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.mine_backup_include_fonts_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.mine_backup_include_fonts),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                         Switch(
                             checked = state.includeFonts,
                             enabled = !state.isBusy,

@@ -7,7 +7,12 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -41,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -85,6 +91,8 @@ private val tabs = listOf(
     TopLevelTab(LibraryRoute(), R.string.tab_library, R.drawable.nav_featured),
     TopLevelTab(MineRoute, R.string.tab_mine, R.drawable.nav_mine),
 )
+
+private fun NavDestination.isTab() = tabs.any { hasRoute(it.route::class) }
 
 @Composable
 fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppearance) -> Unit) {
@@ -133,6 +141,11 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
         }
     }
     val hideBottomBar = isFullScreen || (routeBottomBarHidden[activeRouteKey] == true)
+    val tabAlpha = animateFloatAsState(
+        targetValue = if (isFullScreen) 0f else 1f,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "returnTabs",
+    )
 
     val defaultDarkStatusIcons = when (activeRouteKey) {
         SystemBarRouteKeys.LIBRARY -> light
@@ -162,7 +175,11 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
         containerColor = tokens.pageBackground,
         bottomBar = {
             if (!hideBottomBar) {
-                Column(Modifier.background(tokens.bottomBarBackground).navigationBarsPadding()) {
+                Column(
+                    Modifier.graphicsLayer { alpha = tabAlpha.value }
+                        .background(tokens.bottomBarBackground)
+                        .navigationBarsPadding(),
+                ) {
                     HorizontalDivider(thickness = 0.5.dp, color = tokens.divider)
                     Row(Modifier.fillMaxWidth().selectableGroup()) {
                         tabs.forEach { tab ->
@@ -198,26 +215,30 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
             }
         },
     ) { innerPadding ->
+        // Keep the outgoing reader full-height while the tab bar fades back in.
+        val tabInsets = Modifier
+            .padding(innerPadding)
+            .consumeWindowInsets(innerPadding)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         val contentWidth = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = YueJingSpacing.ContentMaxWidth)
         CoverTransitions {
             NavHost(
                 navController = navController,
                 startDestination = BookshelfRoute,
-                enterTransition = { EnterTransition.None },
-                exitTransition = { ExitTransition.None },
-                popEnterTransition = { EnterTransition.None },
-                popExitTransition = { ExitTransition.None },
-                modifier = if (isFullScreen) {
-                    Modifier
-                } else {
-                    Modifier
-                        .padding(innerPadding)
-                        .consumeWindowInsets(innerPadding)
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                enterTransition = {
+                    if (initialState.destination.isTab() && targetState.destination.isTab()) {
+                        fadeIn(tween(170))
+                    } else EnterTransition.None
+                },
+                exitTransition = {
+                    if (initialState.destination.isTab() && targetState.destination.isTab()) {
+                        fadeOut(tween(140))
+                    } else ExitTransition.None
                 },
             ) {
                 composable<BookshelfRoute> {
                     BookshelfScreen(
+                        modifier = tabInsets,
                         onImportLocal = { navController.navigate(LibraryRoute(importLocal = true)) },
                         onDiscover = { navController.navigate(LibraryRoute()) },
                         onOpenBook = { openReader(ReaderRoute(it)) },
@@ -225,14 +246,28 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                         onFindBooks = { navController.navigate(LibraryRoute(catalog = it)) },
                     )
                 }
-                composable<LibraryRoute> {
+                composable<LibraryRoute>(
+                    enterTransition = {
+                        if (initialState.destination.isTab()) fadeIn(tween(170))
+                        else fadeIn(tween(200)) +
+                            slideInHorizontally(tween(240, easing = LinearOutSlowInEasing)) { it / 9 }
+                    },
+                    popEnterTransition = {
+                        if (initialState.destination.isTab()) fadeIn(tween(170)) else EnterTransition.None
+                    },
+                    popExitTransition = {
+                        if (targetState.destination.isTab()) fadeOut(tween(140))
+                        else fadeOut(tween(230, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(240, easing = LinearOutSlowInEasing)) { it / 9 }
+                    },
+                ) {
                     val route = it.toRoute<LibraryRoute>()
                     CoverPage(this) {
                         LibraryScreen(
                             initialSearchKeyword = route.searchKeyword,
                             manageSources = route.manageSources,
                             importLocal = route.importLocal,
-                            modifier = contentWidth,
+                            modifier = tabInsets.then(contentWidth),
                             onReadBook = { openReader(ReaderRoute(it)) },
                             onOpenBookDetail = { bookId, rankedBookId ->
                                 navController.navigate(BookDetailRoute(bookId = bookId, rankedBookId = rankedBookId))
@@ -245,7 +280,7 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                 composable<MineRoute> {
                     MineScreen(
                         onReadBook = { openReader(ReaderRoute(it)) },
-                        modifier = contentWidth,
+                        modifier = tabInsets.then(contentWidth),
                         appearance = appearance,
                         onAppearance = onAppearance,
                         onOpenNote = { bookId, chapterIndex, charOffset ->
@@ -254,8 +289,16 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                     )
                 }
                 composable<ReaderRoute>(
-                    enterTransition = { slideInHorizontally(tween(180)) { it / 12 } },
-                    popExitTransition = { slideOutHorizontally(tween(180)) { it / 12 } },
+                    enterTransition = {
+                        fadeIn(tween(170)) +
+                            slideInHorizontally(tween(220, easing = LinearOutSlowInEasing)) { it / 24 }
+                    },
+                    // Popping details already fades them away over the existing reading position.
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = {
+                        fadeOut(tween(240, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(240, easing = LinearOutSlowInEasing)) { it / 32 }
+                    },
                 ) {
                     ReaderScreen(
                         onBack = { navController.popBackStack() },
@@ -263,8 +306,12 @@ fun YueJingApp(window: Window, appearance: AppAppearance, onAppearance: (AppAppe
                     )
                 }
                 composable<BookDetailRoute>(
-                    enterTransition = { androidx.compose.animation.fadeIn(tween(260)) },
-                    popExitTransition = { androidx.compose.animation.fadeOut(tween(220)) },
+                    enterTransition = { fadeIn(tween(260)) },
+                    popEnterTransition = { EnterTransition.None },
+                    popExitTransition = {
+                        fadeOut(tween(230, easing = FastOutSlowInEasing)) +
+                            slideOutHorizontally(tween(240, easing = LinearOutSlowInEasing)) { it / 16 }
+                    },
                 ) {
                     CoverPage(this) {
                         BookDetailScreen(

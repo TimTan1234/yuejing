@@ -39,6 +39,7 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     implementation(libs.hilt.android)
     implementation(libs.jsoup)
+    implementation(libs.tdlib.core)
     ksp(libs.hilt.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)

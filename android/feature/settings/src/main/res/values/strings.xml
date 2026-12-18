@@ -8,7 +8,7 @@
     <string name="mine_total_reading">累计阅读</string>
     <string name="mine_streak_days">连续阅读</string>
     <string name="mine_streak_days_value">%1$d 天</string>
-    <string name="mine_last_7_days">近 7 天</string>
+    <string name="mine_last_7_days">近 7 天阅读统计</string>
     <string name="mine_duration_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="mine_duration_minutes">%1$d 分钟</string>
     <string name="mine_duration_under_minute">不到 1 分钟</string>
@@ -23,7 +23,6 @@
     <string name="mine_weekday_sun">日</string>
 
     <!-- 入口列表 -->
-    <string name="mine_entry_stats">阅读统计</string>
     <string name="mine_entry_notes">笔记</string>
     <string name="mine_entry_backup">备份与恢复</string>
     <string name="mine_entry_about">关于</string>
@@ -39,9 +38,7 @@
     <!-- 笔记汇总与单本书笔记 -->
     <string name="mine_notes_title">笔记</string>
     <string name="mine_notes_empty">暂无划线与书签</string>
-    <string name="mine_notes_empty_guide">在阅读正文时长按文字即可划线或写下想法</string>
     <string name="mine_notes_book_empty">本书暂无划线与书签</string>
-    <string name="mine_notes_book_empty_guide">打开本书并长按正文即可添加划线或书签</string>
     <string name="mine_chart_summary">共 %1$s · 峰值 %2$s</string>
     <string name="mine_chart_zero">暂无阅读记录</string>
     <string name="mine_chart_selected_day">%1$s · %2$s</string>
@@ -62,10 +59,8 @@
 
     <!-- 备份与恢复 -->
     <string name="mine_backup_title">备份与恢复</string>
-    <string name="mine_backup_include_books">包含书籍文件</string>
-    <string name="mine_backup_include_books_desc">将已导入的 TXT / EPUB 原文件一并打包</string>
+    <string name="mine_backup_include_books">包含 TXT / EPUB 原文件</string>
     <string name="mine_backup_include_fonts">包含导入的字体</string>
-    <string name="mine_backup_include_fonts_desc">打包用户导入的自定义字体文件</string>
     <string name="mine_backup_estimated_size">预计备份大小：%1$s</string>
     <string name="mine_backup_now">立即备份</string>
     <string name="mine_backup_restore">从备份恢复</string>

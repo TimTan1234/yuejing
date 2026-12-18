@@ -35,6 +35,7 @@ import javax.inject.Inject
 
 internal sealed interface LibraryPage {
     data object Home : LibraryPage
+    data object Telegram : LibraryPage
     data class EditRemote(val libraryId: String?) : LibraryPage
     data class BrowseWebDav(val libraryId: String) : LibraryPage
     data class BrowseOpds(val libraryId: String) : LibraryPage
@@ -228,6 +229,11 @@ internal class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun openTelegram() {
+        cancelRemoteJobs()
+        _uiState.update { it.copy(currentPage = LibraryPage.Telegram) }
+    }
+
     fun openBookSources() {
         cancelRemoteJobs()
         _uiState.update { it.copy(currentPage = LibraryPage.BookSources) }
@@ -247,7 +253,7 @@ internal class LibraryViewModel @Inject constructor(
         return when (val page = _uiState.value.currentPage) {
             LibraryPage.Home -> false
 
-            LibraryPage.BookSources -> {
+            LibraryPage.Telegram, LibraryPage.BookSources -> {
                 _uiState.update { it.copy(currentPage = LibraryPage.Home) }
                 true
             }

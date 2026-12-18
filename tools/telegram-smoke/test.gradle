@@ -1,0 +1,17 @@
+allprojects { p ->
+    if (p.path in [":core:data", ":feature:library"]) {
+        p.plugins.withId('com.android.library') {
+            p.android.sourceSets.test.java.srcDir(new File(p.rootDir, "../tools/telegram-smoke/" + p.name))
+            p.android.testOptions.unitTests.includeAndroidResources = true
+            p.dependencies.add("testImplementation", "org.robolectric:robolectric:4.14.1")
+            if (p.path == ":feature:library") {
+                p.dependencies.add("testImplementation", "androidx.compose.ui:ui-test-junit4:1.7.5")
+                p.dependencies.add("testImplementation", "androidx.compose.ui:ui-test-manifest:1.7.5")
+            }
+            p.tasks.withType(Test).configureEach {
+                maxHeapSize = "640m"
+                systemProperty "robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2"
+            }
+        }
+    }
+}

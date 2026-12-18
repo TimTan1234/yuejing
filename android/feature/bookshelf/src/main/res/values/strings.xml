@@ -3,7 +3,6 @@
     <string name="bookshelf_brand_title">阅境</string>
     <string name="bookshelf_title">书架</string>
     <string name="bookshelf_empty_title">书架空空如也</string>
-    <string name="bookshelf_empty_subtitle">去书库导入一本吧</string>
     <string name="bookshelf_chapter_count">共 %1$d 章</string>
     <string name="bookshelf_book_count">%1$d 本</string>
     <string name="bookshelf_continue_reading">继续读</string>

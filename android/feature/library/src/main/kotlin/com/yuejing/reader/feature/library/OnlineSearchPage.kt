@@ -1,5 +1,7 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.LocalPageActive
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import com.yuejing.reader.core.model.sourceKindLabels
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,6 +53,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,18 +82,22 @@ internal fun OnlineSearchPage(
     onReadBook: (String) -> Unit,
 ) {
     val vm: OnlineSearchViewModel = hiltViewModel()
-    val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val liveState by vm.uiState.collectAsStateWithLifecycle()
+    // Reset the session immediately, but keep the last results visible while leaving.
+    var leaving by remember(sessionId) { mutableStateOf<OnlineSearchUiState?>(null) }
+    val uiState = leaving ?: liveState
     val searchState = uiState.searchState
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val addedToast = stringResource(R.string.online_detail_added_toast)
     val exitSearch: () -> Unit = {
         keyboardController?.hide()
+        leaving = uiState
         vm.resetSearchSession()
         onBack()
     }
 
-    BackHandler(onBack = exitSearch)
+    BackHandler(enabled = LocalPageActive.current, onBack = exitSearch)
 
     LaunchedEffect(vm, sessionId, initialKeyword) {
         vm.openSession(sessionId, initialKeyword)
@@ -352,7 +360,7 @@ private fun OnlineBookDetailSheet(
         YueJingBottomSheetScaffold(
             title = group.name,
             subtitle = group.author.ifBlank { stringResource(R.string.online_detail_author_unknown) },
-            onDismiss = onDismiss,
+            onDismiss = rememberSheetClose(sheetState, onDismiss),
             containerColor = colors.surface,
             footer = {
                 if (isAdding) {

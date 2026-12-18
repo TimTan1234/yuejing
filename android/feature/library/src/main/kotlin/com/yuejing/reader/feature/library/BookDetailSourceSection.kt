@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -354,7 +355,7 @@ internal fun DetailSourcePickerSheet(
     ) {
         YueJingBottomSheetScaffold(
             title = stringResource(R.string.online_detail_sources_title, group.hits.size),
-            onDismiss = onDismiss,
+            onDismiss = rememberSheetClose(sheetState, onDismiss),
             containerColor = tokens.cardSurface,
             footer = {
                 if (isAdding) {
@@ -508,7 +509,7 @@ internal fun DetailChangeSourceSheet(
     ) {
         YueJingBottomSheetScaffold(
             title = stringResource(R.string.book_detail_change_source_title),
-            onDismiss = { if (!isChanging) onDismiss() },
+            onDismiss = if (isChanging) ({}) else rememberSheetClose(sheetState, onDismiss),
             containerColor = tokens.cardSurface,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -104,13 +105,14 @@ internal fun CatalogFilterSheet(o: CatalogOptions, original: CatalogFilters, clo
     val colors = MaterialTheme.colorScheme
     val lengths = (o.lengths + listOfNotNull(f.minWords, f.maxWords)).distinct().sorted()
     val valid = (f.minWords ?: 0) <= (f.maxWords ?: Int.MAX_VALUE)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         containerColor = tokens.cardSurface, contentColor = colors.onSurface,
     ) {
         YueJingBottomSheetScaffold(
-            title = "筛选", onDismiss = close,
+            title = "筛选", onDismiss = rememberSheetClose(sheetState, close),
             // Stay below the status bar, whose icons are dark over a sheet.
             modifier = Modifier.fillMaxHeight(0.86f),
             footer = {

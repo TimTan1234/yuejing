@@ -1,4 +1,4 @@
-name: Android debug APK
+name: Android release APK
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches: [main]
     paths:
       - 'android/**'
-      - '.github/workflows/android-debug.yml'
+      - '.github/workflows/android-release.yml'
 
 permissions:
   contents: read
@@ -24,12 +24,20 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Build debug APK and run unit tests
+      - name: Restore release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.YUEJING_RELEASE_KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE_BASE64" || { echo "Missing YUEJING_RELEASE_KEYSTORE secret" >&2; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+      - name: Build release APK and run unit tests
         working-directory: android
         env:
           CATALOG_URL: ${{ vars.CATALOG_URL }}
           JJWXC_CATALOG_URL: ${{ vars.JJWXC_CATALOG_URL }}
           COVER_LOOKUP_URL: ${{ vars.COVER_LOOKUP_URL }}
+          ORG_GRADLE_PROJECT_yuejingReleaseStorePassword: ${{ secrets.YUEJING_RELEASE_PASSWORD }}
+          ORG_GRADLE_PROJECT_yuejingReleaseKeyAlias: yuejing
         run: |
           GRADLE_ARGS=(--no-daemon --max-workers=1)
           if [ -n "${CATALOG_URL:-}" ]; then
@@ -41,10 +49,10 @@ jobs:
           if [ -n "${COVER_LOOKUP_URL:-}" ]; then
             GRADLE_ARGS+=("-PcoverLookupUrl=${COVER_LOOKUP_URL}")
           fi
-          ./gradlew "${GRADLE_ARGS[@]}" :app:assembleDebug testDebugUnitTest
-      # Hosted runners create disposable debug keys. Re-sign locally for upgrades.
+          GRADLE_ARGS+=("-PyuejingReleaseStoreFile=$RUNNER_TEMP/release.jks")
+          ./gradlew "${GRADLE_ARGS[@]}" :app:assembleRelease testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
-          name: YueJing-debug-ci
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: YueJing-release
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

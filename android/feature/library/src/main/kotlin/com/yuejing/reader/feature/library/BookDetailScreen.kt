@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.library
 
+import com.yuejing.reader.core.designsystem.component.rememberSheetClose
 import com.yuejing.reader.core.model.sourceKindLabels
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
@@ -610,7 +611,7 @@ private fun DetailTocBottomSheet(
             } else {
                 null
             },
-            onDismiss = onDismiss,
+            onDismiss = rememberSheetClose(sheetState, onDismiss),
             containerColor = tokens.cardSurface,
             headerActions = {
                 if (chapters.isNotEmpty()) {
@@ -878,8 +879,6 @@ private fun DetailChapterPreview(
             Text(stringResource(R.string.book_detail_toc_summary, chapterCount),
                 modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
-            Text(stringResource(R.string.book_detail_toc_all), style = MaterialTheme.typography.labelLarge,
-                color = colors.primary)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
         }
     }

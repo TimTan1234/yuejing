@@ -36,6 +36,8 @@ data class ImportResult(
 
 data class ImportFailure(val fileName: String, val reason: String)
 
+internal data class ImportedLocalBook(val bookId: String, val reusedTitle: String?)
+
 class BookImportRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: YueJingDatabase,
@@ -97,7 +99,10 @@ class BookImportRepository @Inject constructor(
      * Imports the already-downloaded [tmp] file (always deleted on return). Returns null when a new
      * book was created, or the existing title when a record was reused.
      */
-    internal suspend fun importLocalFile(tmp: File, name: String): String? {
+    internal suspend fun importLocalFile(tmp: File, name: String): String? =
+        importLocalFileWithId(tmp, name).reusedTitle
+
+    internal suspend fun importLocalFileWithId(tmp: File, name: String): ImportedLocalBook {
         checkSupportedName(name)
         val ext = name.substringAfterLast('.', "").lowercase()
         var finalFile: File? = null
@@ -130,10 +135,10 @@ class BookImportRepository @Inject constructor(
                         bookDao.update(updated)
                     }
                     committed = true
-                    return updated.title
+                    return ImportedLocalBook(updated.id, updated.title)
                 }
                 committed = true
-                return existing.title
+                return ImportedLocalBook(existing.id, existing.title)
             }
 
             val id = UUID.randomUUID().toString()
@@ -166,7 +171,7 @@ class BookImportRepository @Inject constructor(
                 chapterDao.insertAll(chapters)
             }
             committed = true
-            return null
+            return ImportedLocalBook(id, null)
         } finally {
             tmp.delete()
             if (!committed) {

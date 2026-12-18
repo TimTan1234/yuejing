@@ -34,8 +34,8 @@
     <string name="reader_settings_font_increase">A+</string>
     <string name="reader_settings_font">字体</string>
     <string name="reader_settings_theme">主题</string>
-    <string name="reader_brightness">窗口亮度</string>
-    <string name="reader_brightness_system">跟随系统亮度</string>
+    <string name="reader_brightness">亮度</string>
+    <string name="reader_brightness_system">跟随系统</string>
     <string name="reader_brightness_auto">自动</string>
     <string name="reader_settings_expand">精调</string>
     <string name="reader_settings_collapse">常用</string>

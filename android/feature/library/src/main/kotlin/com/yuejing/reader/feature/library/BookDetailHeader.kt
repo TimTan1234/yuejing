@@ -1,5 +1,7 @@
 package com.yuejing.reader.feature.library
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -208,17 +210,24 @@ internal fun DetailToolbar(
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
+    val background = animateColorAsState(
+        if (collapsed) tokens.cardSurface else tokens.cardSurface.copy(alpha = 0f),
+        tween(160), label = "detailToolbarBackground",
+    )
+    val foreground = animateColorAsState(
+        if (collapsed) colors.onSurface else tokens.detailHeaderOnSurface,
+        tween(160), label = "detailToolbarContent",
+    ).value
     Row(
         Modifier.fillMaxWidth()
-            .then(if (collapsed) Modifier.background(tokens.cardSurface) else Modifier)
+            .background(background.value)
             .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.library_back),
-                tint = if (collapsed) colors.onSurface else tokens.detailHeaderOnSurface)
+                tint = foreground)
         }
-        val foreground = if (collapsed) colors.onSurface else tokens.detailHeaderOnSurface
         Box(Modifier.weight(1f)) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = showSummary,

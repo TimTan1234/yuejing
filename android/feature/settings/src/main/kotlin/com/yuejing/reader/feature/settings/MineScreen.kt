@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.settings
 
+import com.yuejing.reader.core.designsystem.component.YueJingPageTransition
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -118,7 +119,18 @@ fun MineScreen(
         viewModel.navigateBack()
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    YueJingPageTransition(
+        target = uiState,
+        pageKey = { it.currentPage },
+        depth = {
+            when (it.currentPage) {
+                MinePage.Home -> 0
+                is MinePage.BookNotesDetail -> 2
+                else -> 1
+            }
+        },
+        modifier = modifier,
+    ) { uiState ->
         when (uiState.currentPage) {
             MinePage.Home -> MineHomeContent(
                 insights = viewModel.insights,
@@ -300,21 +312,12 @@ private fun MineHomeContent(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.mine_entry_stats),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                     SevenDayBarChart(
                         days = overview.last7Days,

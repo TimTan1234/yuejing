@@ -74,12 +74,11 @@ internal fun InsightPanel(
                             keyboardActions = KeyboardActions(onSearch = { submit() }))
                         TextButton(onClick = ::submit, enabled = query.isNotBlank()) { Text("搜索") }
                     }
-                    if (submitted.isEmpty()) {
-                        Text("跨起点、晋江、番茄等 11 家平台检索。选书后可查看资料、口碑和相似作品，并查找正文书源。",
-                            Modifier.padding(vertical = 18.dp))
-                    } else key(submitted, submittedAuthor) {
+                    if (submitted.isNotEmpty()) key(submitted, submittedAuthor) {
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                            Text("结果 · $submitted", Modifier.padding(vertical = 12.dp))
+                            if (query.trim() != submitted || author != submittedAuthor) {
+                                Text("结果 · $submitted", Modifier.padding(vertical = 12.dp))
+                            }
                             LoadInsights(api, "search", mapOf("query" to submitted,
                                 "mode" to if (submittedAuthor) "author" else "q")) {
                                 BookChoices(it.books, onOpen)

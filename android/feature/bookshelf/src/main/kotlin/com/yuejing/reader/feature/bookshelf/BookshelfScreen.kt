@@ -1,5 +1,6 @@
 package com.yuejing.reader.feature.bookshelf
 
+import com.yuejing.reader.core.designsystem.component.pageChangeMotion
 import com.yuejing.reader.core.designsystem.theme.YueJingSpacing
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
@@ -272,7 +273,10 @@ internal fun BookshelfScreenContent(
         hidden = uiState.isManaging,
     )
 
-    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+    BoxWithConstraints(
+        modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+            .pageChangeMotion(uiState.isSearching to uiState.isManaging),
+    ) {
         val gridWidth = if (isOverlayBar) maxWidth.coerceAtMost(YueJingSpacing.SubPageMaxWidth) else maxWidth
         val columns = computeBookshelfColumns(gridWidth, fontScale = density.fontScale)
         val headerHeight = if (maxHeight < 420.dp) 168.dp else (maxWidth / 2f).coerceIn(224.dp, 264.dp)
@@ -835,13 +839,7 @@ private fun BookshelfEmptyContent(
             if (onImportLocal != null && onDiscover != null) {
                 Button(onClick = onImportLocal) { Text(stringResource(R.string.bookshelf_import_local)) }
                 TextButton(onClick = onDiscover) { Text(stringResource(R.string.bookshelf_go_featured)) }
-            } else {
-                Text(
-                    text = stringResource(R.string.bookshelf_empty_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
+
             }
         }
     }
