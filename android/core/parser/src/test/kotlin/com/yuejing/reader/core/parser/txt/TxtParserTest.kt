@@ -219,6 +219,36 @@ class TxtParserTest {
         String(this, bom.size, size - bom.size, charset)
 
     @Test
+    fun dropsSeparatedChapterCountsFromInferredNamesWithoutTouchingTheIndex() {
+        val file = temporaryFolder.newFile().apply { writeText("第一章 夜\n山风🙂\n第二章 雨\n天亮了。") }
+        val original = TxtParser.parse(file, "长夜.txt")
+        for (name in listOf("长夜 164章", "长夜　１６４ 章", "长夜（共164章）", "长夜 [164章节]", "长夜【164章】")) {
+            val parsed = TxtParser.parse(file, "$name.txt")
+            assertEquals("长夜", parsed.title, name)
+            assertEquals(original.chapters, parsed.chapters)
+        }
+    }
+
+    @Test
+    fun keepsNumbersChapterTitlesAndExplicitTitles() {
+        val file = temporaryFolder.newFile().apply { writeText("第一章 开始\n正文\n") }
+        for (name in listOf("1984", "长夜 2", "长夜164章", "长夜 第164章", "长夜 第 164章", "164章",
+            "长夜 164章 后记", "长夜 第一章", "长夜（164）", "长夜 164章之谜")) {
+            assertEquals(name, TxtParser.parse(file, "$name.txt").title, name)
+        }
+        assertEquals("长夜 164章", TxtParser.parse(file, "《长夜 164章》.txt").title)
+    }
+
+    @Test
+    fun chapterCountsBeforeOrAfterAuthorDoNotPolluteEitherField() {
+        val file = temporaryFolder.newFile().apply { writeText("第一章 开始\n正文\n") }
+        for (name in listOf("长夜 164章 作者：张三", "长夜 作者 张三 164章", "《长夜》作者：张三（共164章）")) {
+            val parsed = TxtParser.parse(file, "$name.txt")
+            assertEquals("长夜" to "张三", parsed.title to parsed.author, name)
+        }
+    }
+
+    @Test
     fun separatesAuthorFromFileNameWithoutBrackets() {
         val file = File.createTempFile("name", ".txt")
         try {

@@ -102,7 +102,7 @@ class BookImportRepository @Inject constructor(
     internal suspend fun importLocalFile(tmp: File, name: String): String? =
         importLocalFileWithId(tmp, name).reusedTitle
 
-    internal suspend fun importLocalFileWithId(tmp: File, name: String): ImportedLocalBook {
+    internal suspend fun importLocalFileWithId(tmp: File, name: String, txtAuthor: String = ""): ImportedLocalBook {
         checkSupportedName(name)
         val ext = name.substringAfterLast('.', "").lowercase()
         var finalFile: File? = null
@@ -119,7 +119,7 @@ class BookImportRepository @Inject constructor(
                 // The key ignores the file name and samples only part of the content, so a removed book
                 // must take everything from the file picked now, not from the stored copy.
                 if (fileMissing || existing.isDeleted) {
-                    val installed = installFile(tmp, name, ext, existing.id)
+                    val installed = installFile(tmp, name, ext, existing.id, txtAuthor)
                     finalFile = installed.file
                     coverFile = installed.cover
                     val newFileRow = installed.fileRow.copy(
@@ -142,7 +142,7 @@ class BookImportRepository @Inject constructor(
             }
 
             val id = UUID.randomUUID().toString()
-            val installed = installFile(tmp, name, ext, id)
+            val installed = installFile(tmp, name, ext, id, txtAuthor)
             val parsed = installed.parsed
             finalFile = installed.file
             coverFile = installed.cover
@@ -190,8 +190,11 @@ class BookImportRepository @Inject constructor(
     )
 
     /** Parses [tmp], moves it into the books dir as `<bookId>.<ext>`, writes the cover. Cleans up on failure. */
-    internal fun installFile(tmp: File, name: String, ext: String, bookId: String): InstalledBook {
-        val parsed = parse(tmp, name, ext)
+    internal fun installFile(tmp: File, name: String, ext: String, bookId: String, txtAuthor: String = ""): InstalledBook {
+        val parsed = if (ext == "txt") {
+            val txt = TxtParser.parse(tmp, name)
+            if (txt.author.isBlank() && txtAuthor.isNotBlank()) txt.copy(author = txtAuthor.trim()) else txt
+        } else EpubParser.parse(tmp)
         val file = File(booksDir, "$bookId.$ext")
         var cover: File? = null
         try {
@@ -229,9 +232,6 @@ class BookImportRepository @Inject constructor(
                 isCached = false,
             )
         }
-
-    private fun parse(file: File, name: String, ext: String): ParsedBook =
-        if (ext == "txt") TxtParser.parse(file, name) else EpubParser.parse(file)
 
     private fun writeCover(bookId: String, parsed: ParsedBook): File? {
         val bytes = parsed.coverImage ?: return null

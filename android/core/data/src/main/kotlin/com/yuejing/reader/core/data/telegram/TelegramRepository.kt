@@ -92,7 +92,10 @@ class TelegramRepository @Inject internal constructor(
                 val td = session.connected()
                 val book = td.botDocument(detail)
                 if (session.connected() !== td) fail(TelegramProblem.AUTH_REQUIRED)
-                td.importBook(book, store, { progress(it.copy(total = book.bytes)) }, importer::importLocalFileWithId)
+                td.importBook(book, store, { progress(it.copy(total = book.bytes)) }) { tmp, name ->
+                    // botDocument already checked this author against the selected reply and attachment.
+                    importer.importLocalFileWithId(tmp, name, txtAuthor = detail.info.author)
+                }
             }
         }
 

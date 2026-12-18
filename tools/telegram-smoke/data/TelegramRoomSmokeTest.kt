@@ -32,7 +32,8 @@ class TelegramRoomSmokeTest {
                 val source = store.downloads.resolve("test-file").apply {
                     writeText("第一章 夜晚\n海上升起了月亮。\n第二章 清晨\n" + "风声。\n".repeat(99_000))
                 }
-                val document = botAttachment(bytes = source.length())
+                // The verified author is present in the bot reply but absent from the filename.
+                val document = botAttachment(name = "月海.txt", bytes = source.length())
                 val file = (document.content as TdApi.MessageDocument).document.document
                 val td = botClient { req ->
                     when (req) {
@@ -67,7 +68,9 @@ class TelegramRoomSmokeTest {
                 }
                 val detail = td.botDetail(td.searchBot("月海").single())
                 val book = td.botDocument(detail)
-                val first = td.importBook(book, store, {}, importer::importLocalFileWithId)
+                val first = td.importBook(book, store, {}) { tmp, name ->
+                    importer.importLocalFileWithId(tmp, name, txtAuthor = detail.info.author)
+                }
                 val again = td.importBook(book, store, {}, importer::importLocalFileWithId)
                 assertFalse(first.reused)
                 assertTrue(again.reused)
@@ -98,7 +101,7 @@ class TelegramRoomSmokeTest {
                 val store = TelegramStore(File(context.noBackupFilesDir, "telegram"), { it }, { it })
                 store.prepare()
                 for (extension in listOf("txt", "epub")) {
-                    val name = "《小船》作者：甲.$extension"
+                    val name = if (extension == "txt") "小船 164章 作者：甲.txt" else "《小船》作者：甲.epub"
                     val source = File(store.downloads, name)
                     if (extension == "txt") {
                         source.writeText("第一章 夜晚\n窗外灯光亮了。\n第二章 清晨\n小船回家。")

@@ -1,6 +1,7 @@
 package com.yuejing.reader.core.parser.txt
 
 import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.model.withoutTxtChapterCount
 import com.yuejing.reader.core.parser.ParseException
 import com.yuejing.reader.core.parser.ParsedBook
 import com.yuejing.reader.core.parser.ParsedChapter
@@ -47,13 +48,13 @@ object TxtParser {
             }
         }
 
-        val baseName = fileName.substringBeforeLast('.')
+        val baseName = fileName.substringBeforeLast('.').trim()
         val author = authorInName.find(baseName)
+        val inferred = author?.let { baseName.removeRange(it.range).trim() }?.ifEmpty { null } ?: baseName
         ParsedBook(
             title = titleInBrackets.find(baseName)?.groupValues?.get(1)
-                ?: author?.let { baseName.removeRange(it.range).trim() }?.takeIf { it.isNotEmpty() }
-                ?: baseName,
-            author = author?.groupValues?.get(1)?.trim().orEmpty(),
+                ?: withoutTxtChapterCount(inferred),
+            author = author?.groupValues?.get(1)?.let(::withoutTxtChapterCount).orEmpty(),
             sourceType = SourceType.LOCAL_TXT,
             charset = encoding.charset.name(),
             chapters = chapters.finish(size),
