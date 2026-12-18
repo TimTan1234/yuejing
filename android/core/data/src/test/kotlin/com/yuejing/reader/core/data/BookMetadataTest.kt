@@ -1,8 +1,10 @@
 package com.yuejing.reader.core.data
 
 import com.yuejing.reader.core.database.BookDao
+import com.yuejing.reader.core.database.BookDetailRow
 import com.yuejing.reader.core.database.BookEntity
 import com.yuejing.reader.core.database.BookMetadataEntity
+import com.yuejing.reader.core.database.asModel
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.SourceType
 import java.lang.reflect.Proxy
@@ -21,6 +23,55 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BookMetadataTest {
+    private val original = BookEntity(
+        "local", "key", "远山 164章", "", SourceType.LOCAL_TXT, 203, null, ReadStatus.READING,
+        null, false, null, 1, 1, 1, false,
+    )
+    private val oldMatch = BookMetadataEntity("local", "jjwxc", "12345", "旧资料", null, null, 1)
+
+    @Test fun editingTheTitleKeepsLatestReadingAndShelfStateAndInvalidatesOnlyThisMatch() = runBlocking {
+        val dao = FakeBookDao()
+        val latest = original.copy(groupId = "group", isPinned = true, pinnedAt = 2, lastReadAt = 3, updatedAt = 3)
+        dao.insert(latest)
+        dao.saveMetadata(oldMatch)
+        dao.saveMetadata(oldMatch.copy(bookId = "other"))
+        assertTrue(dao.editLocalBook(original.asModel(), "远山", "甲", 4))
+        assertEquals(latest.copy(title = "远山", author = "甲", updatedAt = 4), dao.getById(original.id))
+        assertEquals(setOf("other"), dao.metadata.keys)
+        dao.saveMetadata(oldMatch.copy(intro = "新资料"))
+        assertFalse(dao.editLocalBook(original.asModel(), "打开很久的另一份草稿", "乙", 5))
+        assertEquals("新资料", dao.metadata[original.id]?.intro)
+    }
+
+    @Test fun editingOnlyAnEpubAuthorTrimsFieldsAndAlsoInvalidatesTheMatch() = runBlocking {
+        val dao = FakeBookDao()
+        val book = original.copy(sourceType = SourceType.LOCAL_EPUB, title = "远山", author = "甲")
+        dao.insert(book)
+        dao.saveMetadata(oldMatch)
+        val repository = BookDetailRepository(dao, FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
+        assertTrue(repository.editLocalBook(book.asModel(), " 远山 ", " 甲 "))
+        assertEquals(oldMatch, dao.metadata[book.id])
+        assertEquals(book, dao.getById(book.id))
+        assertTrue(repository.editLocalBook(book.asModel(), " 远山 ", " 乙 "))
+        assertNull(dao.metadata[book.id])
+        val updated = repository.load(book.id)!!
+        assertEquals("远山" to "乙", updated.book.title to updated.book.author)
+        assertTrue(repository.editLocalBook(updated.book, "远山", " "))
+        assertEquals("", dao.getById(book.id)?.author)
+    }
+
+    @Test fun emptyTitleDeletedAndNonLocalBooksCannotBeEdited() = runBlocking {
+        for (book in listOf(original, original.copy(isDeleted = true), original.copy(sourceType = SourceType.BOOK_SOURCE),
+            original.copy(sourceType = SourceType.OPDS), original.copy(sourceType = SourceType.WEBDAV))) {
+            val dao = FakeBookDao()
+            dao.insert(book)
+            dao.saveMetadata(oldMatch)
+            assertFalse(dao.editLocalBook(original.asModel(), if (book == original) "　 " else "新书", "甲", 2))
+            assertEquals(oldMatch, dao.metadata[book.id])
+            assertEquals(book, dao.getById(book.id))
+        }
+    }
+
     @Test fun platformDoesNotDefaultToAnotherSource() {
         assertNull(DiscoveryPlatform.fromId("fanqie"))
         val extra = BookMetadataEntity("id", "fanqie", "1", "简介", null, null, 1)
@@ -105,14 +156,14 @@ class BookMetadataTest {
     @Test
     fun openEpubDetailUpdatesOnMetadataInsertAndRemoval() = runBlocking {
         val extra = BookMetadataEntity("id", "jjwxc", "12345", "补充", "幻想", "完结", 1)
-        val dao = object : BookDao by FakeBookDao() {
-            override fun observeMetadata(id: String) = flowOf(null, extra, extra, null)
-        }
-        dao.insert(BookEntity(
+        val book = BookEntity(
             "id", "key", "远山", "甲", SourceType.LOCAL_EPUB, 0, null, ReadStatus.UNREAD,
             null, false, null, null, 1, 1, false,
-        ))
-        val repository = BookDetailRepository(dao, emptyDao(), FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
+        )
+        val dao = object : BookDao by FakeBookDao() {
+            override fun observeDetailRow(id: String) = flowOf(null, extra, extra, null).map { BookDetailRow(book, it, null, null) }
+        }
+        val repository = BookDetailRepository(dao, FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
         val intros = repository.observeDetail("id").map { it?.intro }.toList()
         assertEquals(listOf(null, "补充", null), intros)
     }
@@ -138,7 +189,7 @@ class BookMetadataTest {
         val extra = BookMetadataEntity("id", "fanqie", "1", "简介", "幻想", "连载", 1, "daosearch",
             "番茄", "https://daosearch.io/fanqie/book/1", "https://example.invalid/1")
         dao.saveMetadata(extra)
-        val repository = BookDetailRepository(dao, emptyDao(), FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
+        val repository = BookDetailRepository(dao, FakeOnlineBookDao(), FakeChapterDao(), emptyDao(), emptyDao())
         val detail = checkNotNull(repository.load("id"))
         assertEquals("番茄", detail.metadataName)
         assertEquals("fanqie:1", detail.platformKey)

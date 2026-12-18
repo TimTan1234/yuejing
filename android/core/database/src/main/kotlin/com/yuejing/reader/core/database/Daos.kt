@@ -1,22 +1,42 @@
 package com.yuejing.reader.core.database
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.yuejing.reader.core.model.Book
+import com.yuejing.reader.core.model.isLocalFile
 import kotlinx.coroutines.flow.Flow
+
+data class BookDetailRow(
+    @Embedded val book: BookEntity,
+    @Embedded val metadata: BookMetadataEntity?,
+    val coverPath: String?,
+    val fileSize: Long?,
+)
+
+data class BookMetadataKey(val bookId: String, val platform: String, val platformBookId: String, val provider: String)
 
 @Dao
 interface BookDao {
     @Upsert
     suspend fun saveMetadata(metadata: BookMetadataEntity)
 
-    @Query("SELECT * FROM book_metadata WHERE bookId = :id")
-    fun observeMetadata(id: String): Flow<BookMetadataEntity?>
+    // Read the name, its matched metadata and the local cover from one snapshot, even if
+    // the book never had metadata or the cover completes after the metadata request.
+    @Query("""
+        SELECT b.*, m.*, f.coverPath, f.fileSize FROM books b
+        LEFT JOIN book_metadata m ON m.bookId = b.id
+        LEFT JOIN book_files f ON f.bookId = b.id
+        WHERE b.id = :id AND b.isDeleted = 0
+    """)
+    fun observeDetailRow(id: String): Flow<BookDetailRow?>
 
-    @Query("SELECT bookId FROM book_metadata")
-    fun observeMetadataIds(): Flow<List<String>>
+    @Query("SELECT bookId, platform, platformBookId, provider FROM book_metadata")
+    fun observeMetadataKeys(): Flow<List<BookMetadataKey>>
 
     @Query("SELECT book_metadata.* FROM book_metadata JOIN books ON books.id = bookId WHERE isDeleted = 0")
     fun observePlatformIds(): Flow<List<BookMetadataEntity>>
@@ -26,6 +46,19 @@ interface BookDao {
 
     suspend fun invalidateIfRenamed(previous: BookEntity, title: String, author: String) {
         if (previous.title != title || previous.author != author) clearMetadata(previous.id)
+    }
+
+    @Transaction
+    suspend fun editLocalBook(original: Book, title: String, author: String, now: Long): Boolean {
+        val current = getById(original.id) ?: return false
+        if (current.isDeleted || !current.sourceType.isLocalFile || current.bookKey != original.bookKey ||
+            current.title != original.title || current.author != original.author || title.isBlank()
+        ) return false
+        if (current.title == title && current.author == author) return true
+        // Use the latest row so concurrent progress, pinning and group changes survive the edit.
+        clearMetadata(current.id)
+        update(current.copy(title = title, author = author, updatedAt = now))
+        return true
     }
 
     @Insert

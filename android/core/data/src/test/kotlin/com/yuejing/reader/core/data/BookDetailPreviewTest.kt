@@ -13,7 +13,7 @@ class BookDetailPreviewTest {
     ) { _, method, _ -> error("Unexpected query: ${method.name}") } as T
 
     private fun repository(chapters: FakeChapterDao) = BookDetailRepository(
-        unusedDao(), unusedDao(), unusedDao(), chapters, unusedDao(), unusedDao(),
+        unusedDao(), unusedDao(), chapters, unusedDao(), unusedDao(),
     )
 
     private fun chapters(count: Int) = FakeChapterDao().apply {

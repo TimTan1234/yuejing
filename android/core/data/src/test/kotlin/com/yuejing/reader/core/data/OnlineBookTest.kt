@@ -287,8 +287,14 @@ internal class FakeBookDao : BookDao {
     override suspend fun saveMetadata(metadata: com.yuejing.reader.core.database.BookMetadataEntity) {
         this.metadata[metadata.bookId] = metadata
     }
-    override fun observeMetadata(id: String) = kotlinx.coroutines.flow.flowOf(metadata[id])
-    override fun observeMetadataIds() = kotlinx.coroutines.flow.flowOf(metadata.keys.toList())
+    override fun observeDetailRow(id: String) = kotlinx.coroutines.flow.flowOf(
+        rows.firstOrNull { it.id == id && !it.isDeleted }?.let {
+            com.yuejing.reader.core.database.BookDetailRow(it, metadata[id], null, null)
+        },
+    )
+    override fun observeMetadataKeys() = kotlinx.coroutines.flow.flowOf(metadata.values.map {
+        com.yuejing.reader.core.database.BookMetadataKey(it.bookId, it.platform, it.platformBookId, it.provider)
+    })
     override fun observePlatformIds() = kotlinx.coroutines.flow.flowOf(metadata.values.toList())
     override suspend fun clearMetadata(id: String) { metadata.remove(id) }
     val rows = mutableListOf<BookEntity>()

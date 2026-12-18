@@ -94,6 +94,7 @@ import com.yuejing.reader.core.model.BookReadingProgressState
 import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.model.isLocalFile
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
@@ -503,7 +504,9 @@ fun BookDetailScreen(
                             }
                             context.startActivity(android.content.Intent.createChooser(intent, "分享作品"))
                         }
-                    }, title, headerMeta, coverModel, onBack)
+                    }, title, headerMeta, coverModel, onBack,
+                        onEdit = if (shelfDetail?.book?.sourceType?.isLocalFile == true) vm::editLocalBook else null,
+                    )
                 }
 
                 DetailBottomBar(
@@ -520,6 +523,10 @@ fun BookDetailScreen(
                 )
             }
         }
+    }
+
+    uiState.editor?.let { editor ->
+        LocalBookEditor(editor, onSave = vm::saveLocalBook, onDismiss = vm::dismissEditor)
     }
 
     val matchedGroup = uiState.matchedGroup

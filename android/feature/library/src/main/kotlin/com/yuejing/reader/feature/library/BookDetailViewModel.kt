@@ -15,6 +15,8 @@ import com.yuejing.reader.core.data.ReaderComment
 import com.yuejing.reader.core.data.ReaderCommentsRepository
 import com.yuejing.reader.core.data.DetailSearchGate
 import com.yuejing.reader.core.data.InsightBook
+import com.yuejing.reader.core.model.Book
+import com.yuejing.reader.core.model.BookBoard
 import com.yuejing.reader.core.model.Chapter
 import com.yuejing.reader.core.model.Bookmark
 import com.yuejing.reader.core.model.HighlightNote
@@ -25,6 +27,7 @@ import com.yuejing.reader.core.model.OnlineSearchState
 import com.yuejing.reader.core.model.RankedBook
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
+import com.yuejing.reader.core.model.isLocalFile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -70,6 +74,12 @@ internal sealed interface ReaderCommentsState {
 internal enum class SourceSearchOutcome { NOT_STARTED, SEARCHING, STOPPED, SEARCH_FAILED, NO_SOURCES, ALL_REQUESTS_FAILED, NO_MATCH }
 
 internal enum class DetailActionState { ON_SHELF, ADDING, RESELECT, READY, SEARCHING, TERMINAL }
+
+internal data class LocalBookEdit(val original: Book, val saving: Boolean = false, val failed: Boolean = false) {
+    fun canSave(title: String, author: String) =
+        !saving && original.sourceType.isLocalFile && title.isNotBlank() &&
+            (title.trim() != original.title || author.trim() != original.author)
+}
 
 internal data class BookDetailUiState(
     val comments: ReaderCommentsState = ReaderCommentsState.Collapsed,
@@ -106,7 +116,19 @@ internal data class BookDetailUiState(
     val currentSourceId: String? = null,
     val isChangingSource: Boolean = false,
     val changeSourceError: String? = null,
+    val editor: LocalBookEdit? = null,
 ) {
+    fun identityChanged(detail: ShelfBookDetail): Boolean = shelfDetail?.let {
+        it.book.title != detail.book.title || it.book.author != detail.book.author ||
+            (it.platformKey != detail.platformKey && detail.platformKey != null &&
+                rankedDetail != null && rankedDetail.book.compositeId != detail.platformKey)
+    } == true
+
+    // Remove every fallback associated with the previous work in the same frame as the edit.
+    fun withShelfDetail(detail: ShelfBookDetail): BookDetailUiState = if (identityChanged(detail)) {
+        copy(shelfDetail = detail, rankedDetail = null, work = null, comments = ReaderCommentsState.Collapsed)
+    } else copy(shelfDetail = detail)
+
     val existingBookId: String?
         get() = shelfDetail?.book?.id ?: matchedGroup?.shelfBookId
 
@@ -222,6 +244,7 @@ internal class BookDetailViewModel @Inject constructor(
     private var slowSearchJob: Job? = null
     private var searchGeneration = 0
     private var changeSourceJob: Job? = null
+    private var shelfRankingJob: Job? = null
 
     init {
         loadDetail()
@@ -230,7 +253,7 @@ internal class BookDetailViewModel @Inject constructor(
                 if (id == null) return@collectLatest
                 bookDetailRepository.observeDetail(id).collect { detail ->
                     if (detail == null) return@collect
-                    _uiState.update { if (it.shelfDetail?.book?.id == id) it.copy(shelfDetail = detail) else it }
+                    if (_uiState.value.shelfDetail?.book?.id == id) updateShelfDetail(detail)
                 }
             }
         }
@@ -239,6 +262,31 @@ internal class BookDetailViewModel @Inject constructor(
     private var commentsJob: Job? = null
     private var bookmarkJob: Job? = null
     private var highlightJob: Job? = null
+
+    fun editLocalBook() {
+        val book = _uiState.value.shelfDetail?.book?.takeIf { it.sourceType.isLocalFile } ?: return
+        _uiState.update { it.copy(editor = LocalBookEdit(book)) }
+    }
+
+    fun dismissEditor() {
+        _uiState.update { if (it.editor?.saving == true) it else it.copy(editor = null) }
+    }
+
+    fun saveLocalBook(title: String, author: String) {
+        val edit = _uiState.value.editor ?: return
+        if (!edit.canSave(title, author)) return
+        _uiState.update { it.copy(editor = edit.copy(saving = true, failed = false)) }
+        viewModelScope.launch {
+            val saved = try {
+                bookDetailRepository.editLocalBook(edit.original, title, author)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            _uiState.update { it.copy(editor = if (saved) null else edit.copy(failed = true)) }
+        }
+    }
 
     fun setCommentsExpanded(expanded: Boolean) {
         val book = _uiState.value.rankedDetail?.book ?: return
@@ -271,36 +319,17 @@ internal class BookDetailViewModel @Inject constructor(
             if (shelf != null) {
                 _uiState.update { it.copy(isLoading = false, shelfDetail = shelf) }
                 loadShelfExtras(shelf.book.id)
+                matchShelfRanking(shelf)
+                return@launch
             }
             val work = route.work?.let { runCatching { Json.decodeFromString<InsightBook>(it) }.getOrNull() }
             // Works on our own boards keep the richer page.
             val rankedId = route.rankedBookId ?: work?.takeIf { w -> DiscoveryPlatform.entries.any { it.id == w.source } }
                 ?.let { "${it.source}:${it.id}" }
-            if (shelf != null || !rankedId.isNullOrBlank()) {
-                val hitPair = if (shelf == null) discoveryRepository.findRankedBook(rankedId!!) else {
-                    DiscoveryPlatform.entries.firstNotNullOfOrNull { platform ->
-                        discoveryRepository.observeBoards(platform).first().firstNotNullOfOrNull { board ->
-                            board.books.firstOrNull {
-                                (shelf.platformKey == null || it.compositeId == shelf.platformKey) &&
-                                    it.matchesShelfWork(shelf.book.title, shelf.book.author)
-                            }
-                                ?.let { board to it }
-                        }
-                    }
-                }
-                if (shelf == null && hitPair != null) {
-                    showIfOnShelf(hitPair.second.title, hitPair.second.author)
-                }
-                val found = hitPair?.let { (board, book) ->
-                    val pool = discoveryRepository.observeBoards(book.platform).first().flatMap { it.books }
-                        .distinctBy { it.compositeId }.filterNot { it.compositeId == book.compositeId }
-                    val authorBooks = pool.filter { book.author.isNotBlank() && book.author !in setOf("未知", "佚名") &&
-                        it.author.trim() == book.author.trim() }.take(4)
-                    val sameGenre = pool.filter { it !in authorBooks && book.category.isNotBlank() && it.category == book.category }
-                        .sortedByDescending { it.tags.intersect(book.tags.toSet()).size }
-                    val related = if (sameGenre.size >= 4) sameGenre.take(4)
-                        else relatedBoardBooks(book, board.books.filterNot { it in authorBooks })
-                    RankedBookDetail(book, board.name, related, authorBooks)
+            if (!rankedId.isNullOrBlank()) {
+                val found = discoveryRepository.findRankedBook(rankedId)?.let { (board, book) ->
+                    showIfOnShelf(book.title, book.author)
+                    rankedDetail(board, book)
                 }
                 _uiState.update {
                     it.copy(
@@ -317,6 +346,46 @@ internal class BookDetailViewModel @Inject constructor(
                 _uiState.update { it.copy(isLoading = false) }
             }
         }
+    }
+
+    private fun updateShelfDetail(detail: ShelfBookDetail) {
+        val current = _uiState.getAndUpdate { it.withShelfDetail(detail) }
+        if (current.identityChanged(detail)) {
+            commentsJob?.cancel()
+            matchShelfRanking(detail)
+        }
+    }
+
+    private fun matchShelfRanking(shelf: ShelfBookDetail) {
+        shelfRankingJob?.cancel()
+        shelfRankingJob = viewModelScope.launch {
+            val found = DiscoveryPlatform.entries.firstNotNullOfOrNull { platform ->
+                discoveryRepository.observeBoards(platform).first().firstNotNullOfOrNull { board ->
+                    board.books.firstOrNull {
+                        (shelf.platformKey == null || it.compositeId == shelf.platformKey) &&
+                            it.matchesShelfWork(shelf.book.title, shelf.book.author)
+                    }?.let { rankedDetail(board, it) }
+                }
+            }
+            _uiState.update { current ->
+                val visible = current.shelfDetail
+                if (visible?.book?.id != shelf.book.id || current.identityChanged(shelf) ||
+                    (visible.platformKey != null && visible.platformKey != found?.book?.compositeId)
+                ) current else current.copy(rankedDetail = found)
+            }
+        }
+    }
+
+    private suspend fun rankedDetail(board: BookBoard, book: RankedBook): RankedBookDetail {
+        val pool = discoveryRepository.observeBoards(book.platform).first().flatMap { it.books }
+            .distinctBy { it.compositeId }.filterNot { it.compositeId == book.compositeId }
+        val authorBooks = pool.filter { book.author.isNotBlank() && book.author !in setOf("未知", "佚名") &&
+            it.author.trim() == book.author.trim() }.take(4)
+        val sameGenre = pool.filter { it !in authorBooks && book.category.isNotBlank() && it.category == book.category }
+            .sortedByDescending { it.tags.intersect(book.tags.toSet()).size }
+        val related = if (sameGenre.size >= 4) sameGenre.take(4)
+            else relatedBoardBooks(book, board.books.filterNot { it in authorBooks })
+        return RankedBookDetail(book, board.name, related, authorBooks)
     }
 
     private suspend fun showIfOnShelf(title: String, author: String) {
@@ -345,11 +414,11 @@ internal class BookDetailViewModel @Inject constructor(
             ?: route.bookId?.takeIf { it.isNotBlank() }
             ?: return
         viewModelScope.launch {
-            val refreshed = bookDetailRepository.load(bookId)
-            _uiState.update { current ->
-                current.copy(shelfDetail = refreshed ?: current.shelfDetail)
+            val refreshed = bookDetailRepository.load(bookId) ?: return@launch
+            if (_uiState.value.shelfDetail == state.shelfDetail) {
+                updateShelfDetail(refreshed)
+                loadShelfExtras(bookId)
             }
-            refreshed?.let { loadShelfExtras(bookId) }
         }
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -207,6 +208,7 @@ internal fun DetailToolbar(
     meta: String,
     coverModel: Any?,
     onBack: () -> Unit,
+    onEdit: (() -> Unit)?,
 ) {
     val tokens = YueJingThemeTokens.extendedColors
     val colors = MaterialTheme.colorScheme
@@ -244,6 +246,9 @@ internal fun DetailToolbar(
                     }
                 }
             }
+        }
+        if (onEdit != null) IconButton(onClick = onEdit) {
+            Icon(Icons.Default.Edit, stringResource(R.string.book_detail_edit), tint = foreground)
         }
         if (onShare != null) IconButton(onClick = onShare) {
             Icon(Icons.Default.Share, "分享作品", tint = foreground)

@@ -4,6 +4,7 @@ import android.content.Context
 import com.yuejing.reader.core.database.BookDao
 import com.yuejing.reader.core.database.BookFileDao
 import com.yuejing.reader.core.database.OnlineBookDao
+import com.yuejing.reader.core.model.isLocalFile
 import com.yuejing.reader.core.model.sourceKindLabels
 import com.yuejing.reader.core.model.sourceStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -39,11 +40,11 @@ class AutomaticCoverScheduler @Inject constructor(
         val updates = Channel<List<Candidate>>(Channel.CONFLATED)
         launch {
             combine(
-                books.observeBookshelf(), files.observeAll(), online.observeAll(), books.observeMetadataIds(),
-            ) { shelf, fileRows, onlineRows, metadataIds ->
+                books.observeBookshelf(), files.observeAll(), online.observeAll(), books.observeMetadataKeys(),
+            ) { shelf, fileRows, onlineRows, metadataKeys ->
                 val fileById = fileRows.associateBy { it.bookId }
                 val onlineById = onlineRows.associateBy { it.bookId }
-                val populated = metadataIds.toSet()
+                val populated = metadataKeys.associateBy { it.bookId }
                 buildList {
                     for (book in shelf) {
                         val file = fileById[book.id]
@@ -51,7 +52,13 @@ class AutomaticCoverScheduler @Inject constructor(
                         if (file == null && remote == null) continue
                         val url = remote?.bookUrl.orEmpty()
                         if (!(remote?.coverPath ?: file?.coverPath).hasCoverFile()) {
-                            add(Candidate(book.id, fingerprint(book.title, book.author, url, remote?.coverUrl.orEmpty(), lookupEndpoint)))
+                            // A verified off-board match can arrive after a cover miss. Only that new
+                            // information should bypass the cover retry delay for the same title.
+                            val matched = populated[book.id]?.takeIf { book.sourceType.isLocalFile }?.let {
+                                matchedMobileCover(it.platform, it.platformBookId, it.provider)
+                            }
+                            val key = fingerprint(book.title, book.author, url, remote?.coverUrl.orEmpty(), lookupEndpoint)
+                            add(Candidate(book.id, if (matched == null) key else fingerprint(key, matched.id)))
                         }
                         if (book.id in populated) continue
                         val labels = sourceKindLabels(remote?.kind)

@@ -2,13 +2,55 @@ package com.yuejing.reader.feature.library
 
 import com.yuejing.reader.core.model.Book
 import com.yuejing.reader.core.model.BookReadingProgressState
+import com.yuejing.reader.core.model.RankedBook
+import com.yuejing.reader.core.data.InsightBook
 import com.yuejing.reader.core.model.ReadStatus
 import com.yuejing.reader.core.model.ShelfBookDetail
 import com.yuejing.reader.core.model.SourceType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BookDetailProgressStateTest {
+    @Test
+    fun localEditorRequiresAnActualChangeAndAllowsClearingTheAuthor() {
+        val online = detail().book
+        assertFalse(LocalBookEdit(online).canSave("改名", ""))
+        for (type in listOf(SourceType.LOCAL_TXT, SourceType.LOCAL_EPUB)) {
+            val editor = LocalBookEdit(online.copy(sourceType = type))
+            assertFalse(editor.canSave("   ", "作者"))
+            assertFalse(editor.canSave(" 测试作品 ", "作者 "))
+            assertTrue(editor.canSave("测试作品", ""))
+            assertTrue(editor.canSave("新书名", "作者"))
+            assertFalse(editor.copy(saving = true).canSave("新书名", "作者"))
+        }
+    }
+
+    @Test
+    fun renamingOrCorrectingAnAuthorDropsStaleRankedAndDiscoveryData() {
+        val book = detail().book.copy(sourceType = SourceType.LOCAL_TXT)
+        val shelf = detail().copy(book = book)
+        val ranked = RankedBook("1", book.title, book.author, "", "旧简介", "旧封面", "", 1)
+        val state = BookDetailUiState(
+            shelfDetail = shelf,
+            rankedDetail = RankedBookDetail(ranked, "榜单"),
+            work = InsightBook("other", "", "1", "", book.title, book.author),
+            comments = ReaderCommentsState.Loading,
+        )
+        assertEquals(state.rankedDetail, state.withShelfDetail(shelf.copy(coverPath = "封面")).rankedDetail)
+        assertEquals(state.rankedDetail, state.withShelfDetail(shelf.copy(platformKey = ranked.compositeId)).rankedDetail)
+        assertNull(state.withShelfDetail(shelf.copy(platformKey = "jjwxc:2")).rankedDetail)
+        for (edit in listOf(book.copy(title = "新书名"), book.copy(author = "新作者"))) {
+            val changed = state.withShelfDetail(shelf.copy(book = edit))
+            assertNull(changed.rankedDetail)
+            assertNull(changed.work)
+            assertEquals(ReaderCommentsState.Collapsed, changed.comments)
+            assertEquals(edit, changed.shelfDetail?.book)
+        }
+    }
+
 
     @Test
     fun chapterProgressRemovesCompletedChaptersAndRequiresPosition() {

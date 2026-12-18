@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.room.withTransaction
 import com.yuejing.reader.core.database.BookDao
+import com.yuejing.reader.core.database.BookEntity
 import com.yuejing.reader.core.database.BookFileDao
 import com.yuejing.reader.core.database.BookMetadataEntity
 import com.yuejing.reader.core.database.OnlineBookDao
 import com.yuejing.reader.core.database.YueJingDatabase
 import com.yuejing.reader.core.model.DiscoveryPlatform
+import com.yuejing.reader.core.model.isLocalFile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
@@ -20,6 +22,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -51,17 +54,20 @@ class BookshelfCoverRepository @Inject internal constructor(
         bookLink: String = "",
         automatic: Boolean = false,
     ): ShelfCoverResult = withContext(Dispatchers.IO) {
-        val book = books.getById(bookId)?.takeUnless { it.isDeleted }
-            ?: return@withContext ShelfCoverResult.BOOK_UNAVAILABLE
+        val row = books.observeDetailRow(bookId).first() ?: return@withContext ShelfCoverResult.BOOK_UNAVAILABLE
+        val book = row.book
         val onlineBook = online.getByBookId(bookId)
-        val bookFile = files.getByBookId(bookId)
-        if (onlineBook == null && bookFile == null) return@withContext ShelfCoverResult.BOOK_UNAVAILABLE
-        if (automatic && (onlineBook?.coverPath ?: bookFile?.coverPath).hasCoverFile()) {
+        if (onlineBook == null && row.fileSize == null) return@withContext ShelfCoverResult.BOOK_UNAVAILABLE
+        if (automatic && (onlineBook?.coverPath ?: row.coverPath).hasCoverFile()) {
             return@withContext ShelfCoverResult.SKIPPED_EXISTING
         }
 
-        val directBook = if (bookLink.isBlank()) null else {
-            bookReference(bookLink) ?: return@withContext ShelfCoverResult.INVALID_LINK
+        val directBook = when {
+            bookLink.isNotBlank() -> bookReference(bookLink) ?: return@withContext ShelfCoverResult.INVALID_LINK
+            automatic && book.sourceType.isLocalFile -> row.metadata?.let {
+                matchedMobileCover(it.platform, it.platformBookId, it.provider)
+            }
+            else -> null
         }
         val sourceCover = if (directBook == null) onlineBook?.coverUrl?.toHttpUrlOrNull() else null
         val sourceImage = sourceCover?.let { downloadCover(it) }
@@ -77,7 +83,7 @@ class BookshelfCoverRepository @Inject internal constructor(
         }
 
         ensureActive()
-        saveCover(bookId, image, automatic)
+        saveCover(book, image, automatic)
     }
 
     private suspend fun findBook(title: String, author: String, searchMobile: Boolean): BookReference? = coroutineScope {
@@ -158,8 +164,9 @@ class BookshelfCoverRepository @Inject internal constructor(
         null
     }
 
-    private suspend fun saveCover(bookId: String, image: ByteArray, automatic: Boolean): ShelfCoverResult =
+    private suspend fun saveCover(book: BookEntity, image: ByteArray, automatic: Boolean): ShelfCoverResult =
         withContext(NonCancellable) {
+            val bookId = book.id
             val dir = File(context.filesDir, "scraped-covers")
             val target = try {
                 dir.mkdirs()
@@ -178,7 +185,10 @@ class BookshelfCoverRepository @Inject internal constructor(
             try {
                 var previousPath: String? = null
                 val result = database.withTransaction {
-                    if (books.getById(bookId)?.isDeleted != false) return@withTransaction ShelfCoverResult.BOOK_UNAVAILABLE
+                    val current = books.getById(bookId)
+                    if (current == null || current.isDeleted || current.title != book.title || current.author != book.author) {
+                        return@withTransaction ShelfCoverResult.BOOK_UNAVAILABLE
+                    }
                     val currentOnline = online.getByBookId(bookId)
                     val currentFile = files.getByBookId(bookId)
                     if (automatic && (currentOnline?.coverPath ?: currentFile?.coverPath).hasCoverFile()) {
@@ -218,6 +228,13 @@ class BookshelfCoverRepository @Inject internal constructor(
         return true
     }
 }
+
+// Automatic covers don't send titles to mobile search. Reuse the ID only after its web
+// detail page has passed the title and author checks in fetchMetadata.
+internal fun matchedMobileCover(platform: String, id: String, provider: String): BookReference? =
+    if (provider == "web" && platform == DiscoveryPlatform.QIDIAN.id && isQidianBookId(id)) {
+        BookReference(DiscoveryPlatform.QIDIAN, id)
+    } else null
 
 internal fun parseQidianBookId(link: String): String? {
     val url = link.trim().toHttpUrlOrNull() ?: return null

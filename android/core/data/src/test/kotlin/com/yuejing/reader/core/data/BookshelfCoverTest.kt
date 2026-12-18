@@ -6,6 +6,14 @@ import kotlin.test.assertNull
 
 class BookshelfCoverTest {
     @Test
+    fun automaticCoverCanReuseOnlyAVerifiedMobileBookId() {
+        assertEquals("12345", matchedMobileCover("qidian", "12345", "web")?.id)
+        assertNull(matchedMobileCover("jjwxc", "12345", "web"))
+        assertNull(matchedMobileCover("qidian", "12345", "daosearch"))
+        assertNull(matchedMobileCover("qidian", "../12345", "web"))
+    }
+
+    @Test
     fun acceptsOfficialBookLinks() {
         assertEquals("1047811247", parseQidianBookId("https://www.qidian.com/book/1047811247/"))
         assertEquals("1047811247", parseQidianBookId(" https://m.qidian.com/book/1047811247?from=share "))

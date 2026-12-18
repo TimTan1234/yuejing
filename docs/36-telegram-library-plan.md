@@ -107,15 +107,15 @@
 从 android/ 执行，使用 JDK 17。常规回归不要求账号或应用参数。
 
 ```bash
-bash gradlew testDebugUnitTest :core:parser:test :app:assembleDebug
+bash gradlew testDebugUnitTest :core:parser:test :core:source:test :core:reader-engine:test :app:assembleDebug
 ```
 
 可选集成测试通过独立 Gradle 初始化脚本加载。首次运行需下载 Robolectric 的 Android 运行环境，测试数据全为合成，默认 APK 不包含这些测试依赖。
 
 ```bash
 bash gradlew --no-parallel -I ../tools/telegram-smoke/test.gradle \
-  :core:data:testDebugUnitTest --tests '*TelegramRoomSmokeTest' \
-  :feature:library:testDebugUnitTest --tests '*TelegramComposeSmokeTest'
+  :core:data:testDebugUnitTest --tests '*RoomSmokeTest' \
+  :feature:library:testDebugUnitTest --tests '*ComposeSmokeTest'
 ```
 
 ## 频道版交付
@@ -173,3 +173,17 @@ bash gradlew --project-cache-dir .gradle/telegram-review -I ../tools/telegram-sm
 - 常规调试包与独立预览包均构建成功，交替构建后两份产物均保留。预览包 `android/app/build/telegram-review/outputs/apk/debug/app-debug.apk` 为 71,969,477 字节，SHA-256 为 `7ec1c2da72a6e4d07d2523f0ebd753eeb23f51e307d4f85e10a3ff0906194a47`。已核对独立包名、v2 签名、四种 ABI 和应用名。
 - 额外检查中，`:core:data:lintDebug` 通过，有 2 条原有警告。`:feature:library:lintDebug` 未通过，原有的 `CatalogScreen.kt:127` 中 `remember` 返回 `Unit`，另有 3 条原有警告。未更改相关目录逻辑。
 - G8 未验收。本轮没有连接手机、安装 APK、使用真实账号发消息或请求文件。真实消息格式、按钮和附件的回复关系可能与模拟数据不同，机器人首屏以外的内容未适配。
+
+## 2026-12-18 · 本地书名与作者校正
+
+- [x] H1 新导入 TXT 时，从文件名推断的书名和作者中去掉由空白或成对括号分隔的章数。例如 `月海 164章.txt` 和 `月海（共164章）.txt` 均入架为《月海》。保留书名内的数字、`第164章`、没有分隔的数字和书名号内的原名。机器人附件的文件名缺少作者时，可使用已核对的机器人详情作者。EPUB 仍读取书内信息。
+- [x] H2 已入架的本地 TXT、EPUB 可在详情页右上角点铅笔修改书名和作者。书名必填，作者可留空。旧 TXT 的明显章数后缀可点「去掉章节数」预览，点「保存并匹配」才写入。升级不会批量改名。
+- [x] H3 保存时校验原书和编辑前的书名、作者，在同一事务内更新书籍并清除这本书的旧资料。后台按新书名和作者重新匹配资料与缺失的封面，旧名称的未命中等待时间不会沿用。已核验的移动网页作品编号可用于补取封面。详情页随结果更新，旧名称的迟到结果不会回填。保留已有封面、文件、书籍标识、章节索引、阅读进度、笔记和书签。未改数据库结构、同步及备份格式。
+- [x] H4 本地验证先模拟未命中，再只改书名。作者留空且唯一命中时，打开的详情页收到新简介和封面。出现同名异作者时保留空白，补填作者后可重新匹配。另验证重复入架、过期编辑和迟到封面都不会覆盖已保存的修改。Compose 在 360 dp 宽、日夜主题、1.0 和 1.3 倍字体下验证了取消、空书名拦截、去掉章节数、保存和键盘提交。
+- [ ] H5 在独立测试包上用真实附件验证导入、编辑和在线匹配。尚未操作手机或使用真实账号，实际能否命中取决于平台数据和同名作品数量。
+
+### 本地校正验证记录
+
+- 解析器新增用例在修复前复现了章数混入书名和作者的问题。修复后检查相同 TXT 正文对应的章节索引和字符位置保持不变。
+- JDK 17 常规回归通过 491 项，包含 Android 394 项、解析器 23 项、书源 36 项和阅读引擎 38 项。另通过 14 项集成测试（Room 6 项、Compose 8 项），合计 505 项，无失败或跳过。Release 变体另通过同一组 Android 单测 394 项，未重复计数。
+- 调试版、正式版和独立测试版构建成功。已分别核对正式包 `com.yuejing.reader` 和独立测试包 `com.yuejing.reader.telegramreview` 的签名、包名、对齐、编辑文案和压缩包完整性。正式包签名证书与上一版一致。构建时 R8 对 JsonPath 的可选 `JakartaJsonProvider.wrap` 仍有警告。项目使用默认的 `JsonSmartJsonProvider`，未关闭检查。

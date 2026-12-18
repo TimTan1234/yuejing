@@ -316,6 +316,13 @@
     <string name="book_detail_toc_empty">暂无章节目录</string>
     <string name="book_detail_new_chapters">%1$d 章更新</string>
     <string name="book_detail_on_shelf_check">✓ 已在书架</string>
+    <string name="book_detail_edit">编辑书籍信息</string>
+    <string name="book_detail_edit_title">书名</string>
+    <string name="book_detail_title_required">书名不能为空</string>
+    <string name="book_detail_edit_author">作者（选填）</string>
+    <string name="book_detail_strip_chapter_count">去掉章节数</string>
+    <string name="book_detail_save_and_match">保存并匹配</string>
+    <string name="book_detail_edit_failed">保存失败，请重新打开后再试</string>
     <string name="book_detail_read_continue">继续阅读</string>
     <string name="book_detail_read_now">立即阅读</string>
     <string name="book_detail_searching_sources">正在查找书源 %1$d/%2$d</string>
