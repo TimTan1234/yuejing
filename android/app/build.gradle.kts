@@ -19,9 +19,16 @@ android {
         versionName = "0.1.0"
     }
 
+    // Compress the four TDLib binaries in universal APKs. Android extracts only the device ABI.
+    packaging { jniLibs.useLegacyPackaging = true }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Phones only. Debug builds keep every ABI for emulators.
+            ndk { abiFilters += "arm64-v8a" }
             // Interim: debug key until the fixed release key is created (needed before sharing with friends).
             signingConfig = signingConfigs.getByName("debug")
         }
