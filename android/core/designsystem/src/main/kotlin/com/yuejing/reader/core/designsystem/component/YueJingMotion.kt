@@ -12,6 +12,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetState
@@ -80,7 +81,8 @@ fun <T> YueJingPageTransition(
                 Modifier.fillMaxSize().background(YueJingThemeTokens.extendedColors.pageBackground)
                     .then(if (active) Modifier else Modifier.clearAndSetSemantics { }),
             ) {
-                content(page.value)
+                // A page may emit several children (a search bar above a list); stack them, never overlap.
+                Column(Modifier.fillMaxSize()) { content(page.value) }
                 // An outgoing top bar must not consume another tap on the way out.
                 if (!active) Box(Modifier.matchParentSize().pointerInput(Unit) {
                     awaitPointerEventScope {

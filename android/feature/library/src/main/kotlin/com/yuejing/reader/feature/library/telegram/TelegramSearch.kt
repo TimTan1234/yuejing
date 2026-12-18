@@ -14,6 +14,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -123,11 +125,10 @@ internal fun TelegramSearch(ui: TelegramUiState, page: TelegramController, onRea
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp, top = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Text(
-                stringResource(R.string.telegram_permission), style = MaterialTheme.typography.bodyMedium,
+                stringResource(R.string.telegram_permission), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -141,7 +142,7 @@ internal fun TelegramSearch(ui: TelegramUiState, page: TelegramController, onRea
         if (results.hasMore) {
             item {
                 OutlinedButton(
-                    onClick = { page.search(more = true) }, modifier = Modifier.fillMaxWidth(), enabled = !ui.busy,
+                    onClick = { page.search(more = true) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp), enabled = !ui.busy,
                 ) { Text(stringResource(R.string.telegram_more)) }
             }
         }
@@ -159,49 +160,56 @@ private fun TelegramBookRow(
     val progress = ui.progress.takeIf { ui.downloading == book.key }
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(), color = YueJingThemeTokens.extendedColors.cardSurface,
-        shape = MaterialTheme.shapes.large,
-    ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(book.name, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(book.channel.title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                stringResource(R.string.telegram_file_size, book.format, Formatter.formatShortFileSize(context, book.bytes)),
-                color = colors.primary, style = MaterialTheme.typography.labelLarge,
-            )
-            if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.bytes.toFloat() / book.bytes }, modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (imported != null) {
+    val compact = PaddingValues(horizontal = 14.dp)
+    Column {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    stringResource(if (imported.reused) R.string.telegram_reused else R.string.telegram_imported),
-                    color = colors.primary, style = MaterialTheme.typography.bodyMedium,
+                    book.name.substringBeforeLast('.'), style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-            }
-            Row(
-                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = { page.post(book) }, enabled = !ui.busy) {
-                    Text(stringResource(R.string.telegram_post))
+                Text(
+                    stringResource(R.string.telegram_file_size, book.format, Formatter.formatShortFileSize(context, book.bytes)) +
+                        " · " + book.channel.title,
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (imported != null) {
+                    Text(
+                        stringResource(if (imported.reused) R.string.telegram_reused else R.string.telegram_imported),
+                        color = colors.primary, style = MaterialTheme.typography.bodySmall,
+                    )
                 }
+            }
+            Column(horizontalAlignment = Alignment.End) {
                 when {
-                    imported != null -> Button(onClick = { onReadBook(imported.bookId) }, enabled = !ui.busy) {
-                        Text(stringResource(R.string.telegram_read))
-                    }
-                    progress?.importing == true -> Text(stringResource(R.string.telegram_importing))
-                    progress != null -> OutlinedButton(onClick = page::cancel) {
+                    imported != null -> FilledTonalButton(
+                        onClick = { onReadBook(imported.bookId) }, enabled = !ui.busy, contentPadding = compact,
+                    ) { Text(stringResource(R.string.telegram_read)) }
+                    progress?.importing == true -> Text(
+                        stringResource(R.string.telegram_importing), style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant,
+                    )
+                    progress != null -> OutlinedButton(onClick = page::cancel, contentPadding = compact) {
                         Text(stringResource(R.string.telegram_cancel))
                     }
-                    else -> Button(onClick = { page.download(book) }, enabled = !ui.busy) {
-                        Text(stringResource(R.string.telegram_add))
-                    }
+                    else -> FilledTonalButton(
+                        onClick = { page.download(book) }, enabled = !ui.busy, contentPadding = compact,
+                    ) { Text(stringResource(R.string.telegram_add)) }
+                }
+                TextButton(onClick = { page.post(book) }, enabled = !ui.busy, contentPadding = compact) {
+                    Text(stringResource(R.string.telegram_post), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress.bytes.toFloat() / book.bytes }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            )
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = YueJingThemeTokens.extendedColors.divider)
     }
 }
